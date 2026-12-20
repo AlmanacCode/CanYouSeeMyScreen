@@ -1,0 +1,1 @@
+The First Light lighthouse scene, app icon, small-size variant, menu bar template and PNG exports are original artwork for Can You See My Screen? The vector scene is adapted from the project’s own First Light landscape and supplied crop. No third-party icon artwork is included. This note does not grant a separate license.

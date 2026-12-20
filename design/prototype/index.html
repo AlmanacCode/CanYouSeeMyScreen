@@ -567,8 +567,6 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .lasso .s{opacity:.66}
 .practice.handoff .browser{transform:translateY(-1.8em) scale(.89)}
 .practice.handoff .guide{transform:translateY(-1.35em);transition:transform .35s cubic-bezier(.18,.8,.23,1)}
-.copied{display:flex;gap:.45em;align-items:center;color:#fff;font-size:1.16em}
-.copied svg{width:1.18em;height:1.18em;border-radius:50%;padding:.18em;background:#81dfb4;color:#102333}
 .composer{position:absolute;left:5.5%;bottom:-1.12em;width:89%;height:4.2em;display:none;align-items:center;gap:.8em;background:#1a1a1c;color:#fafafa;border:1px solid #ffffff2b;box-shadow:0 .75em 1.9em #01081254;border-radius:.9em;padding:.5em .7em}
 .handoff .composer{display:flex;animation:rise .33s cubic-bezier(.18,.8,.23,1)}
 @keyframes rise{from{transform:translateY(9em)}}
@@ -680,12 +678,14 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 #storage .warn{margin-top:2.4em}
 .learn{width:34em;background:#1a1a1c;color:white;border-radius:1em;padding:1.8em 2em 1.3em;text-align:center;text-shadow:none;box-shadow:inset 0 0 0 1px #ffffff1c,0 1.1em 2.6em #07122052;margin-top:-1em}
 .learn .t{font-size:1.92em}
-.learn #cue{display:flex;align-items:center;justify-content:center;gap:.46em;min-height:5.3em;font-size:1.02em;font-weight:520}
-.learn #pad{height:10.2em}
-.learn #pad svg{stroke:var(--draw);stroke-width:3.2;stroke-linecap:round;stroke-dasharray:750;opacity:.94;animation:illustrate 3.6s ease-in-out infinite}
-@keyframes illustrate{0%{stroke-dashoffset:750}52%,70%{stroke-dashoffset:0;opacity:1}97%,100%{stroke-dashoffset:0;opacity:0}}
-.holding .learn #pad svg,.learn #pad.drawn svg{display:none}
-.learn #live{margin:1.1em 0 0;color:#c2c2c7;font-size:.94em}
+.learn .deck{margin:auto}
+.learn .paper{height:10.2em}
+.learn .paper svg{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.learn .route{stroke:#fff9;stroke-width:4;stroke-dasharray:.1 12}
+.learn .stroke{stroke:var(--draw);stroke-width:5}
+.learn .cue{height:4.4em;display:grid;place-items:center;font-size:1.18em}
+.prefs-nav h1{display:flex;align-items:center;gap:.38em}
+.prefs-nav h1 img{width:1.85em;height:1.85em}
 #inkLayer,#inkLayer canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
 #inkLayer{display:none}
 .holding:not(:has(.learn)) #inkLayer{display:block}
@@ -722,7 +722,7 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
  <div class="scale">
   <div class="dim"></div>
 
-  <div class="menubar"><b id="mbapp">Can You See My Screen?</b><span>File</span><span>Edit</span><span>Window</span><span class="sp"></span><button class="mbi" id="mbi" aria-label="Can You See My Screen?"><svg viewBox="0 0 20 20" width="1.28em" height="1.28em" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="1.5" y="3" width="17" height="13" rx="3"/><circle cx="10" cy="9.5" r="3.25" fill="currentColor" stroke="none"/></svg></button>
+  <div class="menubar"><b id="mbapp">Can You See My Screen?</b><span>File</span><span>Edit</span><span>Window</span><span class="sp"></span><button class="mbi" id="mbi" aria-label="Can You See My Screen?"><svg width="1.3em" height="1.3em" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 1h2v1.3L15 5H5l4-2.7zM6 6h8v4h2l-2.6 2 1.2 7H5.4l1.2-7L4 10h2zm2 1.4v2.5h4V7.4zm1 6v3h2v-3zM.5 5.5 5 7v1L.5 9.5zm19 0V9.5L15 8V7z"/></svg></button>
     <span>Sun 20 Dec</span><span>9:41</span></div>
 
   <div class="pill" id="pill"><div class="in">
@@ -778,7 +778,7 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
   <div class="win lit" id="settings">
     <div class="lights"><i></i><i></i><i></i></div>
     <aside class="prefs-nav">
-      <h1>Settings</h1>
+      <h1><img alt="" width="36" height="36" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjMzIDI1OCAzNTIgMzUyIj4KPGRlZnM+CjxjbGlwUGF0aCBpZD0ibWFzayI+PHBhdGggaWQ9InJpbSIgZD0iTTE1NyAyOTJIMjYxQzM1MCAyOTIgMzUxIDMyMCAzNTEgMzgyVjQ4NkMzNTEgNTQ4IDM1MCA1NzYgMjYxIDU3NkgxNTdDNjggNTc2IDY3IDU0OCA2NyA0ODZWMzgyQzY3IDMyMCA2OCAyOTIgMTU3IDI5MloiLz48L2NsaXBQYXRoPgo8bGluZWFyR3JhZGllbnQgaWQ9InNreSIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMGEyNTQyIi8+PHN0b3Agb2Zmc2V0PSIuNTciIHN0b3AtY29sb3I9IiMxODQwNjUiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM0MjYxN2EiLz48L2xpbmVhckdyYWRpZW50Pgo8bGluZWFyR3JhZGllbnQgaWQ9IndhbGwiPjxzdG9wIHN0b3AtY29sb3I9IiMwODFiMzAiLz48c3RvcCBvZmZzZXQ9Ii40NiIgc3RvcC1jb2xvcj0iIzM2NTI2OSIvPjxzdG9wIG9mZnNldD0iLjY4IiBzdG9wLWNvbG9yPSIjYTViNWI4Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNzA4YjlhIi8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJsaWdodCI+PHN0b3Agc3RvcC1jb2xvcj0iI2ZmZjFiYiIgc3RvcC1vcGFjaXR5PSIuNjIiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmVlYmMiIHN0b3Atb3BhY2l0eT0iLjA4Ii8+PC9saW5lYXJHcmFkaWVudD4KPHJhZGlhbEdyYWRpZW50IGlkPSJnbG93Ij48c3RvcCBzdG9wLWNvbG9yPSIjZmZmIi8+PHN0b3Agb2Zmc2V0PSIuMTIiIHN0b3AtY29sb3I9IiNmZmYzYmQiIHN0b3Atb3BhY2l0eT0iLjk1Ii8+PHN0b3Agb2Zmc2V0PSIuMzIiIHN0b3AtY29sb3I9IiNmZmQ2ODUiIHN0b3Atb3BhY2l0eT0iLjU0Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZmZkOTkyIiBzdG9wLW9wYWNpdHk9IjAiLz48L3JhZGlhbEdyYWRpZW50Pgo8L2RlZnM+PGcgY2xpcC1wYXRoPSJ1cmwoI21hc2spIiBmaWxsPSIjMDYxNzI3Ij4KPHBhdGggZmlsbD0idXJsKCNza3kpIiBkPSJNNjAgMjkwaDMwMHYzMDBINjB6Ii8+PGcgZmlsbD0iI2RlZWRmZiI+PGNpcmNsZSBjeD0iMTY1IiBjeT0iMzM5IiByPSIyIiBvcGFjaXR5PSIwLjIxIi8+PGNpcmNsZSBjeD0iMTAxIiBjeT0iNDM4IiByPSIwLjciIG9wYWNpdHk9IjAuNDEiLz48Y2lyY2xlIGN4PSIyMzIiIGN5PSIzMTUiIHI9IjEiIG9wYWNpdHk9IjAuMiIvPjxjaXJjbGUgY3g9IjEwNSIgY3k9IjQxMiIgcj0iMiIgb3BhY2l0eT0iMC4yMiIvPjxjaXJjbGUgY3g9IjE0NCIgY3k9IjMyNCIgcj0iMiIgb3BhY2l0eT0iMC4yMSIvPjxjaXJjbGUgY3g9IjI5NCIgY3k9IjMzMiIgcj0iMSIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjMyNSIgY3k9IjMxNiIgcj0iMiIgb3BhY2l0eT0iMC4yMSIvPjxjaXJjbGUgY3g9IjMzMiIgY3k9IjM1NyIgcj0iMC43IiBvcGFjaXR5PSIwLjUzIi8+PGNpcmNsZSBjeD0iMzAyIiBjeT0iMzM1IiByPSIxLjQiIG9wYWNpdHk9IjAuNDQiLz48Y2lyY2xlIGN4PSIxMTkiIGN5PSIzMzEiIHI9IjEuNCIgb3BhY2l0eT0iMC41MyIvPjxjaXJjbGUgY3g9IjI5MSIgY3k9IjM0NyIgcj0iMC43IiBvcGFjaXR5PSIwLjU1Ii8+PGNpcmNsZSBjeD0iMjI5IiBjeT0iMzQ5IiByPSIxLjQiIG9wYWNpdHk9IjAuMjQiLz48Y2lyY2xlIGN4PSIyMjMiIGN5PSIzMTciIHI9IjAuNyIgb3BhY2l0eT0iMC4zMSIvPjxjaXJjbGUgY3g9IjIxMCIgY3k9IjQzNyIgcj0iMiIgb3BhY2l0eT0iMC4zOCIvPjxjaXJjbGUgY3g9IjIwMiIgY3k9IjQxNyIgcj0iMS40IiBvcGFjaXR5PSIwLjM3Ii8+PGNpcmNsZSBjeD0iMTQ2IiBjeT0iMzQ3IiByPSIxIiBvcGFjaXR5PSIwLjIzIi8+PGNpcmNsZSBjeD0iMjMwIiBjeT0iMzc3IiByPSIyIiBvcGFjaXR5PSIwLjM5Ii8+PGNpcmNsZSBjeD0iMjY5IiBjeT0iNDE1IiByPSIxLjQiIG9wYWNpdHk9IjAuNTYiLz48Y2lyY2xlIGN4PSIzMzMiIGN5PSIzMTkiIHI9IjAuNyIgb3BhY2l0eT0iMC41Ii8+PGNpcmNsZSBjeD0iMTkwIiBjeT0iMzQzIiByPSIxLjQiIG9wYWNpdHk9IjAuMjciLz48Y2lyY2xlIGN4PSIzMjEiIGN5PSI0MjYiIHI9IjIiIG9wYWNpdHk9IjAuMiIvPjxjaXJjbGUgY3g9IjMyOSIgY3k9IjMyMCIgcj0iMS40IiBvcGFjaXR5PSIwLjM5Ii8+PGNpcmNsZSBjeD0iMjYwIiBjeT0iMzkwIiByPSIyIiBvcGFjaXR5PSIwLjU1Ii8+PGNpcmNsZSBjeD0iMjg3IiBjeT0iNDE3IiByPSIwLjciIG9wYWNpdHk9IjAuMjMiLz48Y2lyY2xlIGN4PSIzMjQiIGN5PSIzNzAiIHI9IjIiIG9wYWNpdHk9IjAuMjIiLz48Y2lyY2xlIGN4PSI5OCIgY3k9IjM4MCIgcj0iMiIgb3BhY2l0eT0iMC4zNiIvPjxjaXJjbGUgY3g9IjI2NiIgY3k9IjM5OSIgcj0iMS40IiBvcGFjaXR5PSIwLjE5Ii8+PGNpcmNsZSBjeD0iMzIzIiBjeT0iNDE5IiByPSIxLjQiIG9wYWNpdHk9IjAuMjgiLz48Y2lyY2xlIGN4PSIyMzkiIGN5PSIzMzAiIHI9IjIiIG9wYWNpdHk9IjAuMjEiLz48Y2lyY2xlIGN4PSIxMzgiIGN5PSIzNzQiIHI9IjEiIG9wYWNpdHk9IjAuMzMiLz48Y2lyY2xlIGN4PSIxODQiIGN5PSI0MDEiIHI9IjIiIG9wYWNpdHk9IjAuMjMiLz48Y2lyY2xlIGN4PSIxMjUiIGN5PSI0MTUiIHI9IjIiIG9wYWNpdHk9IjAuNTMiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIzMzYiIHI9IjIiIG9wYWNpdHk9IjAuNTMiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSI0MDciIHI9IjEuNCIgb3BhY2l0eT0iMC40MiIvPjxjaXJjbGUgY3g9IjMyOCIgY3k9IjM2MCIgcj0iMSIgb3BhY2l0eT0iMC4yMyIvPjxjaXJjbGUgY3g9IjEyOCIgY3k9IjMzOSIgcj0iMSIgb3BhY2l0eT0iMC4zMiIvPjxjaXJjbGUgY3g9Ijg2IiBjeT0iNDI1IiByPSIxIiBvcGFjaXR5PSIwLjM0Ii8+PGNpcmNsZSBjeD0iMTU1IiBjeT0iMzAyIiByPSIxIiBvcGFjaXR5PSIwLjQ0Ii8+PGNpcmNsZSBjeD0iMjE5IiBjeT0iMzk1IiByPSIxLjQiIG9wYWNpdHk9IjAuMjYiLz48L2c+CjxwYXRoIGZpbGw9IiMxYjM1NGMiIGQ9Ik02MCA0NTRsNDggOSAyNyAzIDUwIDI3IDQxLTQgNDIgOCA2MS0xMCAzNCA2djkwSDYweiIvPgo8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwIC0xMSkiPjxwYXRoIGZpbGw9InVybCgjbGlnaHQpIiBkPSJNMjExIDQxMmwxNTAtMjJ2NThsLTE1MC0xOXoiLz4KPHBhdGggZmlsbD0iIzEzMjkzZCIgZD0iTTEyMyA1MzFoMTU2djQ5SDEyM3oiLz48cGF0aCBmaWxsPSIjNTQ3MDgyIiBkPSJNMjI5IDUzNWwyOS0yMSAyMSAxOXY0NmgtNTB6Ii8+CjxwYXRoIGQ9Ik0xMTMgNTM2bDI1LTIzaDEyMGwzMSAyNC0zMS0yMC0yOSAxOXpNMTQwIDUwMmgxMXYyMmgtMTF6Ii8+CjxwYXRoIGZpbGw9IiNmZmNmNzgiIGQ9Ik0xNDAgNTQxaDd2MTJoLTd6TTE2MCA1NDFoN3YxMmgtN3pNMjUwIDU0MWg3djEyaC03ek0yNjUgNTQxaDd2MTJoLTd6Ii8+CjxwYXRoIGZpbGw9InVybCgjd2FsbCkiIGQ9Ik0xOTIgNDQzaDM0bDE1IDEzM2gtNjR6Ii8+CjxwYXRoIGQ9Ik0xODAgNDM3aDU4bC0xMiAxNGgtMzR6TTE5NCA0MTBoMzB2MjloLTMwek0xODggNDExbDIxLTE2IDIxIDE2eiIvPgo8cGF0aCBkPSJNMjExIDQ2Nmg1djExaC01ek0yMTEgNTAwaDV2MTFoLTV6TTIxMSA1MzRoNXYxMWgtNXoiLz48cGF0aCBkPSJNMjA5IDM3OXYyMU0xODAgNDI1aDU4TTE4MiA0MjV2MTNtOS0xM3YxM205LTEzdjEzbTktMTN2MTNtOS0xM3YxM205LTEzdjEzbTktMTN2MTMiIHN0cm9rZT0iIzA2MTcyNyIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBmaWxsPSJ1cmwoI2dsb3cpIiBjeD0iMjA5IiBjeT0iNDIxIiByPSI4NSIgb3BhY2l0eT0iLjUwIi8+PGNpcmNsZSBmaWxsPSJ1cmwoI2dsb3cpIiBjeD0iMjA5IiBjeT0iNDIxIiByPSIzMSIgb3BhY2l0eT0iLjg0Ii8+CjxwYXRoIGZpbGw9IiNmZmZiZTEiIGQ9Ik0xOTggNDEzaDIydjE3aC0yMnoiLz4KPHBhdGggZD0iTTYwIDU0NGwxOSAyIDktMjMtMjAgOC01LTYgMTMtNy0xMC0xLTUtMTEgMTYgMiA2LTYgMTAgNCAxNC01IDExIDctMTAgMyAzIDQtMTYgMi0xMCAzMSAzMSA2IDQ3IDMgMzkgNyA2My0yIDM2IDQtOC0xNC0xOS0yIDctNi01LTMgMTctMiA5LTYgMTEgMyAxMC00IDE0IDgtOSAzIDUgNi0yNy0xIDkgMTcgNDYtNnY1NUg2MHoiLz4KPC9nPjwvZz48dXNlIGhyZWY9IiNyaW0iIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xNCIgc3Ryb2tlLXdpZHRoPSIxLjEiLz48L3N2Zz4=">Settings</h1>
       <nav id="categories" aria-label="Settings sections"></nav>
       <button class="return" data-go="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Recordings</button>
     </aside>
@@ -1245,7 +1245,9 @@ function art(k){
   const bg=c=>r(0,0,640,384,c);
   const grad=(a,b,c)=>`<linearGradient id="${u}" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="${a}"/><stop offset=".52" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
   const g=`url(#${u})`;
-  if(k==='web'||k==='bloom'){const light=k==='web';
+  if(k==='juniper'){
+    svg=bg('#fff7e6')+t(34,52,26,'Juniper','#3f2419',720)+t(34,166,57,'Fresh coffee,','#3f2419',750)+t(34,226,57,'every Friday.','#3f2419',750)+r(36,272,110,38,'#14744c',19)+t(49,297,18,'Subscribe','#fff',650)+`<g transform="translate(328 47) scale(.82)">${juniperPrint().replace(/<svg[^>]+>/,'').replace('</svg>','')}</g>`;pt=[90,291];
+  }else if(k==='web'||k==='bloom'){const light=k==='web';
     svg=bg(light?'#faf4e9':'#cdede0')+(light?grad('#ffffba','#fa682c','#ad2316'):grad('#f8fe80','#b2cf42','#275743'));
     svg+=`<g transform="translate(${light?'475 205':'320 185'})">${rep(27,i=>`<ellipse transform="rotate(${i*13.3333})" cx="${light?56:50}" cy="-62" rx="${light?54:28}" ry="100" fill="${g}" stroke="${light?'#ffb370':'#d8f790'}" stroke-width="1.2"/>`)}</g>`;
     if(light){svg+=t(36,47,28,'Forma',undefined,750)+dot(126,31,5,'#fe6039')+t(330,43,13,'Studio',undefined,600)+t(400,43,13,'Work',undefined,600)+t(456,43,13,'About',undefined,600)+r(536,21,78,34,'#272423',18)+t(552,43,13,'Contact','#fff')+t(35,160,57,'Made to','#241c16',400,'Host')+t(35,217,57,'move.','#241c16',400,'Host')+r(37,261,139,45,'#26231c',24)+t(66,289,16,'Our work','#fff',600);pt=[150,292]}
@@ -1320,7 +1322,7 @@ function show(html,after){
   clearTimeout(swapT);closeSys();stage.classList.add('swap');
   swapT=setTimeout(()=>{stage.innerHTML=html;stage.classList.remove('swap');if(after)after()},S.fresh||reduce?0:160);S.fresh=false;
 }
-function setCount(n){count.style.opacity=n?1:0;if(n)count.innerHTML=`<span>${n} of 9</span><span class="segs">${rep(9,i=>`<i class="${i<n?'on':''}"></i>`)}</span>`}
+function setCount(n){count.style.opacity=n?1:0;if(n)count.innerHTML=`<span>${n} of 10</span><span class="segs">${rep(10,i=>`<i class="${i<n?'on':''}"></i>`)}</span>`}
 const arrow='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg>';
 const advance=(text='Next')=>`<button class="btn advance" data-act="next">${text}${arrow}</button>`;
 function live(html){const l=$('#live');if(l)l.innerHTML=html||''}
@@ -1335,16 +1337,16 @@ function todo(i){
  ][i];
  if(S.step===7)c.innerHTML=[
   `Hold ${keys()} to start recording`,
-  `<span>Circle the green button and say ${say('Make this button bigger')}</span>`,
-  'Let go to copy your recording',
-  `<span class="copied">${CHK} Copied</span>`,
-  'Watch the Subscribe button'
+  `<span>Circle the Subscribe button.</span>`,
+  'Let go to stop and copy.',
+  '',
+  `<span>Say ${say('Make this button bigger')}</span>`
  ][i];
  if(S.step===8){
   c.innerHTML=[
     `Hold ${keys()} and tap <span class="keys" data-lock>${kcap('space')}</span>`,
     'Let go. It keeps recording.',
-    `Still recording. Press ${keys()} to stop.`,
+    `You’re still recording. Press ${keys()} to stop.`,
     'Recording stopped.'
   ][i];
   $('.hands').dataset.beat=i;
@@ -1358,7 +1360,7 @@ function updatePlay(){
 function openSys(html){stage.inert=true;sysw.inert=false;sysw.innerHTML=html;sysw.classList.add('open');stage.classList.add('behind')}
 function closeSys(){stage.inert=false;sysw.inert=true;sysw.classList.remove('open');stage.classList.remove('behind')}
 const perm=(title,why,label,act)=>`<div class="col"><h2 class="t">${title}</h2><p class="sub">${why}</p><button class="btn" data-act="${act}">${label}</button></div>`;
-const settingsPane=(crumb)=>`<div class="sys"><div class="crumb">Privacy &amp; Security › ${crumb}</div><div class="approw"><span>Can You See My Screen?</span><button class="sw ring" data-act="flip" aria-label="Turn on"></button></div><p style="margin-top:.8em">Turn on the switch.</p></div>`;
+const settingsPane=(crumb)=>`<div class="sys"><div class="crumb">Privacy &amp; Security › ${crumb}</div><div class="approw"><img alt="" width="36" height="36" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjMzIDI1OCAzNTIgMzUyIj4KPGRlZnM+CjxjbGlwUGF0aCBpZD0ibWFzayI+PHBhdGggaWQ9InJpbSIgZD0iTTE1NyAyOTJIMjYxQzM1MCAyOTIgMzUxIDMyMCAzNTEgMzgyVjQ4NkMzNTEgNTQ4IDM1MCA1NzYgMjYxIDU3NkgxNTdDNjggNTc2IDY3IDU0OCA2NyA0ODZWMzgyQzY3IDMyMCA2OCAyOTIgMTU3IDI5MloiLz48L2NsaXBQYXRoPgo8bGluZWFyR3JhZGllbnQgaWQ9InNreSIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMGEyNTQyIi8+PHN0b3Agb2Zmc2V0PSIuNTciIHN0b3AtY29sb3I9IiMxODQwNjUiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM0MjYxN2EiLz48L2xpbmVhckdyYWRpZW50Pgo8bGluZWFyR3JhZGllbnQgaWQ9IndhbGwiPjxzdG9wIHN0b3AtY29sb3I9IiMwODFiMzAiLz48c3RvcCBvZmZzZXQ9Ii40NiIgc3RvcC1jb2xvcj0iIzM2NTI2OSIvPjxzdG9wIG9mZnNldD0iLjY4IiBzdG9wLWNvbG9yPSIjYTViNWI4Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNzA4YjlhIi8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJsaWdodCI+PHN0b3Agc3RvcC1jb2xvcj0iI2ZmZjFiYiIgc3RvcC1vcGFjaXR5PSIuNjIiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmVlYmMiIHN0b3Atb3BhY2l0eT0iLjA4Ii8+PC9saW5lYXJHcmFkaWVudD4KPHJhZGlhbEdyYWRpZW50IGlkPSJnbG93Ij48c3RvcCBzdG9wLWNvbG9yPSIjZmZmIi8+PHN0b3Agb2Zmc2V0PSIuMTIiIHN0b3AtY29sb3I9IiNmZmYzYmQiIHN0b3Atb3BhY2l0eT0iLjk1Ii8+PHN0b3Agb2Zmc2V0PSIuMzIiIHN0b3AtY29sb3I9IiNmZmQ2ODUiIHN0b3Atb3BhY2l0eT0iLjU0Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZmZkOTkyIiBzdG9wLW9wYWNpdHk9IjAiLz48L3JhZGlhbEdyYWRpZW50Pgo8L2RlZnM+PGcgY2xpcC1wYXRoPSJ1cmwoI21hc2spIiBmaWxsPSIjMDYxNzI3Ij4KPHBhdGggZmlsbD0idXJsKCNza3kpIiBkPSJNNjAgMjkwaDMwMHYzMDBINjB6Ii8+PGcgZmlsbD0iI2RlZWRmZiI+PGNpcmNsZSBjeD0iMTY1IiBjeT0iMzM5IiByPSIyIiBvcGFjaXR5PSIwLjIxIi8+PGNpcmNsZSBjeD0iMTAxIiBjeT0iNDM4IiByPSIwLjciIG9wYWNpdHk9IjAuNDEiLz48Y2lyY2xlIGN4PSIyMzIiIGN5PSIzMTUiIHI9IjEiIG9wYWNpdHk9IjAuMiIvPjxjaXJjbGUgY3g9IjEwNSIgY3k9IjQxMiIgcj0iMiIgb3BhY2l0eT0iMC4yMiIvPjxjaXJjbGUgY3g9IjE0NCIgY3k9IjMyNCIgcj0iMiIgb3BhY2l0eT0iMC4yMSIvPjxjaXJjbGUgY3g9IjI5NCIgY3k9IjMzMiIgcj0iMSIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjMyNSIgY3k9IjMxNiIgcj0iMiIgb3BhY2l0eT0iMC4yMSIvPjxjaXJjbGUgY3g9IjMzMiIgY3k9IjM1NyIgcj0iMC43IiBvcGFjaXR5PSIwLjUzIi8+PGNpcmNsZSBjeD0iMzAyIiBjeT0iMzM1IiByPSIxLjQiIG9wYWNpdHk9IjAuNDQiLz48Y2lyY2xlIGN4PSIxMTkiIGN5PSIzMzEiIHI9IjEuNCIgb3BhY2l0eT0iMC41MyIvPjxjaXJjbGUgY3g9IjI5MSIgY3k9IjM0NyIgcj0iMC43IiBvcGFjaXR5PSIwLjU1Ii8+PGNpcmNsZSBjeD0iMjI5IiBjeT0iMzQ5IiByPSIxLjQiIG9wYWNpdHk9IjAuMjQiLz48Y2lyY2xlIGN4PSIyMjMiIGN5PSIzMTciIHI9IjAuNyIgb3BhY2l0eT0iMC4zMSIvPjxjaXJjbGUgY3g9IjIxMCIgY3k9IjQzNyIgcj0iMiIgb3BhY2l0eT0iMC4zOCIvPjxjaXJjbGUgY3g9IjIwMiIgY3k9IjQxNyIgcj0iMS40IiBvcGFjaXR5PSIwLjM3Ii8+PGNpcmNsZSBjeD0iMTQ2IiBjeT0iMzQ3IiByPSIxIiBvcGFjaXR5PSIwLjIzIi8+PGNpcmNsZSBjeD0iMjMwIiBjeT0iMzc3IiByPSIyIiBvcGFjaXR5PSIwLjM5Ii8+PGNpcmNsZSBjeD0iMjY5IiBjeT0iNDE1IiByPSIxLjQiIG9wYWNpdHk9IjAuNTYiLz48Y2lyY2xlIGN4PSIzMzMiIGN5PSIzMTkiIHI9IjAuNyIgb3BhY2l0eT0iMC41Ii8+PGNpcmNsZSBjeD0iMTkwIiBjeT0iMzQzIiByPSIxLjQiIG9wYWNpdHk9IjAuMjciLz48Y2lyY2xlIGN4PSIzMjEiIGN5PSI0MjYiIHI9IjIiIG9wYWNpdHk9IjAuMiIvPjxjaXJjbGUgY3g9IjMyOSIgY3k9IjMyMCIgcj0iMS40IiBvcGFjaXR5PSIwLjM5Ii8+PGNpcmNsZSBjeD0iMjYwIiBjeT0iMzkwIiByPSIyIiBvcGFjaXR5PSIwLjU1Ii8+PGNpcmNsZSBjeD0iMjg3IiBjeT0iNDE3IiByPSIwLjciIG9wYWNpdHk9IjAuMjMiLz48Y2lyY2xlIGN4PSIzMjQiIGN5PSIzNzAiIHI9IjIiIG9wYWNpdHk9IjAuMjIiLz48Y2lyY2xlIGN4PSI5OCIgY3k9IjM4MCIgcj0iMiIgb3BhY2l0eT0iMC4zNiIvPjxjaXJjbGUgY3g9IjI2NiIgY3k9IjM5OSIgcj0iMS40IiBvcGFjaXR5PSIwLjE5Ii8+PGNpcmNsZSBjeD0iMzIzIiBjeT0iNDE5IiByPSIxLjQiIG9wYWNpdHk9IjAuMjgiLz48Y2lyY2xlIGN4PSIyMzkiIGN5PSIzMzAiIHI9IjIiIG9wYWNpdHk9IjAuMjEiLz48Y2lyY2xlIGN4PSIxMzgiIGN5PSIzNzQiIHI9IjEiIG9wYWNpdHk9IjAuMzMiLz48Y2lyY2xlIGN4PSIxODQiIGN5PSI0MDEiIHI9IjIiIG9wYWNpdHk9IjAuMjMiLz48Y2lyY2xlIGN4PSIxMjUiIGN5PSI0MTUiIHI9IjIiIG9wYWNpdHk9IjAuNTMiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIzMzYiIHI9IjIiIG9wYWNpdHk9IjAuNTMiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSI0MDciIHI9IjEuNCIgb3BhY2l0eT0iMC40MiIvPjxjaXJjbGUgY3g9IjMyOCIgY3k9IjM2MCIgcj0iMSIgb3BhY2l0eT0iMC4yMyIvPjxjaXJjbGUgY3g9IjEyOCIgY3k9IjMzOSIgcj0iMSIgb3BhY2l0eT0iMC4zMiIvPjxjaXJjbGUgY3g9Ijg2IiBjeT0iNDI1IiByPSIxIiBvcGFjaXR5PSIwLjM0Ii8+PGNpcmNsZSBjeD0iMTU1IiBjeT0iMzAyIiByPSIxIiBvcGFjaXR5PSIwLjQ0Ii8+PGNpcmNsZSBjeD0iMjE5IiBjeT0iMzk1IiByPSIxLjQiIG9wYWNpdHk9IjAuMjYiLz48L2c+CjxwYXRoIGZpbGw9IiMxYjM1NGMiIGQ9Ik02MCA0NTRsNDggOSAyNyAzIDUwIDI3IDQxLTQgNDIgOCA2MS0xMCAzNCA2djkwSDYweiIvPgo8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwIC0xMSkiPjxwYXRoIGZpbGw9InVybCgjbGlnaHQpIiBkPSJNMjExIDQxMmwxNTAtMjJ2NThsLTE1MC0xOXoiLz4KPHBhdGggZmlsbD0iIzEzMjkzZCIgZD0iTTEyMyA1MzFoMTU2djQ5SDEyM3oiLz48cGF0aCBmaWxsPSIjNTQ3MDgyIiBkPSJNMjI5IDUzNWwyOS0yMSAyMSAxOXY0NmgtNTB6Ii8+CjxwYXRoIGQ9Ik0xMTMgNTM2bDI1LTIzaDEyMGwzMSAyNC0zMS0yMC0yOSAxOXpNMTQwIDUwMmgxMXYyMmgtMTF6Ii8+CjxwYXRoIGZpbGw9IiNmZmNmNzgiIGQ9Ik0xNDAgNTQxaDd2MTJoLTd6TTE2MCA1NDFoN3YxMmgtN3pNMjUwIDU0MWg3djEyaC03ek0yNjUgNTQxaDd2MTJoLTd6Ii8+CjxwYXRoIGZpbGw9InVybCgjd2FsbCkiIGQ9Ik0xOTIgNDQzaDM0bDE1IDEzM2gtNjR6Ii8+CjxwYXRoIGQ9Ik0xODAgNDM3aDU4bC0xMiAxNGgtMzR6TTE5NCA0MTBoMzB2MjloLTMwek0xODggNDExbDIxLTE2IDIxIDE2eiIvPgo8cGF0aCBkPSJNMjExIDQ2Nmg1djExaC01ek0yMTEgNTAwaDV2MTFoLTV6TTIxMSA1MzRoNXYxMWgtNXoiLz48cGF0aCBkPSJNMjA5IDM3OXYyMU0xODAgNDI1aDU4TTE4MiA0MjV2MTNtOS0xM3YxM205LTEzdjEzbTktMTN2MTNtOS0xM3YxM205LTEzdjEzbTktMTN2MTMiIHN0cm9rZT0iIzA2MTcyNyIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBmaWxsPSJ1cmwoI2dsb3cpIiBjeD0iMjA5IiBjeT0iNDIxIiByPSI4NSIgb3BhY2l0eT0iLjUwIi8+PGNpcmNsZSBmaWxsPSJ1cmwoI2dsb3cpIiBjeD0iMjA5IiBjeT0iNDIxIiByPSIzMSIgb3BhY2l0eT0iLjg0Ii8+CjxwYXRoIGZpbGw9IiNmZmZiZTEiIGQ9Ik0xOTggNDEzaDIydjE3aC0yMnoiLz4KPHBhdGggZD0iTTYwIDU0NGwxOSAyIDktMjMtMjAgOC01LTYgMTMtNy0xMC0xLTUtMTEgMTYgMiA2LTYgMTAgNCAxNC01IDExIDctMTAgMyAzIDQtMTYgMi0xMCAzMSAzMSA2IDQ3IDMgMzkgNyA2My0yIDM2IDQtOC0xNC0xOS0yIDctNi01LTMgMTctMiA5LTYgMTEgMyAxMC00IDE0IDgtOSAzIDUgNi0yNy0xIDkgMTcgNDYtNnY1NUg2MHoiLz4KPC9nPjwvZz48dXNlIGhyZWY9IiNyaW0iIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xNCIgc3Ryb2tlLXdpZHRoPSIxLjEiLz48L3N2Zz4="><span>Can You See My Screen?</span><button class="sw ring" data-act="flip" aria-label="Turn on"></button></div><p style="margin-top:.8em">Turn on the switch.</p></div>`;
 
 // Original coffee-country print for the sample site.
 function juniperPrint(){
@@ -1437,14 +1439,36 @@ const trailPen=pen($('#inkLayer'));
 function drawingLesson(){
  S.learning=true;S.practiced=false;
  show(`<div class="learn"><h2 class="t">Draw while you record</h2>
- <div id="cue" aria-live="polite"></div>
- <div class="paper" id="pad" data-holdarea><canvas></canvas>
- <svg viewBox="0 0 440 148" fill="none"><path d="M79 92C132 4 208 4 193 67S98 126 154 80 303 15 269 67 176 132 221 85 292 41 325 71Q351 94 379 64"/></svg>
- </div><p id="live">The line fades on its own.</p></div>`,()=>{S.pad=pen($('#pad'));teach(0)})
+ <div class="cue" id="cue" aria-live="polite"></div><div id="exercise"></div></div>`,()=>teach(0))
 }
 function teach(i){
- const c=$('#cue');if(!c)return;
- c.innerHTML=[`Hold ${keys()} and move your pointer over the grid.`,'Keep holding and draw a line on the grid.','Let go and watch the line fade.'][i];
+ $('#cue').textContent=[`Hold ${kwords(K)}`,'Trace the dotted line.','Let go to stop recording.'][i];
+ if(!i)$('#exercise').innerHTML=kb();
+ if(i===1){
+   S.trace=[];S.span=[1,0];S.breakLine=false;
+   $('#exercise').innerHTML=`<div class="paper" id="pad"><svg viewBox="0 0 440 148" preserveAspectRatio="none"><path class="route" d="M48 99C144 -73 270 222 392 47"/><path class="stroke"/></svg></div>`;
+ }
+}
+function inkAt(e){
+ const r=$('#pad').getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+ if(x<0||x>1||y<0||y>1){S.breakLine=true;return}
+ const t=performance.now()-S.holdAt;
+ if(S.trace.length>=1800)S.trace=S.trace.filter((q,i)=>i%2===0||q.d.startsWith("M"));
+ const d=(S.breakLine||!S.trace.length?'M':'L')+(440*x).toFixed(1)+' '+(148*y).toFixed(1);
+ S.breakLine=false;
+ S.trace.push({d,t,x:S.px,y:S.py});
+ const line=$('#pad .stroke');line.setAttribute('d',(line.getAttribute('d')||'')+d);
+ S.span=[Math.min(S.span[0],x),Math.max(S.span[1],x)];
+ checkStroke(t)
+}
+function checkStroke(t){
+ if(S.practiced||S.trace.length<3)return;
+ const span=S.span[1]-S.span[0];
+ if(span>=.56||(t>=3000&&span>=.12)){S.stopAt=t;S.practiced=true;teach(2)}
+}
+function bridge(){
+ S.play=null;S.learning=false;S.phase=3;setCount(8);
+ show(`<div class="col"><h2 class="t">Try it with ${exampleAgent()[0]}</h2><p class="sub">Ask for a bigger Subscribe button on a coffee website.</p>${advance('Try it')}</div>`);hint()
 }
 function practiceSite(){
  S.learning=false;S.phase=0;S.traced=false;
@@ -1453,6 +1477,9 @@ function practiceSite(){
 function offerPaste(){
  const [name,asset]=exampleAgent(),host=$('.practice');
  host.classList.add('handoff');
+ $('#pdrop').innerHTML=`<span class="th">${art('juniper')}</span><p>Copied<br><small>Paste into ${name} with ⌘V</small></p>`;
+ pill.className='pill done';
+ later(()=>{if(S.phase===1&&pill.classList.contains('done'))pill.className='pill'},3200);
  const browser=host.querySelector('.browser');
  browser.hidden=true;
  const composer=host.querySelector('.composer');
@@ -1503,10 +1530,10 @@ const STEPS=[
    <div class="agents">${AGENTS.map(a=>`<button class="agent ${a[2]?'sel':'none'}" ${a[2]?'data-act="tog"':'disabled'}>${logo(a[1])}<span><b>${a[0]}</b><small>${a[2]?'Found':'Not installed'}</small></span><span class="tick">${TICK}</span></button>`).join('')}</div>
    <button class="btn" id="cbtn" data-act="connect">Connect 4 agents</button></div>`)},
  ()=>{setCount(6);S.phase=0;show(`<div class="lesson"><div class="instruction" id="cue" aria-live="polite"></div>${kb()}<div class="live" id="live"></div></div>`,()=>todo(0))},
- ()=>{setCount(7);S.phase=0;if(S.learned)practiceSite();else drawingLesson()},
- ()=>{setCount(8);S.phase=0;show(`<div class="col hands"><h2 class="t">Record hands-free</h2>
+ ()=>{setCount(7);S.phase=0;drawingLesson()},
+ ()=>{setCount(9);S.phase=0;show(`<div class="col hands"><h2 class="t">Record hands-free</h2>
    <div id="cue" aria-live="polite"></div><div class="live" id="live"></div></div>`,()=>todo(0))},
- ()=>{setCount(9);show(`<div class="col"><h2 class="t">Open at login?</h2><p class="sub">Then the shortcut is ready whenever your Mac starts.</p>
+ ()=>{setCount(10);show(`<div class="col"><h2 class="t">Open at login?</h2><p class="sub">Then the shortcut is ready whenever your Mac starts.</p>
    <div class="two"><button class="btn" data-act="next">Open at login</button><button class="btn second" data-act="next">Not now</button></div></div>`)},
  ()=>{setCount(0);show(`<div class="col ready"><h1 class="end">You’re set.</h1>
    <div class="recall">${kk()}</div><p class="lede">Hold to record. Let go to copy.</p>
@@ -1514,14 +1541,14 @@ const STEPS=[
 ];
 
 function tip(){$('#pdrop').innerHTML=`<p>The app lives here<br><small>Click the notch for recordings and settings</small></p>`;pill.className='pill tip';later(()=>{if(pill.className==='pill tip')pill.className='pill'},5200)}
-function go(n){S.learning=false;S.pad=null;if(n===0){S.learned=false;S.agentOrder=[];S.example=null}setup.classList.toggle('quiet',[6,7].includes(n));setup.classList.toggle('dawn',n>=8);S.rebind=null;S.byPtr=S.hold=S.locked=false;display.classList.remove('holding');pill.className='pill';timers.forEach(clearTimeout);timers=[];S.play=null;display.classList.remove('free');S.step=n;S.phase=0;S.copied=false;S.to=ALT[n];STEPS[n]();hint()}
+function go(n){S.learning=false;if(n===0){S.agentOrder=[];S.example=null}setup.classList.toggle('quiet',[6,7].includes(n));setup.classList.toggle('dawn',n>=8);S.rebind=null;S.byPtr=S.hold=S.locked=false;display.classList.remove('holding');pill.className='pill';timers.forEach(clearTimeout);timers=[];S.play=null;display.classList.remove('free');S.step=n;S.phase=0;S.copied=false;S.to=ALT[n];STEPS[n]();hint()}
 function permOff(what,why,pane){show(perm(what+' is off',why,'Open System Settings',pane))}
 function reopenScreen(){show(perm('Reopen the app','Screen recording turns on when the app reopens. Setup carries on at the next step.','Reopen','reopen'))}
 function clash(){S.rebind=null;closeSys();show(`<div class="col"><div class="bigkeys keys">${caps(['fn','⌃'])}</div><h2 class="t">Wispr Flow already uses these keys</h2><p class="sub">Pick a different shortcut for recording. You can change it later in Settings.</p>
   <div><button class="btn" data-act="altkeys">Use control + option</button><button class="btn second" data-act="custom">Choose my own</button></div></div>`)}
 
 const ACT={
- next:b=>{if(S.step===9)$('[aria-label="Open at login"]').classList.toggle('on',!b.classList.contains('second'));go(S.step+1)},
+ next:b=>{if(S.step===7&&S.learning)return bridge();if(S.step===7&&S.phase===3)return practiceSite();if(S.step===9)$('[aria-label="Open at login"]').classList.toggle('on',!b.classList.contains('second'));go(S.step+1)},
  askMic:()=>openSys(`<div class="sys alert"><h4>“Can You See My Screen?” would like to access the microphone.</h4><p>This records what you say.</p><div class="row"><button data-act="deny">Don’t Allow</button><button class="go ring" data-act="next">Allow</button></div></div>`),
  askScreen:()=>openSys(settingsPane('Screen &amp; System Audio Recording')),
  askKeys:()=>openSys(settingsPane('Input Monitoring')),
@@ -1584,9 +1611,12 @@ const canHold=()=>!sysw.classList.contains('open')&&(S.view==='notch'||(S.view==
 const N=24,mmss=x=>Math.floor(x/60)+':'+String(Math.floor(x)%60).padStart(2,'0'),cap=h=>h.replace(/\sid="[^"]*"/g,'');
 function lasso(){const f=t=>(60+54*Math.cos(t)).toFixed(1)+' '+(36+30*Math.sin(t)).toFixed(1);
   return `<svg class="lasso" id="lasso" viewBox="0 0 120 72">${rep(N,i=>`<path class="s" d="M${f((i+.2)/N*TAU)}A54 30 0 0 1 ${f((i+.8)/N*TAU)}"/>`)}<circle class="orb" r="3.6"><animateMotion dur="2.6s" repeatCount="indefinite" path="M114 36A54 30 0 1 1 6 36A54 30 0 1 1 114 36"/></circle></svg>`}
-function resetLasso(){S.traceGone=false;S.lit=new Set();S.traced=false;S.li=-1;const l=$('#lasso');if(l){l.classList.remove('done','going');$$('#lasso .s').forEach(e=>e.classList.remove('on'))}}
+function resetLasso(){S.lit=new Set();S.traced=false;S.li=-1;const l=$('#lasso');if(l){l.classList.remove('done','going');$$('#lasso .s').forEach(e=>e.classList.remove('on'))}}
 function markSeg(i){i=((i%N)+N)%N;if(S.lit.has(i)||S.traced)return;S.lit.add(i);const l=$('#lasso'),sg=$$('#lasso .s')[i];if(sg)sg.classList.add('on');if(l)l.classList.add('going');
-  if(S.lit.size>=N-3){S.traced=true;trailPen.clear();$$('#lasso .s').forEach(e=>e.classList.add('on'));if(l)l.classList.add('done');later(()=>{if(S.hold&&S.traced&&S.step===7){S.traceGone=true;if(S.said)todo(2)}},reduce?0:590)}}
+  if(S.lit.size>=N-3){S.traced=true;trailPen.clear();$$('#lasso .s').forEach(e=>e.classList.add('on'));if(l)l.classList.add('done');
+    S.sayAt=performance.now();todo(4)
+  }
+}
 function traceAt(cx,cy){const l=$('#lasso');if(!l||S.traced)return;const r=l.getBoundingClientRect(),dx=(cx-r.left-r.width/2)/(r.width*.45),dy=(cy-r.top-r.height/2)/(r.height*.417),d=Math.hypot(dx,dy);
   if(d<.4||d>2.3){S.li=-1;return}const i=Math.floor((Math.atan2(dy,dx)/TAU+1)%1*N);
   if(S.li>=0){const k=((i-S.li+N+N/2)%N)-N/2;if(k&&Math.abs(k)<=4){const st=Math.sign(k);for(let j=S.li;j!==i;j=(j+st+N)%N)markSeg(j)}}
@@ -1598,42 +1628,45 @@ function startHold(){
   if(S.hold||!canHold()||stage.classList.contains('swap')&&S.view==='setup')return;S.hold=true;S.locked=false;S.said=false;S.holdAt=performance.now();$('#ptime').textContent='0:00';S.copied=false;S.trail=[];
   display.classList.remove('free');display.classList.add('holding');pill.className='pill rec';$('#pstop').textContent='Press again to stop';
   trailPen.clear();
-  if(S.learning){S.pad.clear();S.practiced=false;teach(1);live('The line fades on its own.')}
+  if(S.learning){S.practiced=false;teach(1)}
   else if(S.view==='setup'){resetLasso();if(S.step!==8)todo(1);live('')}
   if(S.view==='notch'){$('#dbox').className='box';$('#dbox').textContent='Message'}
 }
 function lock(){if(!S.hold||S.locked)return;S.locked=true;pill.classList.add('locked');if(S.view==='setup'&&S.step===8)todo(1)}
 function freed(){if(!S.hold||!S.locked)return;display.classList.add('free');if(S.view==='setup'&&S.step===8){todo(2)}}
-function endHold(){
-  if(!S.hold)return;const wasLocked=S.locked;S.hold=false;S.locked=false;display.classList.remove('holding','free');
-  const ms=performance.now()-S.holdAt,secs=ms/1000,sec=Math.max(1,Math.round(secs)),dur=mmss(sec);
-  if(S.learning){
-    pill.className='pill';
-    if(S.practiced){S.learned=true;S.phase=1;$('#pad').classList.add('drawn');$('#cue').textContent='Your drawing stays in the recording.';later(()=>{practiceSite();hint()},reduce?0:670)}
-    else{teach(0);live('Draw a longer line over the grid, then let go.')}
-    return
-  }
-  const back=msg=>{pill.className='pill';if(S.view==='setup'){todo(0);live(msg);$$('#say span').forEach(x=>x.classList.remove('lit'));resetLasso()}};
-  if(!wasLocked&&secs<.45){back('Keep holding while you talk, then let go.');return}
-  if(S.view==='setup'&&S.step===7&&!S.traced){back('Circle the button while you hold.');return}
-  if(S.view==='setup'&&S.step===8){if(!wasLocked){back('Tap space before you let go.');return}
-    pill.className='pill';S.phase=2;todo(3);nextBtn();return}
-  S.dur=dur;S.copied=true;$('#ptime').textContent=dur;
-  if(S.view==='setup'&&S.step===6){
-    todo(1);
-    const shot={menu:cap($('.menubar').outerHTML),pill:cap(pill.outerHTML),stage:cap(stage.innerHTML),count:count.innerHTML},trail=S.trail.slice();
+function review(ms,sec,dur,drawing){
+    const shot={menu:cap($('.menubar').outerHTML),pill:cap(pill.outerHTML),stage:cap(stage.innerHTML),count:count.innerHTML},trail=drawing?S.trace:S.trail.slice();
     pill.className='pill';S.phase=2;
     hint();
-    show(`<div class="review"><h2 class="t">Your first recording</h2>
+    show(`<div class="review"><h2 class="t">${drawing?"Your drawing":"Your first recording"}</h2>
       <div class="player"><div class="mini holding" inert><div class="scale"><div class="dim" style="opacity:.62"></div>${shot.menu}${shot.pill}<div class="win mwin quiet"><canvas class="mscene"></canvas><div class="lights"><i></i><i></i><i></i></div><div class="count">${shot.count}</div><div class="stage">${shot.stage}</div></div><div class="edge"></div><div class="cur pc" id="pc"></div></div></div>
       <div class="pt"><button id="play"></button><span id="ptm">0:00</span><span class="wv" id="pwv">${rep(66,i=>`<i style="height:${(15+85*Math.abs(Math.sin(i*1.73+.4))*Math.abs(Math.sin(i*.25+.5))).toFixed(0)}%"></i>`)}<input id="seek" aria-label="Playback position" type="range" min="0" max="1000" value="0"></span><span>${dur}</span></div>
-      <p id="psaid">${words('Can you see my screen?')}</p></div>${advance('Try with an agent')}</div>`,()=>{
+      ${drawing?'':`<p id="psaid">${words('Can you see my screen?')}</p>`}</div>${advance()}</div>`,()=>{
         const m=$('.mscene');if(m&&scene.width){m.style.filter=scene.style.filter;m.width=scene.width;m.height=scene.height;m.getContext('2d').drawImage(scene,0,0)}
-        const P=S.play={t0:performance.now(),dur:ms,sec,trail,last:{x:S.px,y:S.py},p:0,paused:reduce};
+        const P=S.play={t0:performance.now(),dur:ms,sec,trail,last:{x:S.px,y:S.py},p:drawing&&reduce?1:0,paused:reduce,stopAt:S.stopAt,ink:drawing?$(".mini .stroke"):null};
         updatePlay();
         $('#play').onclick=()=>{if(P.p>=1)P.p=0;P.t0=performance.now()-P.p*P.dur;P.paused=!P.paused;updatePlay()};
         $('#seek').oninput=e=>{P.p=e.target.value/1000;P.t0=performance.now()-P.p*P.dur};
       });
+}
+function endHold(){
+  if(!S.hold)return;const wasLocked=S.locked;S.hold=false;S.locked=false;display.classList.remove('holding','free');
+  const ms=performance.now()-S.holdAt,secs=ms/1000,sec=Math.max(1,Math.round(secs)),dur=mmss(sec);
+  if(S.learning){
+    if(S.practiced)review(ms,sec,dur,true);
+    else{pill.className='pill';teach(0)}
+    return
+  }
+  const back=msg=>{pill.className='pill';if(S.view==='setup'){todo(0);live(msg);$$('#say span').forEach(x=>x.classList.remove('lit'));resetLasso()}};
+  if(!wasLocked&&secs<.45){back('Keep holding while you talk, then let go.');return}
+  if(S.view==='setup'&&S.step===7&&S.traced&&!S.said){back('Keep holding until you’ve said what to change.');return}
+  if(S.view==='setup'&&S.step===7&&!S.traced){back('Circle the button while you hold.');return}
+  if(S.view==='setup'&&S.step===8){if(!wasLocked){back('Tap space before you let go.');return}
+    pill.className='pill';S.phase=2;todo(3);nextBtn();return}
+  S.dur=dur;S.copied=S.view!=='setup'||S.step===7;$('#ptime').textContent=dur;
+  if(S.view==='setup'&&S.step===6){
+    todo(1);
+    review(ms,sec,dur,false);
     return}
   if(S.view==='setup'){S.phase=1;pill.className='pill';todo(3);live('');hint();offerPaste()}
   else{$('#pdrop').innerHTML=`<span class="th">${art('chart')}</span><p>Copied<br><small>Paste into your agent with ⌘V</small></p>`;pill.className='pill done';later(()=>{if(pill.classList.contains('done'))pill.className='pill'},3200);const b=$('#dbox');b.className='box want';b.innerHTML='Paste '+kk(['⌘','V'])}
@@ -1648,7 +1681,7 @@ const place=e=>{const r=display.getBoundingClientRect();S.px=(e.clientX-r.left)/
 display.addEventListener('pointermove',e=>{place(e);
   if(S.hold){
     if(S.learning){
-      if(e.target.closest('#pad')&&S.pad.move(e)>.32&&!S.practiced){S.practiced=true;teach(2)}
+      inkAt(e)
       return
     }
     if(S.view==='notch'||S.step===6||S.step===7&&!S.traced)trailPen.move(e);
@@ -1760,7 +1793,7 @@ function hint(){
   if(S.view==='setup'&&S.step===3)h+=' <button data-act2="clash" id="clashbtn">Preview a shortcut conflict with Wispr Flow.</button>';
   if(S.view==='setup'&&S.step===4)h='This step shows only when Wispr Flow is installed.';
   if(S.view==='setup'&&S.step===6)h=S.phase?'Play the clip or drag the waveform. The voice and transcript are simulated.':'In this demo, hold Space or press and hold the highlighted keys on screen. Release to finish.';
-  if(S.view==='setup'&&S.step===7)h=S.learning?'Hold Space and move the pointer over the grid, or drag directly on the grid. Let go to continue.':S.phase===2?'This demo shows how an agent uses the screen recording and transcript.':S.phase?'Press ⌘V or click the agent composer. This is a simulation.':'Hold Space or drag on the coffee site. Circle Subscribe, then let go.';
+  if(S.view==='setup'&&S.step===7)h=S.learning?(S.phase?'Play the clip or drag the waveform.':'Hold Space or drag from the highlighted keys to trace the line.'):S.phase===3?'Click Try it to open the demo website.':S.phase===2?'This demo shows how an agent uses the screen recording and transcript.':S.phase?'Press ⌘V or click the agent composer. This is a simulation.':'Hold Space or drag on the coffee site. Follow the prompts until you’re asked to let go.';
   if(S.view==='setup'&&S.step===8)h=S.phase?'Click Next to continue.':'In this demo, hold Space, tap Return, release Space, then press Space again. Or click the space key on screen, then the shortcut.';
   $('#hint').innerHTML=h;const cb=$('#clashbtn');if(cb)cb.onclick=clash;
 }
@@ -1784,9 +1817,15 @@ function frame(ms){
   $('#coach').classList.toggle('on',S.hold&&!S.locked&&S.view==='notch'&&performance.now()-S.holdAt>1300);
   if(S.hold){const held=performance.now()-S.holdAt,s=Math.floor(held/1000),n=pwave.children.length;$('#ptime').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
     [...pwave.children].forEach((b,i)=>b.style.height=(.2+1.15*Math.sin(Math.PI*(i+.5)/n)*Math.abs(Math.sin(t*(7+i*.9)+i))*(.45+.55*Math.abs(Math.sin(t*2.6+i*.4))))+'em');
-    if(S.view==='setup'&&!S.learning){const sp=$$('#say span'),k=Math.floor(held/280);sp.forEach((x,i)=>x.classList.toggle('lit',i<k));
-      if(sp.length&&!S.said&&k>sp.length){S.said=true;if(S.step!==7||S.traceGone)todo(2)}}}
+    if(S.learning)checkStroke(held);
+    if(S.view==='setup'&&!S.learning){const sp=$$('#say span'),k=Math.floor((S.step===7?performance.now()-S.sayAt:held)/280);sp.forEach((x,i)=>x.classList.toggle('lit',i<k));
+      if(sp.length&&!S.said&&k>sp.length){S.said=true;todo(2)}}}
   if(S.play){const P=S.play,el=$('#pc');if(!el)S.play=null;else{const p=P.paused?P.p:clamp((ms-P.t0)/P.dur),T=p*P.dur;P.p=p;if(!P.paused&&p>=1){P.paused=true;updatePlay()}$('#seek').value=p*1000;let pt=P.trail[0]||P.last;for(const q of P.trail){if(q.t<=T)pt=q;else break}
+    if(P.ink){
+      const stroke=P.trail.filter(q=>q.t<=T);
+      if(stroke.length!==P.visible){P.visible=stroke.length;P.ink.setAttribute('d',stroke.map(q=>q.d).join(''))}
+      $('.mini .cue').textContent=T>=P.stopAt?'Let go to stop recording.':'Trace the dotted line.'
+    }
     el.style.left=pt.x*100+'%';el.style.top=pt.y*100+'%';$('#ptm').textContent=mmss(p*P.sec);const time=$('.mini .wing.l span:last-child');if(time)time.textContent=mmss(p*P.sec);
     $$('#pwv i').forEach((b,i,a)=>b.classList.toggle('on',i/a.length<p));$$('#psaid span').forEach((w,i)=>w.classList.toggle('lit',p>i/5))}}
   requestAnimationFrame(frame);
