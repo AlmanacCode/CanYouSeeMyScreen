@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Anchor the row action menu to the row ellipsis that was clicked; currently it opens far to the left."
+  },
+  {
+    "id": "q1",
+    "question": "Which row's action button is clicked?",
+    "answer": "Fern Paper, shipment SH-1046."
+  },
+  {
+    "id": "q2",
+    "question": "Where does the menu open relative to the clicked button?",
+    "answer": "Far to the left and slightly below."
+  },
+  {
+    "id": "q3",
+    "question": "What is the last menu item?",
+    "answer": "Print packing slip."
+  }
+]

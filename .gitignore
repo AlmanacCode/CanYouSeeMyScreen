@@ -4,3 +4,11 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 design/prototype/build/v/
+__pycache__/
+# Test recordings are rebuilt by experiments/fixtures/build.py; media stays out of git.
+experiments/fixtures/*/recording.mp4
+experiments/fixtures/*/audio.wav
+experiments/probes/**/*.mp4
+experiments/probes/**/*.mov
+experiments/probes/**/*.wav
+experiments/probes/**/runs/

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Rename Test delivery to Run test; move Warehouse immediately before Delivery status; remove Bulk archive; default Include tracking links to off for new workspaces only."
+  },
+  {
+    "id": "q1",
+    "question": "Which button is to be renamed and what is the new name?",
+    "answer": "Test delivery becomes Run test."
+  },
+  {
+    "id": "q2",
+    "question": "Which column moves where?",
+    "answer": "Warehouse moves immediately before Delivery status."
+  },
+  {
+    "id": "q3",
+    "question": "Which action is removed?",
+    "answer": "Bulk archive."
+  },
+  {
+    "id": "q4",
+    "question": "Which setting should default to off, and for whom?",
+    "answer": "Include tracking links, for new workspaces only."
+  }
+]

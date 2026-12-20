@@ -1,0 +1,27 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Default Include tracking links to off for new workspaces only; leave Send export receipts alone; add a Retry scheduled badge beside the shipment reference on retried rows while preserving Delivery status."
+  },
+  {
+    "id": "q1",
+    "question": "Which switch was marked first and then corrected?",
+    "answer": "Send export receipts."
+  },
+  {
+    "id": "q2",
+    "question": "Which switch is the corrected target?",
+    "answer": "Include tracking links."
+  },
+  {
+    "id": "q3",
+    "question": "Where should the new badge appear?",
+    "answer": "Beside the shipment reference in the Shipment queue, on retried rows."
+  },
+  {
+    "id": "q4",
+    "question": "What exact label should the badge show?",
+    "answer": "Retry scheduled."
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Keep the left sidebar and content stable when switching to the In transit filter; eliminate the brief sidebar collapse and content jump."
+  },
+  {
+    "id": "q1",
+    "question": "What moves during the glitch?",
+    "answer": "The left navigation briefly shrinks to an icon rail and the table shifts left, then both snap back."
+  },
+  {
+    "id": "q2",
+    "question": "Which filter is selected after the switch?",
+    "answer": "In transit."
+  },
+  {
+    "id": "q3",
+    "question": "Approximately when does the sidebar glitch occur?",
+    "answer": "From 12.27 to 12.57 seconds, about 0.30 seconds."
+  }
+]

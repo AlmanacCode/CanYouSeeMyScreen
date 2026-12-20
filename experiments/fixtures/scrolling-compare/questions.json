@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Make Export ledger's Net settlement match the Posted ledger's Net settlement of $48,719.42; the export currently reads $48,179.42."
+  },
+  {
+    "id": "q1",
+    "question": "What exact value does the earlier section show for the marked row?",
+    "answer": "$48,719.42."
+  },
+  {
+    "id": "q2",
+    "question": "What exact value does the later section show for the marked row?",
+    "answer": "$48,179.42."
+  },
+  {
+    "id": "q3",
+    "question": "Which section should be changed?",
+    "answer": "Export ledger."
+  }
+]

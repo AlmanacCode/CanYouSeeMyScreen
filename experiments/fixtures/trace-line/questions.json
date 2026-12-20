@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Fix the export failure identified by the underlined ValueError concerning warehouse code EU-17."
+  },
+  {
+    "id": "q1",
+    "question": "What is the exact line the user underlines?",
+    "answer": "ValueError: unknown warehouse code 'EU-17' in returns_export"
+  },
+  {
+    "id": "q2",
+    "question": "Which command started the export?",
+    "answer": "python -m jobs.export_returns --region eu --batch B-2098"
+  },
+  {
+    "id": "q3",
+    "question": "What file and line are in the last stack frame?",
+    "answer": "jobs/warehouse.py, line 117."
+  }
+]

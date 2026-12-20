@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Move Redact recipient notes directly below Send export receipts, keeping all other rows in their current order."
+  },
+  {
+    "id": "q1",
+    "question": "Which setting is marked as the source?",
+    "answer": "Redact recipient notes."
+  },
+  {
+    "id": "q2",
+    "question": "Which setting should it sit under?",
+    "answer": "Send export receipts."
+  },
+  {
+    "id": "q3",
+    "question": "Which settings are visually between the source and destination before the change?",
+    "answer": "Include tracking links and Use warehouse timezone."
+  }
+]
