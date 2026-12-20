@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""Refined v2 prototype of the `cysms` CLI (Neon design).
+
+Fixes applied after v1 prototype testing:
+1. Frame-exact two-stage seeking (fixes ffmpeg coarse-seek snap that put the flash into BEFORE).
+2. Hard <=1920px long-edge invariant on all composite images (never triggers harness downscaling).
+3. Connected hot-region cropping on `motion --strip` (crops to the transient toast/banner rather than whole shifted table) + 0.10s pre/post safety margin.
+4. Smarter `--compare --focus` (generous 960x500 crop centered around each target's pointer/region, or matching box).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import sys
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+MONO = "/System/Library/Fonts/Menlo.ttc"
+
+HELP_TEXT = """cysms — inspect a "Can You See My Screen?" recording
+
+Usage:
+  cysms show   <dir> [--grep <text>] [--from <t>] [--to <t>] [--json]
+  cysms frame  <dir> <target>... [--focus] [--clean] [--box x,y,w,h] [--compare] [--mark]
+  cysms grid   <dir> [from..to] [--cols 3] [--rows 3] [--fps <n>]
+  cysms motion <dir> [from..to] [--top 3] [--strip]
+  cysms clip   <dir> <from..to> [--audio]
+
+Targets (<t> or event id):
+  Seconds (10.4), mm:ss (1:23.5), or an id from README.md:
+  s1 (stroke), c1 (click), d1 (pointer dwell), m1 (motion spike),
+  or @word:<phrase> (resolves to the exact moment that phrase was spoken).
+
+Examples:
+  cysms show   <dir> --grep "overdue"
+  cysms frame  <dir> s1 --focus
+  cysms frame  <dir> d3 --focus --clean
+  cysms frame  <dir> @word:"line 48" --focus --clean
+  cysms frame  <dir> 1.0 d1 --compare --focus
+  cysms motion <dir> 9.5..11.5 --strip
+  cysms grid   <dir> 16..24 --cols 3 --rows 2
+  cysms clip   <dir> 0..90
+"""
+
+
+def font(sz: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(MONO, size=sz)
+
+
+def parse_time(s: str) -> float:
+    s = s.strip().rstrip("s")
+    if ":" in s:
+        parts = s.split(":")
+        if len(parts) == 2:
+            return int(parts[0]) * 60.0 + float(parts[1])
+        if len(parts) == 3:
+            return int(parts[0]) * 3600.0 + int(parts[1]) * 60.0 + float(parts[2])
+    return float(s)
+
+
+def parse_range(s: str, duration: float) -> tuple[float, float]:
+    if ".." in s:
+        a, b = s.split("..", 1)
+        t0 = parse_time(a) if a else 0.0
+        t1 = parse_time(b) if b else duration
+        return max(0.0, t0), min(duration, t1)
+    raise ValueError(f"Expected range like 9.5..11.5, got: {s}")
+
+
+def load_recording(rec_dir: Path) -> tuple[dict, Path, Path]:
+    if not rec_dir.is_dir():
+        print(f"error: recording folder not found: {rec_dir}", file=sys.stderr)
+        sys.exit(3)
+    mp4 = rec_dir / "recording.mp4"
+    ev_path = rec_dir / "events.json"
+    if not mp4.exists() or not ev_path.exists():
+        print(f"error: missing recording.mp4 or events.json in {rec_dir}", file=sys.stderr)
+        sys.exit(3)
+    cache = rec_dir / ".cache"
+    cache.mkdir(exist_ok=True)
+    return json.loads(ev_path.read_text()), mp4, cache
+
+
+def pointer_at(events: dict, t: float) -> tuple[int, int] | None:
+    pts = events.get("pointer", [])
+    if not pts:
+        return None
+    best = min(pts, key=lambda p: abs(p[0] - t))
+    return int(best[1]), int(best[2])
+
+
+def find_clean_time(events: dict, t: float, cx: int, cy: int, min_dist: float = 120.0) -> float | None:
+    pts = events.get("pointer", [])
+    if not pts:
+        return None
+    back = [p for p in pts if t - 4.0 <= p[0] <= t - 0.15]
+    for p in reversed(back):
+        if math.hypot(p[1] - cx, p[2] - cy) >= min_dist:
+            return float(p[0])
+    fwd = [p for p in pts if t + 0.15 <= p[0] <= t + 3.0]
+    for p in fwd:
+        if math.hypot(p[1] - cx, p[2] - cy) >= min_dist:
+            return float(p[0])
+    return None
+
+
+def resolve_target(events: dict, raw: str) -> dict:
+    dur = events["duration_s"]
+    if raw.startswith("@word:"):
+        phrase = raw[6:].strip().strip('"').strip("'").lower()
+        words = events.get("words", [])
+        tokens = [re.sub(r"[^\w]+", "", w[2].lower()) for w in words]
+        q_tokens = [re.sub(r"[^\w]+", "", q) for q in phrase.split() if q]
+        if not q_tokens:
+            print("error: empty @word query", file=sys.stderr)
+            sys.exit(2)
+        for i in range(len(tokens) - len(q_tokens) + 1):
+            if all(q_tokens[k] in tokens[i + k] for k in range(len(q_tokens))):
+                t_mid = (words[i][0] + words[i + len(q_tokens) - 1][1]) / 2.0
+                return {"t": t_mid, "box_hint": None, "label": f'@word:"{phrase}" @ {t_mid:.2f}s', "ptr": pointer_at(events, t_mid)}
+        print(f"error: phrase not found in transcript words: {phrase}", file=sys.stderr)
+        sys.exit(4)
+
+    for s in events.get("strokes", []):
+        if s["id"] == raw:
+            b = s["bbox"]
+            return {"t": s["end"], "box_hint": (b[0], b[1], b[2] - b[0], b[3] - b[1]), "label": f"{raw} @ {s['end']:.2f}s", "ptr": ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)}
+    for c in events.get("clicks", []):
+        if c["id"] == raw:
+            return {"t": c["t"], "box_hint": None, "label": f"{raw} @ {c['t']:.2f}s", "ptr": (c["x"], c["y"])}
+    for d in events.get("dwells", []):
+        if d["id"] == raw:
+            t_mid = (d["start"] + d["end"]) / 2.0
+            return {"t": t_mid, "box_hint": None, "label": f"{raw} @ {t_mid:.2f}s", "ptr": (d["x"], d["y"])}
+    for m in events.get("motion_spikes", []):
+        if m["id"] == raw:
+            b = m["changed_bbox"]
+            return {"t": m["peak"], "box_hint": (b[0], b[1], b[2] - b[0], b[3] - b[1]), "label": f"{raw} peak @ {m['peak']:.2f}s", "ptr": ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)}
+
+    try:
+        t = parse_time(raw)
+    except ValueError:
+        print(f"error: unknown target or timestamp: {raw}", file=sys.stderr)
+        sys.exit(4)
+    if t < 0 or t > dur + 0.1:
+        print(f"error: timestamp {t}s out of range (0..{dur}s)", file=sys.stderr)
+        sys.exit(4)
+    return {"t": min(t, dur), "box_hint": None, "label": f"t={t:.2f}s", "ptr": pointer_at(events, t)}
+
+
+def extract_pil_frame(mp4: Path, t: float, width: int, height: int) -> Image.Image:
+    """Two-stage frame-exact seek (matches AVAssetImageGenerator zero-tolerance seeking)."""
+    coarse = max(0.0, t - 1.5)
+    fine = max(0.0, t - coarse)
+    cmd = [
+        "ffmpeg", "-v", "error",
+        "-ss", f"{coarse:.3f}", "-i", str(mp4),
+        "-ss", f"{fine:.3f}",
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ]
+    res = subprocess.run(cmd, check=True, capture_output=True)
+    return Image.frombytes("RGB", (width, height), res.stdout)
+
+
+def compute_focus_box(res: dict, width: int, height: int, max_h: int = 540) -> tuple[int, int, int, int]:
+    if res["box_hint"] is not None:
+        bx, by, bw, bh = res["box_hint"]
+        pad = 120
+        x0 = max(0, bx - pad)
+        y0 = max(0, by - pad)
+        x1 = min(width, bx + bw + pad)
+        y1 = min(height, by + bh + pad)
+        if x1 - x0 < 640:
+            cx = (x0 + x1) // 2
+            x0, x1 = max(0, cx - 320), min(width, cx + 320)
+        if y1 - y0 < 280:
+            cy = (y0 + y1) // 2
+            y0, y1 = max(0, cy - 140), min(height, cy + 140)
+        if y1 - y0 > max_h:
+            cy = (y0 + y1) // 2
+            y0, y1 = max(0, cy - max_h // 2), min(height, cy + max_h // 2)
+        return (x0, y0, x1 - x0, y1 - y0)
+    ptr = res["ptr"] or (width // 2, height // 2)
+    bw, bh = 960, min(max_h, 480)
+    x0 = max(0, min(width - bw, ptr[0] - bw // 2))
+    y0 = max(0, min(height - bh, ptr[1] - bh // 2))
+    return (x0, y0, bw, bh)
+
+
+def draw_bar(img: Image.Image, text: str) -> Image.Image:
+    bar_h = 26
+    out = Image.new("RGB", (img.width, img.height + bar_h), (20, 24, 34))
+    d = ImageDraw.Draw(out)
+    d.text((10, 5), text, fill=(235, 240, 250), font=font(13))
+    out.paste(img, (0, bar_h))
+    return out
+
+
+def stack_within_1920(panels: list[Image.Image]) -> tuple[Image.Image, bool]:
+    """Composite panels keeping 1:1 native pixels AND keeping the long edge <= 1920px whenever possible."""
+    # Prefer side-by-side if total width <= 1920 and max height <= 1920
+    sw = sum(p.width for p in panels) + 4 * (len(panels) - 1)
+    sh = max(p.height for p in panels)
+    if sw <= 1920 and sh <= 1920:
+        out = Image.new("RGB", (sw, sh), (45, 52, 68))
+        x = 0
+        for p in panels:
+            out.paste(p, (x, 0))
+            x += p.width + 4
+        return out, True
+
+    # Otherwise stack vertically if total height <= 1920
+    vw = max(p.width for p in panels)
+    vh = sum(p.height for p in panels) + 4 * (len(panels) - 1)
+    if vw <= 1920 and vh <= 1920:
+        out = Image.new("RGB", (vw, vh), (45, 52, 68))
+        y = 0
+        for p in panels:
+            out.paste(p, (0, y))
+            y += p.height + 4
+        return out, True
+
+    return panels[0], False
+
+
+def cmd_show(args: list[str]) -> None:
+    rec_dir = Path(args[0])
+    events, _, _ = load_recording(rec_dir)
+    grep = None
+    t_from, t_to = 0.0, events["duration_s"]
+    as_json = False
+    i = 1
+    while i < len(args):
+        if args[i] == "--grep" and i + 1 < len(args):
+            grep = args[i + 1].lower(); i += 2
+        elif args[i] == "--from" and i + 1 < len(args):
+            t_from = parse_time(args[i + 1]); i += 2
+        elif args[i] == "--to" and i + 1 < len(args):
+            t_to = parse_time(args[i + 1]); i += 2
+        elif args[i] == "--json":
+            as_json = True; i += 1
+        else:
+            print(f"error: unknown flag: {args[i]}", file=sys.stderr); sys.exit(2)
+
+    if as_json:
+        print(json.dumps(events, indent=2)); return
+    if grep is None and t_from == 0.0 and t_to >= events["duration_s"]:
+        print((rec_dir / "README.md").read_text()); return
+
+    words = events.get("words", [])
+    if grep:
+        clauses = []
+        if words:
+            cur_s, cur_e, buf = words[0][0], words[0][1], [words[0][2]]
+            for st, en, wd in words[1:]:
+                if st - cur_e >= 0.45 or (buf[-1].endswith((".", "?", "!")) and (st - cur_e >= 0.15 or en - cur_s > 4.0)):
+                    clauses.append((cur_s, cur_e, " ".join(buf)))
+                    cur_s, cur_e, buf = st, en, [wd]
+                else:
+                    cur_e = en; buf.append(wd)
+            clauses.append((cur_s, cur_e, " ".join(buf)))
+        matches = [(st, en, txt) for st, en, txt in clauses if grep in txt.lower() and en >= t_from and st <= t_to]
+        if not matches:
+            print(f"No matches for '{grep}'", file=sys.stderr); sys.exit(4)
+        for st, en, txt in matches:
+            ptr = pointer_at(events, (st + en) / 2.0)
+            print(f"[{st:.2f}s–{en:.2f}s] \"{txt}\"  pointer={ptr}")
+            for s in events.get("strokes", []):
+                if st - 3.0 <= s["start"] <= en + 3.0:
+                    print(f"  stroke {s['id']} ({s['start']:.2f}s..{s['end']:.2f}s) bbox={s['bbox']}")
+            for d in events.get("dwells", []):
+                if d["end"] >= st - 2.0 and d["start"] <= en + 2.0:
+                    print(f"  dwell {d['id']} ({d['start']:.2f}s..{d['end']:.2f}s) at ({d['x']},{d['y']})")
+            for m in events.get("motion_spikes", []):
+                if st - 3.0 <= m["start"] <= en + 3.0:
+                    print(f"  motion {m['id']} ({m['start']:.2f}s..{m['end']:.2f}s, {m['duration_ms']}ms) hotspot={m['changed_bbox']}")
+    else:
+        for st, en, wd in words:
+            if en >= t_from and st <= t_to:
+                print(f"{st:.2f}s {wd}")
+
+
+def cmd_frame(args: list[str]) -> None:
+    rec_dir = Path(args[0])
+    events, mp4, cache = load_recording(rec_dir)
+    w, h = events["width"], events["height"]
+
+    targets, focus, clean, compare, mark, box = [], False, False, False, False, None
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a == "--focus": focus = True; i += 1
+        elif a == "--clean": clean = True; i += 1
+        elif a == "--compare": compare = True; i += 1
+        elif a == "--mark": mark = True; i += 1
+        elif a == "--box" and i + 1 < len(args):
+            box = tuple(map(int, args[i + 1].split(",")))
+            if len(box) != 4:
+                print("error: --box expects x,y,w,h", file=sys.stderr); sys.exit(2)
+            i += 2
+        elif a.startswith("--"):
+            print(f"error: unknown flag: {a}", file=sys.stderr); sys.exit(2)
+        else:
+            targets.append(a); i += 1
+
+    if not targets:
+        print("error: frame requires at least one target/timestamp", file=sys.stderr); sys.exit(2)
+
+    resolved = [resolve_target(events, t) for t in targets]
+
+    if compare:
+        if len(resolved) < 2:
+            print("error: --compare requires at least 2 targets", file=sys.stderr); sys.exit(2)
+        max_panel_h = max(320, (1900 - 30 * len(resolved)) // len(resolved))
+        panels = []
+        for r in resolved:
+            fr = extract_pil_frame(mp4, r["t"], w, h)
+            if box is not None:
+                bx, by, bw, bh = box
+                fr = fr.crop((bx, by, min(w, bx + bw), min(h, by + bh)))
+            elif focus:
+                bx, by, bw, bh = compute_focus_box(r, w, h, max_h=max_panel_h)
+                fr = fr.crop((bx, by, bx + bw, by + bh))
+            panels.append(draw_bar(fr, f"{r['label']}  ({fr.width}x{fr.height})"))
+        comp, ok = stack_within_1920(panels)
+        tag = "_vs_".join(f"{r['t']:.2f}s" for r in resolved)
+        if ok:
+            out_path = (cache / f"compare_{tag}.png").resolve()
+            comp.save(out_path)
+            print(f"{out_path}   # {comp.width}x{comp.height} 1:1 compare")
+        else:
+            # Never exceed 1920px long edge: emit separate 1:1 PNGs instead of forcing downscale!
+            for idx, p in enumerate(panels):
+                out_path = (cache / f"compare_{tag}_p{idx + 1}.png").resolve()
+                p.save(out_path)
+                print(f"{out_path}   # {p.width}x{p.height} 1:1 compare part {idx + 1}/{len(panels)} (split to stay <=1920px)")
+        return
+
+    for idx, r in enumerate(resolved):
+        fr = extract_pil_frame(mp4, r["t"], w, h)
+        crop_box = None
+        if box is not None:
+            bx, by, bw, bh = box
+            crop_box = (bx, by, min(w, bx + bw), min(h, by + bh))
+        elif focus:
+            bx, by, bw, bh = compute_focus_box(r, w, h, max_h=540 if clean else 720)
+            crop_box = (bx, by, bx + bw, by + bh)
+
+        if mark and r["ptr"] is not None:
+            d = ImageDraw.Draw(fr)
+            px, py = r["ptr"]
+            d.ellipse([px - 22, py - 22, px + 22, py + 22], outline=(91, 141, 239), width=3)
+
+        main_img = fr.crop(crop_box) if crop_box else fr
+        safe_id = re.sub(r"[^a-zA-Z0-9._-]+", "_", targets[idx])
+
+        if clean and r["ptr"] is not None:
+            px, py = r["ptr"]
+            ct = find_clean_time(events, r["t"], px, py)
+            if ct is not None:
+                cfr = extract_pil_frame(mp4, ct, w, h)
+                clean_img = cfr.crop(crop_box) if crop_box else cfr
+                top = draw_bar(main_img, f"target: {r['label']}  pointer=({px},{py})")
+                bot = draw_bar(clean_img, f"clean (unoccluded): t={ct:.2f}s")
+                stacked, ok = stack_within_1920([top, bot])
+                if ok:
+                    out_path = (cache / f"frame_{safe_id}_{r['t']:.2f}s{'_focus' if focus else ''}_clean.png").resolve()
+                    stacked.save(out_path)
+                    print(f"{out_path}   # {stacked.width}x{stacked.height} (target {r['t']:.2f}s + clean {ct:.2f}s)")
+                    continue
+                else:
+                    p1 = (cache / f"frame_{safe_id}_{r['t']:.2f}s.png").resolve()
+                    p2 = (cache / f"frame_{safe_id}_{r['t']:.2f}s_clean_{ct:.2f}s.png").resolve()
+                    top.save(p1); bot.save(p2)
+                    print(f"{p1}   # {top.width}x{top.height} target")
+                    print(f"{p2}   # {bot.width}x{bot.height} clean (split to stay <=1920px)")
+                    continue
+
+        out_path = (cache / f"frame_{safe_id}_{r['t']:.2f}s{'_focus' if focus else ''}.png").resolve()
+        main_img.save(out_path)
+        print(f"{out_path}   # {main_img.width}x{main_img.height}")
+
+
+def cmd_grid(args: list[str]) -> None:
+    rec_dir = Path(args[0])
+    events, mp4, cache = load_recording(rec_dir)
+    dur = events["duration_s"]
+    t0, t1, cols, rows, fps_opt = 0.0, dur, 3, 3, None
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a == "--cols" and i + 1 < len(args): cols = int(args[i + 1]); i += 2
+        elif a == "--rows" and i + 1 < len(args): rows = int(args[i + 1]); i += 2
+        elif a == "--fps" and i + 1 < len(args): fps_opt = float(args[i + 1]); i += 2
+        elif ".." in a: t0, t1 = parse_range(a, dur); i += 1
+        else: print(f"error: unknown arg: {a}", file=sys.stderr); sys.exit(2)
+
+    n = cols * rows
+    if fps_opt:
+        times, t = [], t0
+        while t <= t1 + 1e-6 and len(times) < 27:
+            times.append(t); t += 1.0 / fps_opt
+    else:
+        times = [t0 + (t1 - t0) * (k + 0.5) / n for k in range(n)]
+
+    tw, th = 1920 // cols, 1080 // rows
+    for sheet_idx in range(0, len(times), n):
+        chunk = times[sheet_idx:sheet_idx + n]
+        grid = Image.new("RGB", (1920, 1080), (14, 16, 22))
+        d, f = ImageDraw.Draw(grid), font(18)
+        for idx, ts in enumerate(chunk):
+            tile = extract_pil_frame(mp4, ts, events["width"], events["height"]).resize((tw, th), Image.Resampling.LANCZOS)
+            r, c = divmod(idx, cols)
+            x0, y0 = c * tw, r * th
+            grid.paste(tile, (x0, y0))
+            d.rectangle([x0 + 8, y0 + 8, x0 + 104, y0 + 36], fill=(10, 12, 18), outline=(90, 105, 135))
+            d.text((x0 + 14, y0 + 12), f"{ts:05.2f}s", fill=(240, 244, 252), font=f)
+        out_path = (cache / f"grid_{t0:.1f}_{t1:.1f}_s{sheet_idx // n + 1}.jpg").resolve()
+        grid.save(out_path, "JPEG", quality=82, optimize=True)
+        print(f"{out_path}   # {len(chunk)} frames ({t0:.1f}s..{t1:.1f}s); scan only, use `cysms frame` for small text")
+
+
+def find_hottest_region(b_fr: bytes, p_fr: bytes, lw: int, lh: int, width: int, height: int) -> tuple[int, int, int, int]:
+    gw, gh = 16, 9
+    bw, bh = lw // gw, lh // gh
+    block_energy = [[0.0] * gw for _ in range(gh)]
+    for y in range(lh):
+        ro, by = y * lw, min(gh - 1, y // bh)
+        for x in range(lw):
+            dv = abs(p_fr[ro + x] - b_fr[ro + x])
+            if dv > 25:
+                block_energy[by][min(gw - 1, x // bw)] += dv
+    peak_val, peak_rc = 0.0, (0, 0)
+    for r in range(gh):
+        for c in range(gw):
+            if block_energy[r][c] > peak_val:
+                peak_val, peak_rc = block_energy[r][c], (r, c)
+    thresh = peak_val * 0.35
+    visited, queue = {peak_rc}, [peak_rc]
+    while queue:
+        r, c = queue.pop(0)
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < gh and 0 <= nc < gw and (nr, nc) not in visited and block_energy[nr][nc] >= thresh:
+                visited.add((nr, nc)); queue.append((nr, nc))
+    r0, r1 = min(r for r, _ in visited), max(r for r, _ in visited) + 1
+    c0, c1 = min(c for _, c in visited), max(c for _, c in visited) + 1
+    sx, sy = width / lw, height / lh
+    x0, y0 = int(c0 * bw * sx), int(r0 * bh * sy)
+    x1, y1 = int(c1 * bw * sx), int(r1 * bh * sy)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def cmd_motion(args: list[str]) -> None:
+    rec_dir = Path(args[0])
+    events, mp4, cache = load_recording(rec_dir)
+    dur, w, h, fps = events["duration_s"], events["width"], events["height"], events["fps"]
+    t0, t1, top_n, make_strip = 0.0, dur, 3, False
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a == "--top" and i + 1 < len(args): top_n = int(args[i + 1]); i += 2
+        elif a == "--strip": make_strip = True; i += 1
+        elif ".." in a: t0, t1 = parse_range(a, dur); i += 1
+        else: print(f"error: unknown arg: {a}", file=sys.stderr); sys.exit(2)
+
+    lw, lh = 320, 180
+    coarse = max(0.0, t0 - 1.5)
+    fine = max(0.0, t0 - coarse)
+    cmd = [
+        "ffmpeg", "-v", "error", "-ss", f"{coarse:.3f}", "-i", str(mp4),
+        "-ss", f"{fine:.3f}", "-t", f"{t1 - t0:.3f}",
+        "-vf", f"scale={lw}:{lh},format=gray", "-f", "rawvideo", "-pix_fmt", "gray", "-",
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None
+    fsz, frames = lw * lh, []
+    while True:
+        buf = proc.stdout.read(fsz)
+        if len(buf) < fsz: break
+        frames.append(buf)
+    proc.wait()
+
+    if len(frames) < 3:
+        print("No motion events found in window.", file=sys.stderr); sys.exit(4)
+
+    diffs = [0.0] + [sum(abs(frames[k - 1][p] - frames[k][p]) for p in range(0, fsz, 2)) / (fsz / 2) / 255.0 for k in range(1, len(frames))]
+    found, k = [], 1
+    while k < len(frames) - 1:
+        if diffs[k] >= 0.008:
+            base = frames[k - 1]
+            max_j = min(len(frames) - 1, k + int(fps))
+            peak_k, peak_sc, ret_k = k, diffs[k], None
+            for j in range(k + 1, max_j + 1):
+                d_base = sum(abs(frames[j][p] - base[p]) for p in range(0, fsz, 2)) / (fsz / 2) / 255.0
+                if d_base > peak_sc: peak_sc, peak_k = d_base, j
+                if d_base < diffs[k] * 0.25: ret_k = j; break
+            end_k = ret_k if ret_k is not None else min(len(frames) - 1, peak_k + 1)
+            cbox = find_hottest_region(base, frames[peak_k], lw, lh, w, h)
+            found.append({
+                "kind": "flicker" if ret_k is not None else "transition",
+                "before_t": max(0.0, t0 + k / fps - 0.10),
+                "start_t": t0 + k / fps,
+                "peak_t": t0 + peak_k / fps,
+                "end_t": t0 + end_k / fps,
+                "after_t": min(dur, t0 + end_k / fps + 0.10),
+                "dur_ms": int(round((end_k - k) / fps * 1000)),
+                "box": cbox,
+                "score": peak_sc,
+            })
+            k = end_k + 1
+            continue
+        k += 1
+
+    found.sort(key=lambda x: (x["kind"] != "flicker", -x["score"]))
+    found = found[:top_n]
+    if not found:
+        print("No significant motion spikes found in window."); return
+
+    for idx, ev in enumerate(found, 1):
+        bx, by, bw, bh = ev["box"]
+        print(f"m{idx} [{ev['kind']}] {ev['start_t']:.2f}s..{ev['end_t']:.2f}s ({ev['dur_ms']}ms)  peak={ev['peak_t']:.2f}s  hotspot={bx},{by},{bw},{bh}  score={ev['score']:.4f}")
+        if make_strip:
+            pad = 80
+            x0, y0 = max(0, bx - pad), max(0, by - pad)
+            x1, y1 = min(w, bx + bw + pad), min(h, by + bh + pad)
+            if x1 - x0 < 640:
+                cx = (x0 + x1) // 2; x0, x1 = max(0, cx - 320), min(w, cx + 320)
+            if y1 - y0 < 160:
+                cy = (y0 + y1) // 2; y0, y1 = max(0, cy - 80), min(h, cy + 80)
+            # Enforce max height per panel of 580px so 3 stacked panels stay strictly <= 1920px!
+            if y1 - y0 > 560:
+                cy = (y0 + y1) // 2; y0, y1 = max(0, cy - 280), min(h, cy + 280)
+            panels = []
+            for label, ts in [("BEFORE", ev["before_t"]), ("PEAK", ev["peak_t"]), ("AFTER", ev["after_t"])]:
+                fr = extract_pil_frame(mp4, ts, w, h).crop((x0, y0, x1, y1))
+                panels.append(draw_bar(fr, f"{label}  t={ts:.2f}s"))
+            strip, ok = stack_within_1920(panels)
+            out_path = (cache / f"motion_m{idx}_{ev['start_t']:.2f}_{ev['end_t']:.2f}_strip.png").resolve()
+            strip.save(out_path)
+            print(f"{out_path}   # {strip.width}x{strip.height} 1:1 before/peak/after strip")
+
+
+def cmd_clip(args: list[str]) -> None:
+    rec_dir = Path(args[0])
+    events, mp4, cache = load_recording(rec_dir)
+    dur = events["duration_s"]
+    t0, t1 = parse_range(args[1], dur)
+    audio_only = "--audio" in args[2:]
+    if audio_only:
+        src = rec_dir / "audio.m4a" if (rec_dir / "audio.m4a").exists() else mp4
+        out_path = (cache / f"clip_{t0:.1f}_{t1:.1f}.m4a").resolve()
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(src), "-vn", "-c:a", "copy", str(out_path)], check=True)
+    else:
+        out_path = (cache / f"clip_{t0:.1f}_{t1:.1f}.mp4").resolve()
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(mp4), "-c", "copy", "-movflags", "+faststart", str(out_path)], check=True)
+    mb = out_path.stat().st_size / (1024 * 1024)
+    warn = " (WARNING: >15 MB, slice shorter for direct read)" if mb > 15.0 else ""
+    print(f"{out_path}   # {mb:.2f} MB{warn}")
+
+
+def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(HELP_TEXT.rstrip()); sys.exit(0)
+    cmd, rest = sys.argv[1], sys.argv[2:]
+    if not rest:
+        print(f"error: '{cmd}' requires a recording folder path", file=sys.stderr); sys.exit(2)
+    dispatch = {"show": cmd_show, "frame": cmd_frame, "grid": cmd_grid, "motion": cmd_motion, "clip": cmd_clip}
+    if cmd not in dispatch:
+        print(f"error: unknown command '{cmd}'. Run `cysms --help`.", file=sys.stderr); sys.exit(2)
+    dispatch[cmd](rest)
+
+
+if __name__ == "__main__":
+    main()

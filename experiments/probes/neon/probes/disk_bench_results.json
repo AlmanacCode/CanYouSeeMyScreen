@@ -1,0 +1,138 @@
+{
+  "video": [
+    {
+      "duration_s": 10,
+      "resolution": "1080p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 1456683,
+      "mb": 1.39,
+      "encode_s": 3.33
+    },
+    {
+      "duration_s": 10,
+      "resolution": "1080p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 1527866,
+      "mb": 1.46,
+      "encode_s": 3.24
+    },
+    {
+      "duration_s": 10,
+      "resolution": "720p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 796587,
+      "mb": 0.76,
+      "encode_s": 2.61
+    },
+    {
+      "duration_s": 10,
+      "resolution": "720p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 838080,
+      "mb": 0.8,
+      "encode_s": 1.54
+    },
+    {
+      "duration_s": 60,
+      "resolution": "1080p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 8716667,
+      "mb": 8.31,
+      "encode_s": 9.05
+    },
+    {
+      "duration_s": 60,
+      "resolution": "1080p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 9109666,
+      "mb": 8.69,
+      "encode_s": 8.51
+    },
+    {
+      "duration_s": 60,
+      "resolution": "720p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 4915892,
+      "mb": 4.69,
+      "encode_s": 5.17
+    },
+    {
+      "duration_s": 60,
+      "resolution": "720p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 5300499,
+      "mb": 5.05,
+      "encode_s": 4.31
+    },
+    {
+      "duration_s": 300,
+      "resolution": "1080p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 43549121,
+      "mb": 41.53,
+      "encode_s": 67.84
+    },
+    {
+      "duration_s": 300,
+      "resolution": "1080p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 45400977,
+      "mb": 43.3,
+      "encode_s": 60.44
+    },
+    {
+      "duration_s": 300,
+      "resolution": "720p30",
+      "encoder": "hevc_vt_q55",
+      "bytes": 24465414,
+      "mb": 23.33,
+      "encode_s": 28.48
+    },
+    {
+      "duration_s": 300,
+      "resolution": "720p30",
+      "encoder": "h264_vt_q55",
+      "bytes": 26278829,
+      "mb": 25.06,
+      "encode_s": 20.68
+    }
+  ],
+  "audio": [
+    {
+      "duration_s": 10,
+      "codec": "aac_64k_mono",
+      "bytes": 82830,
+      "kb": 80.9
+    },
+    {
+      "duration_s": 10,
+      "codec": "opus_32k_mono",
+      "bytes": 38140,
+      "kb": 37.2
+    },
+    {
+      "duration_s": 60,
+      "codec": "aac_64k_mono",
+      "bytes": 452174,
+      "kb": 441.6
+    },
+    {
+      "duration_s": 60,
+      "codec": "opus_32k_mono",
+      "bytes": 224014,
+      "kb": 218.8
+    },
+    {
+      "duration_s": 300,
+      "codec": "aac_64k_mono",
+      "bytes": 2239330,
+      "kb": 2186.8
+    },
+    {
+      "duration_s": 300,
+      "codec": "opus_32k_mono",
+      "bytes": 1120358,
+      "kb": 1094.1
+    }
+  ]
+}

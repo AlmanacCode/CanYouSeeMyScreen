@@ -12,3 +12,6 @@ experiments/probes/**/*.mp4
 experiments/probes/**/*.mov
 experiments/probes/**/*.wav
 experiments/probes/**/runs/
+experiments/probes/**/*.m4a
+experiments/probes/**/*.opus
+experiments/probes/**/.cache/

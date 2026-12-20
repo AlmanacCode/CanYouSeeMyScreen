@@ -1,0 +1,78 @@
+{
+  "dark": {
+    "8": "HDKZ-DCF",
+    "9": "NL4F-ZHY",
+    "10": "DLXB-AA2",
+    "11": "UBGB-TAT",
+    "12": "5859-XL5",
+    "13": "67FM-WDR",
+    "14": "95ET-53B",
+    "16": "PUMS-JY6",
+    "18": "YADF-FCS",
+    "22": "39GR-G56",
+    "28": "LYSG-X9Q"
+  },
+  "light": {
+    "8": "JRA8-EBK",
+    "9": "YBYE-9MH",
+    "10": "8HAB-CW3",
+    "11": "TJH9-PP9",
+    "12": "5KVD-D9Y",
+    "13": "Y7HF-E5K",
+    "14": "ZR9K-9ZL",
+    "16": "FYJC-SLZ",
+    "18": "TNN4-HY5",
+    "22": "Q4V8-S6X",
+    "28": "46N8-95D"
+  },
+  "dense_code": [
+    {
+      "line": 1,
+      "token": "5KVHFU"
+    },
+    {
+      "line": 2,
+      "token": "WNSVBT"
+    },
+    {
+      "line": 3,
+      "token": "JGWLU9"
+    },
+    {
+      "line": 4,
+      "token": "FTGW9X"
+    },
+    {
+      "line": 5,
+      "token": "JFVRVP"
+    },
+    {
+      "line": 6,
+      "token": "SLW6Y9"
+    },
+    {
+      "line": 7,
+      "token": "ZXG8B5"
+    },
+    {
+      "line": 8,
+      "token": "B6SXZ9"
+    },
+    {
+      "line": 9,
+      "token": "LL8AN3"
+    },
+    {
+      "line": 10,
+      "token": "JLJR44"
+    },
+    {
+      "line": 11,
+      "token": "SP8BFK"
+    },
+    {
+      "line": 12,
+      "token": "2AVQEC"
+    }
+  ]
+}

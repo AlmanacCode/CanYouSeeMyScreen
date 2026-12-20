@@ -1,0 +1,47 @@
+{
+  "flashes": [
+    {
+      "name": "1f_33ms",
+      "start_frame": 41,
+      "len_frames": 1,
+      "code": "ZKXC"
+    },
+    {
+      "name": "3f_100ms",
+      "start_frame": 96,
+      "len_frames": 3,
+      "code": "CMQJ"
+    },
+    {
+      "name": "8f_267ms",
+      "start_frame": 162,
+      "len_frames": 8,
+      "code": "C8GY"
+    },
+    {
+      "name": "15f_500ms",
+      "start_frame": 216,
+      "len_frames": 15,
+      "code": "CAZX"
+    },
+    {
+      "name": "30f_1000ms",
+      "start_frame": 270,
+      "len_frames": 30,
+      "code": "GBFA"
+    },
+    {
+      "name": "45f_1500ms",
+      "start_frame": 309,
+      "len_frames": 45,
+      "code": "8P9J"
+    }
+  ],
+  "spoken_words": [
+    "cobalt",
+    "velvet",
+    "lantern"
+  ],
+  "speech_text": "Alpha word is cobalt. Pause. Beta word is velvet. Pause. Gamma word is lantern.",
+  "small_12px_secret": "TINY-12PX-ZEZ7"
+}
