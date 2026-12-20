@@ -1,0 +1,25 @@
+wave ('seconds 60.11264520833356 cpu% 1.4534529248745744 GPU counter 0 0 fps 120.00802784502828 p99 ms 8.379083330510184\n', None) 59 [32, 37, 37, 28, 32, 39, 41, 46, 32, 36, 26, 34, 31, 26, 27, 25, 27, 26, 27, 27, 25, 27, 27, 31, 37, 26, 39, 30, 25, 25, 28, 26, 32, 27, 26, 27, 28, 25, 25, 25, 30, 27, 28, 30, 27, 27, 22, 26, 26, 27, 26, 29, 30, 26, 31, 28, 27, 27, 27]
+system gpu 29.11864406779661 27
+ink samples 57 age median/p95 (ms) [ 9.52373809 10.15204272]
+max alpha at top 0
+record 26 max gap ms 20.83
+open 31 max gap ms 16.67
+transform 31 max gap ms 16.67
+warp 19 max gap ms 16.67
+ink 67 max gap ms 16.67
+drop 17 max gap ms 16.67
+capture 0 [112 153 213] delta [0 0 0]
+capture 1 [ 88 180 174] delta [-1  0  0]
+capture 2 [139 186 133] delta [ 0  0 -1]
+capture 3 [226 180  95] delta [-1  0  0]
+capture 4 [220 146 105] delta [ 1  0 -1]
+capture 5 [220 104 102] delta [ 1 -1  0]
+capture 6 [210 127 163] delta [1 0 0]
+capture 7 [170 148 220] delta [0 0 0]
+opening callback max ms 20.840458331804257
+metal false frames 39 max interval 8.3610416695592
+metal true frames 40 max interval 8.363708337128628
+miniaturized false
+path ms 77 0.029291666578501463 0.05850000161444768
+wave ('seconds 62.99962720832991 cpu% 1.6506827835046294 GPU counter 0 0 fps 120.0007100835734 p99 ms 8.379375001823064\n', None) 60 [42, 48, 44, 48, 48, 47, 47, 45, 43, 52, 46, 47, 51, 54, 45, 53, 52, 53, 49, 57, 56, 52, 56, 51, 50, 49, 54, 54, 51, 50, 54, 49, 54, 57, 51, 52, 55, 54, 55, 49, 53, 52, 49, 50, 50, 52, 49, 52, 44, 52, 50, 53, 47, 54, 49, 52, 52, 50, 54, 53]
+system gpu 50.68333333333333 51.0

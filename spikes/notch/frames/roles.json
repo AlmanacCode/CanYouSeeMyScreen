@@ -1,0 +1,249 @@
+{
+ "foreground": {
+  "chrome": [
+   255,
+   255,
+   255
+  ],
+  "native": [
+   255,
+   255,
+   255
+  ],
+  "delta": 0
+ },
+ "recordingGlow": {
+  "chrome": [
+   71,
+   21,
+   14
+  ],
+  "native": [
+   71,
+   21,
+   14
+  ],
+  "delta": 0
+ },
+ "panelShadow": {
+  "chrome": [
+   0,
+   0,
+   0
+  ],
+  "native": [
+   0,
+   0,
+   0
+  ],
+  "delta": 0
+ },
+ "stop": {
+  "chrome": [
+   184,
+   184,
+   184
+  ],
+  "native": [
+   184,
+   184,
+   184
+  ],
+  "delta": 0
+ },
+ "detail": {
+  "chrome": [
+   158,
+   158,
+   158
+  ],
+  "native": [
+   158,
+   158,
+   158
+  ],
+  "delta": 0
+ },
+ "metadata": {
+  "chrome": [
+   153,
+   153,
+   153
+  ],
+  "native": [
+   153,
+   153,
+   153
+  ],
+  "delta": 0
+ },
+ "rowHover": {
+  "chrome": [
+   26,
+   26,
+   26
+  ],
+  "native": [
+   26,
+   26,
+   26
+  ],
+  "delta": 0
+ },
+ "actionHover": {
+  "chrome": [
+   51,
+   51,
+   51
+  ],
+  "native": [
+   51,
+   51,
+   51
+  ],
+  "delta": 0
+ },
+ "menuRecording": {
+  "chrome": [
+   191,
+   31,
+   17
+  ],
+  "native": [
+   191,
+   31,
+   17
+  ],
+  "delta": 0
+ },
+ "menuHover": {
+  "chrome": [
+   2,
+   4,
+   6
+  ],
+  "native": [
+   2,
+   4,
+   6
+  ],
+  "delta": 0
+ },
+ "keyBorder": {
+  "chrome": [
+   51,
+   51,
+   51
+  ],
+  "native": [
+   51,
+   51,
+   51
+  ],
+  "delta": 0
+ },
+ "deckText": {
+  "chrome": [
+   191,
+   200,
+   208
+  ],
+  "native": [
+   191,
+   200,
+   208
+  ],
+  "delta": 0
+ },
+ "deckBorder": {
+  "chrome": [
+   87,
+   87,
+   87
+  ],
+  "native": [
+   87,
+   87,
+   87
+  ],
+  "delta": 0
+ },
+ "hotText": {
+  "chrome": [
+   24,
+   24,
+   26
+  ],
+  "native": [
+   24,
+   24,
+   26
+  ],
+  "delta": 0
+ },
+ "heldText": {
+  "chrome": [
+   8,
+   24,
+   39
+  ],
+  "native": [
+   8,
+   24,
+   39
+  ],
+  "delta": 0
+ },
+ "button": {
+  "chrome": [
+   25,
+   25,
+   27
+  ],
+  "native": [
+   25,
+   25,
+   27
+  ],
+  "delta": 0
+ },
+ "titleShadow": {
+  "chrome": [
+   0,
+   0,
+   0
+  ],
+  "native": [
+   0,
+   0,
+   0
+  ],
+  "delta": 0
+ },
+ "dotMinimum": {
+  "chrome": [
+   115,
+   34,
+   23
+  ],
+  "native": [
+   115,
+   34,
+   23
+  ],
+  "delta": 0
+ },
+ "liveLock": {
+  "chrome": [
+   255,
+   75,
+   51
+  ],
+  "native": [
+   255,
+   75,
+   51
+  ],
+  "delta": 0
+ }
+}
