@@ -6,7 +6,7 @@ import ScreenCaptureKit
 @MainActor public final class Recorder {
     public let settings: Settings
     private static let black = CGColor(gray: 0, alpha: 1)
-    private let output = StreamOutput()
+    private nonisolated let output = StreamOutput()
     private var stream: SCStream?
     private var comparisonStream: SCStream?
     private var preparedDisplay: CGDirectDisplayID?
@@ -34,7 +34,7 @@ import ScreenCaptureKit
             throw CaptureError.unsupportedSettings
         }
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.screenPermission }
-        if settings.microphone, AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+        if (settings.microphone || settings.externalMicrophone), AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
             throw CaptureError.microphonePermission
         }
         stream = nil
@@ -91,7 +91,9 @@ import ScreenCaptureKit
     }
 
     public func start(in root: URL, since keyDown: UInt64 = DispatchTime.now().uptimeNanoseconds,
-                      displayID: CGDirectDisplayID? = nil, systemWriter: Bool = false) async throws {
+                      displayID: CGDirectDisplayID? = nil, systemWriter: Bool = false,
+                      experimentalFirstFrame: CVPixelBuffer? = nil,
+                      externalGate: CMTime? = nil, writerReady: (() -> Void)? = nil) async throws {
         guard !busy, !stopping, movie == nil, native == nil else { throw CaptureError.busy }
         guard !systemWriter || comparisonStream == nil else { throw CaptureError.unsupportedSettings }
         if let displayID, displayID != preparedDisplay {
@@ -119,7 +121,7 @@ import ScreenCaptureKit
                 output.movie = movie
                 output.selectedStream = ObjectIdentifier(stream)
                 output.started = keyDown
-                output.acceptAfter = CMClockGetTime(CMClockGetHostTimeClock())
+                output.acceptAfter = externalGate ?? CMClockGetTime(CMClockGetHostTimeClock())
                 output.failure = nil
                 output.firstFrame = nil
                 output.accepting = true
@@ -127,7 +129,11 @@ import ScreenCaptureKit
                 output.latestFrame = nil
                 output.frameTimes.removeAll(keepingCapacity: true)
                 output.collectFrameTimes = settings.collectFrameTimes
+                if let experimentalFirstFrame, let movie {
+                    movie.frame(experimentalFirstFrame, at: output.acceptAfter, start: keyDown)
+                }
             }
+            writerReady?()
             if !streaming {
                 let secondary = comparisonStream
                 let activation = Task {
@@ -157,6 +163,15 @@ import ScreenCaptureKit
             native = nil
             try? FileManager.default.removeItem(at: folder)
             throw error
+        }
+    }
+
+    /// The caller supplies microphone PTS converted to the CoreMedia host clock.
+    public nonisolated func appendExternalMicrophone(_ sample: CMSampleBuffer) {
+        let packet = ImmutableAudioPacket(sample: sample)
+        output.queue.async { [output] in
+            guard output.accepting, packet.sample.presentationTimeStamp >= output.acceptAfter else { return }
+            output.movie?.microphone(packet.sample, start: output.started)
         }
     }
 
@@ -280,7 +295,13 @@ import ScreenCaptureKit
     }
 }
 
-private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
+// The source creates a fresh timestamped buffer and hands it off without retaining
+// a mutable reference. The serial writer queue is its only consumer.
+private struct ImmutableAudioPacket: @unchecked Sendable {
+    let sample: CMSampleBuffer
+}
+
+private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "capture.samples")
     var movie: Movie?
     var started: UInt64 = 0

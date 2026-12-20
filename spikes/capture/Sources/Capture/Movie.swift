@@ -11,6 +11,7 @@ public struct Settings {
     public var fragment = false
     public var bitrate: Int?
     public var microphone = false
+    public var externalMicrophone = false
     public var microphoneID: String?
     public var clicks = false
     public var showsCursor = true
@@ -144,7 +145,7 @@ final class Movie {
         ])
         guard writer.canAdd(video) else { throw CaptureError.cannotAddInput }
         writer.add(video)
-        if settings.microphone {
+        if settings.microphone || settings.externalMicrophone {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000,
                 AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000

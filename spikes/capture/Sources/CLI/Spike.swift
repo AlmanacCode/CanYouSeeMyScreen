@@ -31,6 +31,10 @@ import Foundation
                 """)
             return
         }
+        if command == "bundle-trial", args.count >= 2 {
+            try await bundleTrial(root: URL(fileURLWithPath: args[1]))
+            return
+        }
         if command == "permissions" {
             print("screen=\(CGPreflightScreenCaptureAccess()) microphone=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
             for device in AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external],
@@ -47,8 +51,18 @@ import Foundation
             try countChartTokens(at: URL(fileURLWithPath: input))
             return
         }
+        if command == "onset-probe", let output = value("--output"), let mode = value("--mode"),
+           ["sck-cold", "sck-warm", "av-cold", "av-warm", "av-mux"].contains(mode) {
+            try await onsetProbe(mode: mode, trials: Int(value("--trials") ?? "10") ?? 10,
+                                 root: URL(fileURLWithPath: output), lead: Int(value("--lead-ms") ?? "200") ?? 200)
+            return
+        }
         if command == "cursor-shape-probe" {
             try await cursorShapeProbe()
+            return
+        }
+        if command == "stitch-probe", let root = value("--output") {
+            try await stitchProbe(root: URL(fileURLWithPath: root))
             return
         }
         if command == "snapshot-probe" {

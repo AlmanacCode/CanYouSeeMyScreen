@@ -262,3 +262,44 @@ Run `capture-spike pointer-probe --mode clean --hz 60 --output TEMP`, `pointer-p
 | live rerun native 60s | 60 requested | SCK -3805 | — | — | — | — | — | — | — |
 | built-in microphone by ID | 5.0 | 274.8 | 383.9 | 70.2 | 80.0 | 37.0 | 285.0 | 48.7 | True |
 <!-- benchmark:end -->
+
+## Follow-up capture gates
+
+### 1. Physical audio onset and the first video frame
+
+**Measured setup.** `capture-spike onset-probe --mode av-mux --trials 10 --lead-ms 200 --output TEMP` starts an AVCaptureSession on a separate queue at the simulated first modifier. The chord deadline runs independently. At the chord, an 18 ms, 2.137 kHz click plays through the normal speaker route. The test converts microphone PTS from the session clock to the host clock, cuts the first intersecting PCM packet at the chord, and feeds the normal movie writer. It then decodes the AAC track from the completed MP4 and detects the click by its frequency. The speaker, output buffer and air delay are part of the detected click offset. Track coverage at the chord is a separate number.
+
+**Measured comparison.** Cold ScreenCaptureKit recovered the full click in 0/10 trials. Active ScreenCaptureKit with 200 ms of settling after start recovered it in 9/10, with the first saved audio roughly 17–131 ms after the chord. Cold AVCaptureSession recovered the full click in 0/10 and its first sample started about 76–106 ms after the chord. A prepared AVCaptureSession kept active for a 200 ms lead recovered it in 10/10 standalone trials. Its first sample on or after the chord was within 0.023 ms. Its median click arrived 78.0 ms after the playback request, with a 71–142 ms observed range. Some cold takes contained much quieter late ringing, which did not count as the full click.
+
+<!-- followup-physical:begin -->
+**Measured in the decoded MP4.** A 203–213 ms actual arm lead preserved the strong click in 10/10 trials and put the first saved sample within one 44.1 kHz sample of the chord. A 36–43 ms actual lead also preserved the speaker click in 10/10 because physical playback took longer to reach the mic. It failed the immediate-audio target in 10/10. The first saved sample was 35–65 ms late.
+
+| Requested lead | Actual lead range | First audio median / worst | First writer callback median / worst | Physical click median / worst | Full click |
+|---|---:|---:|---:|---:|---:|
+| 200 ms | 202.8–213.4 ms | 0.011 / 0.021 ms | 6.3 / 86.1 ms | 76.0 / 112.0 ms | 10/10 |
+| 35 ms | 35.6–42.5 ms | 39.3 / 64.8 ms | 46.1 / 90.3 ms | 82.7 / 92.6 ms | 10/10 |
+
+The arm clock starts when the session start is dispatched, not after the device has already begun running. A late callback can still contain earlier host-timestamped audio. The short-lead result shows why the position of the first saved sample matters more than click detection alone for live speech.
+<!-- followup-physical:end -->
+
+**Measured indicator.** A menu-bar image taken during an AVCaptureSession-only lead-in showed an orange dot. The before and after images showed the prior blue indicator. Active microphone preparation changes what the person can see before the chord. Starting the mic on bare Fn needs an explicit product decision. Keep screen capture off and perform metadata preparation only until the chord. Choose a short, visibly honest mic arm window only if that behavior is approved. Real Fn-to-Control intervals remain unmeasured in this spike.
+
+**Measured frame-zero test.** A colored window was red on the first modifier and blue on the chord. A live-only capture had blue in frame zero at 171 ms to first append. The pre-chord screenshot appended at 21 ms, but it showed red at media time zero and blue only in the next frame at 56.7 ms. This fails the chord-picture test. The on-chord screenshot took 50 ms, appended at 59 ms, and decoded to blue at zero and blue at the 60 ms live join. That is one stable-color success. A snapshot requested on the chord can still miss transient content before its actual sampling time.
+
+### 2. Launch isolation and bundle permission
+
+<!-- followup-launch:begin -->
+**Measured.** `python3 launch_matrix.py` copied one build to a fixed executable path, ad hoc signed it, and verified each successful take with an independent frame decode. It then started two separate CLI processes together for each of three trials. Finally it changed the Mach-O bytes via a linker section, re-signed with the same identifier and used the same executable path and shell context. The code-directory hash changed. Preflight remained `screen=true microphone=3` in both variants.
+
+| Condition | Successes | Failures |
+|---|---:|---|
+| Sequential, same signed binary | 6/6 | 0 |
+| Simultaneous starts, two processes per pair | 0/6 | 3 display-enumeration timeouts, 3 stream-start timeouts |
+| Rebuilt and ad hoc re-signed, same path and identifier, sequential | 6/6 | 0 |
+
+Simultaneous starts reproduced an intermittent-failure class under controlled overlap. The two tested signing hashes worked in the shell when started sequentially. This isolates concurrency for these tests. It does not attribute all historical `-3801` or `-3805` events to the same mechanism or establish how a grant behaves after rebuilding a signed app.
+
+**Measured permission boundary.** `python3 bundle_trial.py --output TEMP` built, ad hoc signed, verified and launched a real `LSUIElement` app through LaunchServices. Screen Capture Research (`com.almanac.research.capture-trial`) reported `screen=false` and `microphone=0` (not determined). The shell preflights were already authorized. This demonstrates different effective grants for these launch contexts.
+
+**Blocked at the requested grant checkpoint.** The test app needs **Screen & System Audio Recording** and **Microphone** consent for its own identity. The harness requested neither grant and recorded 0/55 cycles before stopping. Retain and reuse the same signed bundle for the later run. Tasks 3–7 remain unverified in this pass because the coordinator requested a stop at the consent checkpoint.
+<!-- followup-launch:end -->
