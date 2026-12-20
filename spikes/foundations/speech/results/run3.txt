@@ -1,0 +1,10 @@
+daniel-long.wav 775
+daniel-npm.wav 94
+daniel-padding.wav 65
+daniel-screen.wav 63
+daniel-useeffect.wav 77
+samantha-long.wav 406
+samantha-npm.wav 104
+samantha-padding.wav 54
+samantha-screen.wav 78
+samantha-useeffect.wav 85

@@ -1,0 +1,21 @@
+== samantha-long.wav  audio 16.41 s  mode real time
+FINAL: When I click save the model flashes and the toast says on defined, check the onSubmit handler in settings form.TSX I think the ass call is not awaited so the state is still when the component re-renders also, the API returns at 4:04 for the user and point
+delay end-of-audio -> final: 359 ms   (total wall 16769 ms)
+== samantha-npm.wav  audio 5.44 s  mode real time
+FINAL: Run and p.m. install then open package.Jason and bump the version to 2.1
+delay end-of-audio -> final: 94 ms   (total wall 5536 ms)
+== samantha-padding.wav  audio 2.65 s  mode real time
+FINAL: Make the padding on this dip 16 pixels
+delay end-of-audio -> final: 41 ms   (total wall 2692 ms)
+== samantha-screen.wav  audio 4.85 s  mode real time
+FINAL: Can you see my screen this button should be bigger and move the sidebar to the left
+delay end-of-audio -> final: 62 ms   (total wall 4916 ms)
+== samantha-useeffect.wav  audio 3.30 s  mode real time
+FINAL: The useEffect took re-renders every time the state changes
+delay end-of-audio -> final: 55 ms   (total wall 3358 ms)
+== daniel-useeffect.wav  audio 3.69 s  mode real time
+FINAL: The useEffect hook re-renders every time the state changes
+delay end-of-audio -> final: 39 ms   (total wall 3733 ms)
+== daniel-padding.wav  audio 2.79 s  mode real time
+FINAL: Make the padding on this 16 pixels
+delay end-of-audio -> final: 44 ms   (total wall 2838 ms)

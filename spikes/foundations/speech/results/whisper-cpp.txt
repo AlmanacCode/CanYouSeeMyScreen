@@ -1,0 +1,48 @@
+# whisper.cpp 1.9.1, Metal, M3 Pro. Time = whole process incl. model load.
+base.en   daniel-long.wav          485 ms  When I click save, the modal flashes and the toast says undefined. Check the on-submit handler in settings form.tsx. I think the asint call is not awaited, so the state is still when the component re-renders. Also the API returns a 404 for the user endpoint.
+base.en   daniel-npm.wav           348 ms  Run npm install, then open package.json and bump the version to 2.1.
+base.en   daniel-padding.wav       307 ms  Make the padding on this div 16 pixels.
+base.en   daniel-screen.wav        341 ms  Can you see my screen? This button should be bigger and move the sidebar to the left.
+base.en   daniel-useeffect.wav     303 ms  The use effect hook re-renders every time the state changes.
+base.en   samantha-long.wav        455 ms  When I click save, the modal flashes and the toast says undefined. Check the on submit handler in settingsform.tsx. I think the async call is not awaited. So the state is stale when the component re-renders. Also the API returns a 404 for the user endpoint.
+base.en   samantha-npm.wav         346 ms  Run npm install, then open package.json and bump the version to 2.1
+base.en   samantha-padding.wav     298 ms  Make the padding on this diff 16 pixels.
+base.en   samantha-screen.wav      415 ms  Can you see my screen? This button should be bigger, and move the sidebar to the left.
+base.en   samantha-useeffect.wav   358 ms  The use effect hook rear enders every time the state changes.
+small.en  daniel-long.wav         1092 ms  When I click save, the modal flashes and the toast says undefined. Check the on submit handler in settings form.tsx. I think the async call is not awaited, so the state is stale when the component rerenders. Also the API returns a 404 for the user endpoint.
+small.en  daniel-npm.wav           705 ms  Run npm install, then open package.json and bump the version to 2.1.
+small.en  daniel-padding.wav       693 ms  Make the padding on this div 16 pixels.
+small.en  daniel-screen.wav        731 ms  Can you see my screen? This button should be bigger, and move the sidebar to the left.
+small.en  daniel-useeffect.wav     679 ms  The use effect hook re-renders every time the state changes.
+small.en  samantha-long.wav       1075 ms  When I click save, the modal flashes and the toast says undefined. Check the on submit handler in settings form.tsx. I think the async call is not awaited. So the state is stale when the component re-renders. Also the API returns a 404 for the user endpoint.
+small.en  samantha-npm.wav         735 ms  Run npm install, then open package.json and bump the version to 2.1.
+small.en  samantha-padding.wav     607 ms  Make the padding on this div 16 pixels.
+small.en  samantha-screen.wav      696 ms  Can you see my screen? This button should be bigger and move the sidebar to the left.
+small.en  samantha-useeffect.wav   653 ms  The use effect took rear enders every time the state changes.
+# with --prompt
+base.en   daniel-long.wav         1022 ms  When I click Save, the modal flashes and the toast says undefined. Check the onSubmit handler in settings form.tsx. I think the Async call is not awaited, so the state is still when the component re-renders. Also the API returns a 404 for the user endpoint.
+base.en   daniel-npm.wav           418 ms  run npm install, then open package.json and bump the version to 2.1
+base.en   daniel-padding.wav       320 ms  Make the padding on this div 16 pixels
+base.en   daniel-screen.wav        398 ms  Can you see my screen? This button should be bigger and move the sidebar to the left.
+base.en   daniel-useeffect.wav     352 ms  The useEffect hook re-renders every time the state changes.
+base.en   samantha-long.wav        531 ms  When I click Save, the modal flash is and the toast says undefined. Check the onSubmit handler in settingsform.tsx. I think the async call is not awaited, so the state is stale when the component re-renders. Also the API returns a 404 for the user endpoint.
+base.en   samantha-npm.wav         327 ms  Run npm install, then open package.json and bump the version to 2.1
+base.en   samantha-padding.wav     266 ms  Make the padding on this div 16 pixels
+base.en   samantha-screen.wav      295 ms  Can you see my screen? This button should be bigger, and move the sidebar to the left.
+base.en   samantha-useeffect.wav   300 ms  The useEffect took rear-enders every time the state changes.
+small.en  daniel-long.wav          865 ms  when I click save, the modal flashes and the toast says undefined check the onSubmit handler in settings form.tsx I think the async call is not awaited so the state is stale when the component re-renders also the API returns a 404 for the user endpoint
+small.en  daniel-npm.wav           602 ms  run npm install, then open package.json and bump the version to 2.1
+small.en  daniel-padding.wav       518 ms  make the padding on this div 16 pixels
+small.en  daniel-screen.wav        583 ms  can you see my screen? this button should be bigger, and move the sidebar to the left
+small.en  daniel-useeffect.wav     561 ms  the useEffect hook re-renders every time the state changes
+small.en  samantha-long.wav       1003 ms  when I click save, the modal flashes and the toast says undefined check the onSubmit handler in settings form.tsx I think the async call is not awaited so the state is stale when the component re-renders also the API returns a 404 for the user endpoint
+small.en  samantha-npm.wav         623 ms  run npm install, then open package.json and bump the version to 2.1
+small.en  samantha-padding.wav     527 ms  Make the padding on this div 16 pixels.
+small.en  samantha-screen.wav      579 ms  can you see my screen? this button should be bigger, and move the sidebar to the left
+small.en  samantha-useeffect.wav   543 ms  the useEffect hook re-renders every time the state changes.
+# whisper.cpp's own timings (total minus model load = the delay a warm, in-app model would add after release)
+base.en  samantha-padding (2.65 s)  load 85 ms   total 219 ms  -> ~134 ms
+base.en  daniel-long (17.71 s)      load 69 ms   total 390 ms  -> ~321 ms
+small.en samantha-padding (2.65 s)  load 191 ms  total 516 ms  -> ~325 ms
+small.en daniel-long (17.71 s)      load 159 ms  total 823 ms  -> ~664 ms
+# the first run after install took 10.3 s (Metal shader compile)

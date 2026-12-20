@@ -1,0 +1,21 @@
+SFSpeechRecognizer on-device, samantha-padding.wav (2.65 s), fast mode.
+Segments carry timestamp, duration and confidence (start-end s, confidence):
+    0.00-  0.27  0.86  Make
+    0.27-  0.39  0.96  the
+    0.39-  0.75  0.96  padding
+    0.75-  0.90  0.98  on
+    0.90-  1.08  0.97  this
+    1.08-  1.29  0.85  dip
+    1.29-  1.86  0.96  16
+    1.86-  2.52  0.95  pixels
+
+whisper.cpp base.en -ml 1, same clip (token times; "div" came back as two tokens "D" + "IV"):
+[00:00:00.000 --> 00:00:00.280]   Make
+[00:00:00.280 --> 00:00:00.470]   the
+[00:00:00.470 --> 00:00:00.940]   padding
+[00:00:00.940 --> 00:00:01.120]   on
+[00:00:01.120 --> 00:00:01.380]   this
+[00:00:01.380 --> 00:00:01.400]   D
+[00:00:01.400 --> 00:00:01.630]  IV
+[00:00:01.630 --> 00:00:01.940]   16
+[00:00:01.940 --> 00:00:02.370]   pixels

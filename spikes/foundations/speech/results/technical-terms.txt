@@ -1,0 +1,12 @@
+Technical terms heard correctly, out of 24 (12 per voice: div; useEffect, re-renders;
+npm, package.json, 2.1; modal, onSubmit, async, stale, re-renders, 404, endpoint).
+A split identifier ("use effect", "on submit") counts as wrong. Text-to-speech voices only.
+
+SFSpeechRecognizer on-device, real time, no hints       4/24
+SFSpeechRecognizer + contextualStrings (subset of clips) onSubmit, useEffect, re-renders fixed; div, npm, package.json, async, stale, 404 still wrong
+whisper.cpp base.en, no prompt                          18/24
+whisper.cpp small.en, no prompt                         21/24
+whisper.cpp base.en, --prompt with the terms            22/24
+whisper.cpp small.en, --prompt with the terms           24/24 (and the prompt's style leaked: lower case, less punctuation)
+
+The hint lists named the very terms being tested, so the "with hints" rows are an upper bound.

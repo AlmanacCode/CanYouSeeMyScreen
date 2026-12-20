@@ -1,0 +1,50 @@
+# The same spike app described for XcodeGen. Generates CanYouSeeMyScreen.xcodeproj
+# (not committed). Shares the sources and Support files of ../app-spm.
+name: CanYouSeeMyScreen
+options:
+  deploymentTarget: { macOS: "15.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"   # set to the Developer ID identity locally, never committed
+packages: {}
+targets:
+  CYSMSCore:
+    type: library.static
+    platform: macOS
+    sources: [../app-spm/Sources/CYSMSCore]
+  DesignSystem:
+    type: library.static
+    platform: macOS
+    sources: [../app-spm/Sources/DesignSystem]
+  cysms:
+    type: tool
+    platform: macOS
+    sources: [../app-spm/Sources/cysms]
+    dependencies: [{ target: CYSMSCore }]
+  CaptureCore:
+    type: library.static
+    platform: macOS
+    sources: [../app-spm/Sources/CaptureCore]
+  CanYouSeeMyScreen:
+    type: application
+    platform: macOS
+    sources: [../app-spm/Sources/CanYouSeeMyScreen]
+    settings:
+      base:
+        # Point at the files with build settings. XcodeGen's `info:` and
+        # `entitlements:` keys REWRITE those files on every generate (see
+        # docs/quirks/xcodegen-rewrites-plist.md).
+        INFOPLIST_FILE: ../app-spm/Support/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ../app-spm/Support/App.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: dev.almanac.canyouseemyscreen.spike
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: CYSMSCore
+      - target: DesignSystem
+      - target: CaptureCore
+      - target: cysms
+        copy: { destination: wrapper, subpath: Contents/Helpers }

@@ -1,0 +1,3 @@
+68.24 s clip (samantha-long, daniel-long, samantha-long, daniel-long joined with ffmpeg)
+fast mode:      partials 257; FINAL held only the last sentence ("Is not awaited so the status is still when the component we renders also the API returns a 404 for the user end point"); end-of-audio -> final 14671 ms (batch, not paced)
+real-time mode: partials 256; end-of-audio -> final 334 ms; no error at 68 s (the one-minute limit did not apply on device)

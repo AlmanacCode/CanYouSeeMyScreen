@@ -1,0 +1,72 @@
+speech authorization: 3 (0 notDetermined, 1 denied, 2 restricted, 3 authorized)
+supportsOnDeviceRecognition: true
+== daniel-long.wav  audio 17.71 s  mode real time
+first partial after 843 ms
+partials: 65
+partial at end of audio: When I click save the mobile flashes and the toast says undefined check the on submit handler in settings form.TSX I think the symbol is not awaited so the status still when the component we render also the API returns are 4:04 for the user end point
+FINAL: When I click save the mobile flashes and the toast says undefined check the UNSUB handler in settings form.TSX I think the symbol is not awaited so the still when the component we render also the API returns a 4:04 for the user end point
+delay end-of-audio -> final: 796 ms   (total wall 18507 ms)
+words (start-end s, confidence):
+== daniel-npm.wav  audio 5.37 s  mode real time
+first partial after 838 ms
+partials: 18
+partial at end of audio: Run NPM install then open package.and bump the version of two point
+FINAL: Run NPM install then open package.and bump the version to 2.1
+delay end-of-audio -> final: 99 ms   (total wall 5468 ms)
+words (start-end s, confidence):
+== daniel-padding.wav  audio 2.79 s  mode real time
+first partial after 828 ms
+partials: 10
+partial at end of audio: Make the padding on this 16 pix
+FINAL: Make the padding on this 16 pixels
+delay end-of-audio -> final: 68 ms   (total wall 2859 ms)
+words (start-end s, confidence):
+== daniel-screen.wav  audio 5.10 s  mode real time
+first partial after 536 ms
+partials: 21
+partial at end of audio: Can you see my screen this button should be bigger and move the side bottom of the
+FINAL: Can you see my screen this button should be bigger and move the side bottom to the left
+delay end-of-audio -> final: 52 ms   (total wall 5151 ms)
+words (start-end s, confidence):
+== daniel-useeffect.wav  audio 3.69 s  mode real time
+first partial after 535 ms
+partials: 13
+partial at end of audio: The use effect renders every time the state change
+FINAL: The use effect hook, renders every time the state changes
+delay end-of-audio -> final: 75 ms   (total wall 3769 ms)
+words (start-end s, confidence):
+== samantha-long.wav  audio 16.41 s  mode real time
+first partial after 526 ms
+partials: 68
+partial at end of audio: When I click save the model flashes and the toast says on defined check the on submit handler in settings form.TSX I think the ass call is not awaited so the state is when the component renders also, the API return at 4:04 for the user and
+FINAL: When I click save the model flashes and the toast says on defined check the on submit handler in settings form.TSX I think the ass call is not awaited so the state is still when the component renders also, the API returns of 404 for the user and point
+delay end-of-audio -> final: 417 ms   (total wall 16827 ms)
+words (start-end s, confidence):
+== samantha-npm.wav  audio 5.44 s  mode real time
+first partial after 529 ms
+partials: 19
+partial at end of audio: Run and p.m. install then package.Jason and bump the version to two point
+FINAL: Run and p.m. install then open package.Jason and bump the version to 2.1
+delay end-of-audio -> final: 115 ms   (total wall 5557 ms)
+words (start-end s, confidence):
+== samantha-padding.wav  audio 2.65 s  mode real time
+first partial after 533 ms
+partials: 12
+partial at end of audio: Make the padding on this dip 16 pixel
+FINAL: Make the padding on this dip 16 pixels
+delay end-of-audio -> final: 40 ms   (total wall 2694 ms)
+words (start-end s, confidence):
+== samantha-screen.wav  audio 4.85 s  mode real time
+first partial after 527 ms
+partials: 19
+partial at end of audio: Can you see my screen this button should be bigger and move the sidebar to the
+FINAL: Can you see my screen this button should be bigger and move the sidebar to the left
+delay end-of-audio -> final: 60 ms   (total wall 4916 ms)
+words (start-end s, confidence):
+== samantha-useeffect.wav  audio 3.30 s  mode real time
+first partial after 533 ms
+partials: 15
+partial at end of audio: The use effect took rear ends every time the state change
+FINAL: The use effect took rear ends every time the state changes
+delay end-of-audio -> final: 69 ms   (total wall 3372 ms)
+words (start-end s, confidence):
