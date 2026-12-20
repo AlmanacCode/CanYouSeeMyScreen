@@ -151,7 +151,7 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .pill::after{right:-.5em;background:radial-gradient(circle at 100% 100%,transparent .49em,#000 .51em)}
 .pill .in{position:absolute;inset:0;background:#000;border-radius:0 0 .85em .85em;overflow:hidden;transition:border-radius .3s,box-shadow .4s}
 .pill.rec{width:19em;height:2.35em}
-.pill.rec .in{border-radius:0 0 1.1em 1.1em;box-shadow:0 .25em 1.4em rgba(255,75,51,.28)}
+.pill.rec .in{border-radius:0 0 1.1em 1.1em;box-shadow:0 .25em 1.4em color-mix(in srgb,var(--rec) 28%,transparent)}
 .pill.locked{width:22em}
 .pill.done,.pill.tip{width:21.5em;height:5.9em}
 .pill.tip{height:5.4em}
@@ -251,7 +251,7 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .sw::after{content:'';position:absolute;left:.12em;top:.12em;width:1.26em;height:1.26em;border-radius:50%;background:#fff;box-shadow:0 .08em .2em rgba(0,0,0,.3);transition:transform .25s cubic-bezier(.3,1.5,.5,1)}
 .sw.on{background:#34C759}.sw.on::after{transform:translateX(1em)}
 .ring{box-shadow:0 0 0 .18em var(--rec);animation:ring 1.4s infinite}
-@keyframes ring{50%{box-shadow:0 0 0 .5em rgba(255,75,51,0)}}
+@keyframes ring{50%{box-shadow:0 0 0 .5em color-mix(in srgb,var(--rec) 0%,transparent)}}
 
 /* how-to on a permission screen */
 
@@ -441,7 +441,7 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .mbi{display:none;width:1.7em;height:1.5em;border-radius:.4em;place-items:center}
 .mbi:hover{background:rgba(14,34,51,.12)}
 .nonotch .mbi{display:grid}
-.nonotch.holding .mbi{color:#bf1f11}
+.nonotch.holding .mbi{color:var(--rec)}
 .nonotch .pill:not(.rec):not(.done):not(.tip):not(.open){height:0}
 .nonotch .pill:not(.rec):not(.done):not(.tip)::before,.nonotch .pill:not(.rec):not(.done):not(.tip)::after{display:none}
 .nonotch .pill.open{left:auto;right:.7em;top:2.4em;transform:none;height:13.1em}
@@ -595,7 +595,8 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .lesson .instruction{margin-top:1.6em}
 .lesson .instruction p{color:#c6c6cd}
 .lesson .instruction .t{font-size:1.86em}
-.mini{--rec:var(--draw)}
+/* The recording indicator (dot, wave, held keys, rings) takes the chosen drawing colour everywhere. */
+#display{--draw:#7099d5;--rec:var(--draw)}
 .mini .pill.rec .in{box-shadow:none}
 .mini .instruction{font-size:1em}
 .mini .stage{background:none}
@@ -1724,7 +1725,7 @@ function buildLibrary(mode){
 }
 $('#look').addEventListener('click',e=>{if(e.target.id==='look')e.target.classList.remove('open')});
 
-/* Annotation color is independent of the live recording indicator. */
+/* One colour: the recording indicator follows the chosen drawing colour (see #display). */
 const inks={'Twilight blue':'#7099d5','Teal':'#59b4ae','Sage':'#8bba86','Honey':'#e3b45f','Terracotta':'#db926a','Red':'#db6966','Rose':'#d17fa3','Lilac':'#aa94dc'};
 function chooseInk(name){
   samplePen.clear();$('#sample').classList.remove('touched');

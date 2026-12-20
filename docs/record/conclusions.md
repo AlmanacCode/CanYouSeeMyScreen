@@ -430,3 +430,7 @@ these against it.
 11. **`brew install`** for the CLI, as well as installing from the app?
 12. **The project's licence** for when it is open-sourced.
 13. **Nudges:** are the proposed rules right, and which nudges come first?
+
+## Added 2026-12-20, after the record was written
+
+- **One colour for recording and drawing.** The owner: "Colour of recording should be the same as drawing." The recording dot, sound wave, held keys, rings, pill glow and the menu-bar icon while recording all take the chosen drawing colour (default Twilight blue `#7099D5`), everywhere, not only in lessons. There is no separate recording red. This replaces the earlier rule that annotation colour was independent of the live recording indicator. Prototype changed in round 8a (`#display{--rec:var(--draw)}`); round 8 before the change is `design/prototype/build/index.r8.html`.
