@@ -1,0 +1,118 @@
+# Architecture
+
+**Status: coordinator's synthesis, 2026-12-20.** It merges the four native
+studies. Items marked *owner* wait on the owner; build the default until he
+answers. The recording format, CLI verbs and skill text are not here yet: they
+wait on the agent comparison in `docs/research/agent-reading/matrix.md`.
+
+Evidence: [shortcut](../research/shortcut.md) ·
+[capture](../research/capture.md) ·
+[notch and motion](../research/notch-and-motion.md) ·
+[foundations](../research/app-foundations.md) ·
+[transcription](../research/transcription-apple.md) ·
+[Wispr Flow](../research/wispr-flow.md)
+
+## One package, at the repo root
+
+SwiftPM only. `scripts/bundle.sh` makes and signs the `.app`. No project file
+is kept in the repo. Swift 6 language mode, strict concurrency, no warnings.
+
+| Module | Owns | Starts from |
+|---|---|---|
+| `Recording` | The recording folder on disk: its files, names and types. The only code that reads or writes a recording. Shared by the app and the CLI. | new |
+| `Shortcut` | The system-wide key gesture. Emits `down`, `up`, `lock`, `cancel` with timestamps. Knows nothing about capture. | `spikes/shortcut` |
+| `Capture` | Screen and microphone into a finished movie, plus the pointer, click and key sidecars. One session at a time. | `spikes/capture` |
+| `Transcription` | `TranscriptionEngine` and its engines. Words carry times on the recording's clock. | `spikes/foundations/speech` |
+| `Coast` | The design system: colours, type, geometry, keycaps, buttons, rows, the coast backdrop. Every screen draws with these and nothing else. | `spikes/notch` (Coast) |
+| `Motion` | The notch pill, the flight into the notch, the drawing ink, the sound wave. | `spikes/notch` (Motion) |
+| `AgentSetup` | Finding installed agents, installing the skill and the CLI. | new |
+| `App` | Setup, the tray, Recordings, Settings, and the one object that wires the modules together. | `spikes/foundations/app-spm` |
+| `cysms` | The command-line tool. Plain Swift and Foundation, no ArgumentParser (3 ms start against 6 ms). Depends on `Recording` only. | `spikes/foundations/cli-startup` |
+
+Rules:
+
+- A module never imports a sibling's internals. `App` is the only place two
+  modules meet.
+- A component that appears on two screens lives in `Coast` once. A keycap, a
+  button or a row is never redrawn in a screen file.
+- Colours and sizes come from `Coast` tokens taken from the prototype. No
+  literal colour or font size outside `Coast`.
+- The spikes are source material. Move the code, delete the spike. Nothing in
+  the package depends on `spikes/`.
+
+## The recording, end to end
+
+1. **Idle.** Nothing runs: no screen stream, no microphone, no timers. The
+   event tap is the only live thing. The capture stream is built but stopped.
+2. **First key of the shortcut goes down.** `Shortcut` reports it. `Capture`
+   may warm up here (see "open" below).
+3. **Second key goes down.** `Shortcut` emits `down`. `Capture` takes a
+   screenshot on the spot as frame zero (measured: correct first frame at
+   59 ms) and starts the stream. The pill appears in the same frame the event
+   arrives. The recording is provisional: any other key cancels it and leaves
+   no file.
+4. **Space while holding** is swallowed and emits `lock`. The same shortcut
+   again emits `up`.
+5. **Release.** `Capture` finishes the movie and renames it into place
+   (measured: 66 ms after stop for 5 s, 98 ms for 5 minutes). `Transcription`
+   returns the final text. `Recording` writes the folder. Only then does the
+   path go on the clipboard and the pill show Copied.
+6. **After the paste is ready,** anything slower (stills, flash detection,
+   text finding) runs in the background and never delays step 5.
+
+The clipboard text is exactly:
+
+```
+<what the person said>
+Here's my screen recording:
+~/Movies/CanYouSeeMyScreen/2026-12-20-0941/
+```
+
+## Decisions taken from the studies
+
+- **Shortcut:** an active session `CGEventTap`, which needs Accessibility. It
+  rearms after macOS disables it, and stays off while a password field has
+  focus. No capture, disk or logging work happens inside the tap callback.
+- **One capture at a time.** Overlapping starts are what made ScreenCaptureKit
+  refuse or hang (0 of 6 overlapping, 12 of 12 sequential). `Capture` owns a
+  single session and queues nothing.
+- **The pointer is not in the video.** Its position is saved 60 times a second
+  and drawn back for playback. The drawing ink is in the video.
+- **Video:** hardware H.264, sRGB, one-second keyframes. The size is open
+  until the small-text test runs.
+- **Windows:** one indicator window and one drawing window per display.
+  Moving displays retires the old pill before showing the new one.
+- **Flight into the notch:** Metal, 320 ms. Pill: 280 ms,
+  `bezier(0.24, 0.82, 0.27, 1)`.
+- **One colour:** everything that says "recording" uses the chosen drawing
+  colour. There is no recording red.
+- **Signing:** every build, development builds included, is signed with the
+  Developer ID identity passed in `CYSMS_SIGN_IDENTITY`. Ad hoc builds lose
+  every permission on rebuild. The identity's name and team are never written
+  to a file. Development builds use their own bundle ID.
+- **No Dock icon** (`LSUIElement`). The app becomes a regular app only while a
+  normal window is open.
+- **CLI install:** copied to `~/.local/bin/cysms`, re-copied on update.
+- **Skill install:** the real folder in `~/.agents/skills/see-my-screen`, with
+  symlinks for agents that look elsewhere.
+
+## Open
+
+- **Microphone warm-up** *(owner)*. Starting the microphone on the chord loses
+  about a quarter of a second of speech. Starting it on the first key keeps
+  the first word but lights the orange microphone dot on a lone key press.
+  Default until answered: warm up on `fn` only, never on `control` alone, and
+  stop within 300 ms if the second key does not arrive.
+- **Default transcription** *(owner)*. The owner chose Wispr Flow; the study
+  found no supported way to get its text back, and it sends audio to its
+  servers. Default until answered: Apple on-device, Wispr listed as coming
+  later. `SpeechTranscriber` is unmeasured until the macOS 27 tools are
+  installed.
+- **macOS minimum** *(owner)*. Proposed: 26. The package targets 15 until the
+  new tools are installed, because the current SDK cannot name 26.
+- **Menu-bar icon contrast** *(owner)*. On a light menu bar seven of the eight
+  colours fail 3:1. Proposed: a small black rounded square behind the icon
+  while recording.
+- **Video size and bitrate.** Decided by the small-text reading test.
+- **Frame pacing.** Unproven; re-measure on a quiet Mac in the real app.
+- **A real `fn` key.** Every shortcut test so far used simulated presses.
