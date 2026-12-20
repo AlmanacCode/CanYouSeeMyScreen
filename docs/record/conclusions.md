@@ -171,6 +171,11 @@ on efficiency, looks and aesthetics. (T21)
     fn is dictation, fn + space is a mode called `popo`, and **fn + control is
     taken by a mode called `lens`**.
   - Not proven: driving Wispr this way, or getting its text back.
+- **Decided, and repeated on 2026-12-20.** The coordinator had put Apple
+  on-device in as the default after a study said Wispr gives no text back. The
+  owner: "how many times do I have to say WISPR is the default AND IT IS
+  INSTALLED. Figure out a way. It should be probably easy." Wispr Flow is the
+  default; making it work is the task.
 - **Decided.** Setup has a transcription step. It detects Wispr Flow and offers
   Wispr Flow or Apple. **When Wispr Flow is installed, it is the default.**
   (T27, T34; this replaces the agent's earlier "Apple is the default".)

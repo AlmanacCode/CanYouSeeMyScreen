@@ -103,11 +103,15 @@ Here's my screen recording:
   the first word but lights the orange microphone dot on a lone key press.
   Default until answered: warm up on `fn` only, never on `control` alone, and
   stop within 300 ms if the second key does not arrive.
-- **Default transcription** *(owner)*. The owner chose Wispr Flow; the study
-  found no supported way to get its text back, and it sends audio to its
-  servers. Default until answered: Apple on-device, Wispr listed as coming
-  later. `SpeechTranscriber` is unmeasured until the macOS 27 tools are
-  installed.
+- **Default transcription: decided, Wispr Flow.** The owner has said this
+  three times and it is not open. When Wispr Flow is installed it is the
+  default engine; Apple on-device is the other choice and the fallback when a
+  Wispr take returns nothing. The first study stopped at "no supported way to
+  get its text back"; that is a problem to solve, not a reason to change the
+  default. What is known to work on this Mac: Wispr's own links start and stop
+  a dictation, and its local history holds the text. See
+  [Wispr Flow](../research/wispr-flow.md). The Wispr choice in setup says that
+  Wispr sends audio to its servers.
 - **macOS minimum** *(owner)*. Proposed: 26. The package targets 15 until the
   new tools are installed, because the current SDK cannot name 26.
 - **Menu-bar icon contrast** *(owner)*. On a light menu bar seven of the eight
