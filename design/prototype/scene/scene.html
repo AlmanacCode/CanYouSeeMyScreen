@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First light · Can You See My Screen?</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:#101417;color:#f5f6f7;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+main{width:min(1180px,100vw - 32px,(100svh - 134px)*1.6);min-width:min(100%,560px)}
+#stage{aspect-ratio:1.6;position:relative;isolation:isolate;overflow:hidden;border-radius:14px;container-type:inline-size;box-shadow:0 8px 32px #0003}
+canvas{position:absolute;width:100%;height:100%}
+#mock{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:1.85cqw;transition:opacity .22s}
+#mock[hidden]{display:none}#mock.hide{opacity:0}
+h1,p{margin:0}
+h1{font-size:2.12em;letter-spacing:-.035em;line-height:1.1}
+p{margin:.68em auto 0;max-width:26em;line-height:1.42;letter-spacing:-.01em}
+.pill{font-size:.95em;display:inline-block;margin-top:1.66em;color:#102333;background:white;padding:.82em 1.95em;border-radius:99em;font-weight:600}
+.intro h1{font:3.12em Georgia,serif;letter-spacing:-.048em}
+.copy{color:white;text-shadow:0 2px 18px #04142666}
+.pill{text-shadow:none}
+.day{color:#102333;width:43%;transform:translateY(-4%)}
+.card{border-radius:1em;margin-top:1.35em;background:#fffffff0;padding:1.4em 1.5em;text-align:left;box-shadow:0 .65em 2em #0e242f21;line-height:1.5}
+.card:has(.row:only-child){text-align:center}.row{display:flex;align-items:center;gap:.7em}
+.row+.row{margin-top:1em;color:#576b77}
+.row b{border:1px solid;border-radius:50%;font-size:.78em;width:1.55em;text-align:center}
+nav,footer{display:flex;align-items:center;gap:6px}
+nav{margin:17px 0 13px}
+button,input{font:inherit;cursor:pointer;color:inherit;accent-color:#fff}
+button{border:0;border-radius:8px;background:#20272c;flex:1;height:39px;padding:0 3px;font-size:13px}
+button:hover{background:#334149}
+button[aria-pressed=true]{color:#1b272e;background:#f0f5f6}
+footer{color:#b6c1c9;font-size:13px;gap:13px}
+input[type=range]{flex:1;min-width:0}
+output{font-variant-numeric:tabular-nums}
+label{display:flex;align-items:center;gap:5px}
+@media(max-width:1000px){nav button span{display:none}}
+@media(prefers-reduced-motion:reduce){#mock{transition:none}}
+</style>
+<main>
+ <div id="stage"><canvas aria-label="A lighthouse on a rocky coastline at sunrise"></canvas><div id="mock"></div></div>
+ <nav aria-label="Setup steps"></nav>
+ <footer><label for="progress">Night</label><input type="range" id="progress" step=".0001" min="0" max="1" value="0"><span>Day</span><output>0.000</output><label><input type="checkbox" checked id="overlay"> Overlay</label></footer>
+</main>
+<script>
+/* ========== BEGIN FIRST LIGHT • lift this block as a unit ==========
+   t in seconds, alt is normalized journey progress (0–1).
+   For the prototype, pass S.alt and set the setup.day class from
+   S.alt >= .5. The function deliberately has no dependency on S.
+   Pass a constant t and the exact ALT entry for reduced motion.
+   The design space is 1600 × 1000. Path coordinates and gradients
+   port directly to CGPath and CGGradient. Build the cloud and grain
+   textures once as CGImages, or evaluate the density in Metal. */
+const ALT=[0,.068,.13,.19,.246,.3,.70,.78,.855,.93,1];
+const drawScene=(()=>{
+ const W=1600,H=1000,sea=656,pi=Math.PI;
+ let seed=4933;
+ const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+ const mix=(a,b,p)=>a+(b-a)*p;
+ const sat=x=>Math.max(0,Math.min(x,1));
+ function smooth(a,b,x){const p=sat((x-a)/(b-a));return p*p*(3-2*p)}
+ function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ function path(points,close=true){
+   const p=new Path2D();for(const [x,y] of points)p.lineTo(x,y);
+   if(close)p.closePath();return p
+ }
+ function blob(p,x,y,w,h,s=0){
+   p.moveTo(x-w,y);p.lineTo(x+w*.5,y-h+s);p.lineTo(x+w,y+s);p.lineTo(x-w*.4,y+h);p.closePath()
+ }
+ // A horizontally stretched, wind-sheared volume. The sunlight comes
+ // from the upper right. Compare densities along that ray for relief.
+ const table=Float32Array.from({length:65536},rand);
+ function noise(x,y){
+   let i=Math.floor(x),j=Math.floor(y),k=i+256*j;
+   x-=i;y-=j;x*=x*(3-2*x);y*=y*(3-2*y);
+   return mix(mix(table[k&65535],table[k+1&65535],x),mix(table[k+256&65535],table[k+257&65535],x),y)
+ }
+ function fb(x,y){
+   let f=0,a=.54;
+   for(let i=0;i<6;i++){f+=a*noise(x,y);a*=.5;x=x*2.08+19;y=y*2.03+3}
+   return f
+ }
+ function skyTexture(){
+   const c=canvas(1440,522),q=c.getContext('2d'),im=q.createImageData(c.width,c.height);
+   const f=new Float32Array(c.width*c.height);
+   // Ledges of cloud open up towards the sun. Leave the title clear.
+   const banks=[
+    [-26,162,390,97],[172,161,255,93],[327,197,163,36],[471,217,143,9],
+    [42,302,340,29],[267,333,216,10],[75,366,248,9],
+    [1640,221,300,134],[1499,278,198,66],[1334,320,173,21],[1202,335,150,8],
+    [1476,441,225,26],[1258,459,209,11],[1560,502,220,10],
+    [1067,114,242,21],[1185,93,220,31],[1265,77,220,13],
+    [590,68,235,9],[642,57,154,13],[536,478,293,8],[1033,510,243,7]
+   ];
+   for(let j=0,k=0;j<c.height;j++)for(let i=0;i<c.width;i++,k++){
+     const x=i/.9,y=j/.9,u=x+y*.55+11*noise(x*.016,y*.02),v=y+14*noise(x*.008,y*.012)+4*noise(x*.03,y*.04);
+     let d=-1;
+     for(const [cx,cy,rx,ry] of banks){
+       const dx=(u-cx-cy*.55)/rx,dy=(v-cy)/ry;
+       d=Math.max(d,1-dx*dx-dy*dy);
+     }
+     if(d<=-.9)continue;
+     const n=fb(u/93,v/65),m=fb(u/160,v/21);
+     f[k]=sat(d*.49+(n-.54)*3.46+(m-.5)*1.61);
+   }
+   for(let k=0;k<f.length;k++){
+     if(!f[k])continue;
+     const occlusion=(f[k-1437*6]||0)*.42+(f[k-1437*17]||0)*.36+(f[k-1437*35]||0)*.22;
+     const l=sat(occlusion*1.55+f[k]*.19);
+     im.data.set([255-l*64,255-l*45,251-l*31,250*smooth(0,.82,f[k])],4*k)
+   }
+   q.putImageData(im,0,0);return c
+ }
+ const clouds=skyTexture(),shade=canvas(clouds.width,clouds.height);
+ const grain=canvas(200,200),g=grain.getContext('2d'),pixels=g.createImageData(200,200);
+ for(let i=0;i<pixels.data.length;i+=4){let v=rand()*255;pixels.data.set([v,v,v,255],i)}
+ g.putImageData(pixels,0,0);
+ const stars=Array.from({length:790},(_,i)=>{
+   let x=rand()*W,y=rand()*630;
+   if(i>408)y=80+(x-1170)**2*.00062+(rand()+rand()+rand()-1.5)*167;
+   return [x,y,(.28+rand()**5*1.58)*(i>408?.48:1),rand()*6]
+ });
+ // Wavelets follow perspective. Keep the facets fixed as the glint
+ // slides across them, so changing altitude cannot shuffle the water.
+ const chop=Array.from({length:6},()=>new Path2D());
+ for(let i=0;i<11500;i++){
+   const q=rand(),x=rand()*W,y=sea+344*q*q,w=(.25+q*q)*(.8+rand()**2*35);
+   blob(chop[i%6],x,y,w,.23+q*q*(.38+rand()*1.9),q*q*(rand()-.5)*2);
+ }
+ const waves=canvas(1600,344),waveMask=canvas(1600,344),reflected=canvas(510,344);
+ {
+   let m=waves.getContext('2d'),q=waveMask.getContext('2d');
+   m.translate(0,-sea);q.translate(0,-sea);
+   for(let i=0;i<6;i++){
+     m.fillStyle=i<3?'#061523':'#fffefa';m.globalAlpha=[.2,.14,.1,.13,.22,.26][i];m.fill(chop[i]);
+     if(i>1){q.fillStyle='#fffbe4';q.fill(chop[i])}
+   }
+   q.globalCompositeOperation='destination-in';
+   q.fillStyle=stops(q.createLinearGradient(0,sea,0,H),[[0,'#fff'],[1,'#fff1']]);q.fillRect(0,sea,W,H-sea);
+ }
+ function ragged(points,a=1){
+   const out=[points[0]];
+   function line([x,y],[u,v],r){
+     let len=Math.hypot(x-u,y-v);
+     if(len<5){out.push([u,v]);return}
+     const mid=[(x+u)/2+(rand()-.5)*r*.35,(y+v)/2+(rand()-.5)*r];
+     line([x,y],mid,r*.59);line(mid,[u,v],r*.59)
+   }
+   for(let i=1;i<points.length;i++)line(points[i-1],points[i],Math.min(24,Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1])*.24)*a);
+   return out
+ }
+ function cape(pts,base,amp){return path([...ragged(pts,amp),[pts.at(-1)[0],base],[pts[0][0],base]])}
+ const far=cape([[-5,451],[119,466],[218,511],[322,500],[385,518],[487,550],[540,552],[649,595],[730,581],[799,605],[877,621],[933,613],[1001,631],[1088,635],[1148,658]],659,.91);
+ const middle=cape([[-5,511],[180,552],[286,560],[423,590],[491,612],[578,622],[699,653],[808,662],[848,675]],675,.55);
+ const head=cape([[-5,529],[164,572],[278,580],[376,596],[484,638],[493,663],[619,691],[646,712]],712,.8);
+ const coast=cape([[1460,671],[1480,653],[1512,647],[1521,630],[1588,604],[1610,592]],671,.75);
+ const right=cape([[1332,871],[1377,836],[1441,820],[1465,779],[1496,776],[1512,744],[1555,737],[1610,702]],873,.85);
+ const face=cape([[-5,553],[115,560],[206,572],[244,589],[333,595],[379,616],[377,649],[413,661],[429,718],[463,730],[507,770],[530,797],[567,815]],820,1);
+ const foreground=cape([[-5,704],[125,728],[164,751],[184,786],[280,820],[306,858],[373,877],[405,920],[505,963],[551,1010]],1010,1.1);
+ const meadow=cape([[-5,788],[58,808],[142,838],[227,899],[365,964],[393,1008]],1010,.8);
+ const near=cape([[1068,1010],[1138,961],[1193,948],[1235,911],[1312,899],[1361,870],[1416,856],[1472,825],[1533,837],[1610,803]],1012,1);
+ // Draw broken planes on the cliffs, all sloping down to the west.
+ const rocks=[];
+ function crag(x,y,w,h){
+   const a=rand()*.9-.48,b=rand()*.4+.32;
+   const p=ragged([[x-w,y],[x-w*.7,y-h*rand()*.57],[x+w*(a-.29),y-h*(.54+rand()*.43)],[x+w*a,y-h],[x+w*(a+.23),y-h*(.6+rand()*.38)],[x+w*.78,y-h*b*.71],[x+w,y]],1.3);
+   rocks.push({p:path(p),top:path([...p.slice(Math.floor(.35*p.length),-1),[x+w*(a+.12),y-h*.75]]),x,y,w,h})
+ }
+ for(const a of [[1062,694,47,13],[1105,696,22,7],[1164,752,48,30],[1227,754,12,6],[1511,695,55,22],[708,774,104,23],[796,777,22,14],[682,776,23,10],[535,869,69,52],[610,873,39,11],[682,884,23,8],[1202,895,42,13],[1260,886,56,53],[1352,880,71,28],[907,1002,143,49],[1001,995,77,21],[722,982,29,9]])crag(...a);
+ const foam=new Path2D();
+ for(const {x,y,w,h} of rocks){
+   for(let i=0;i<110;i++){
+     const k=rand()*pi*2,r=.74+rand()*.67;
+     blob(foam,x+Math.cos(k)*w*r,y+Math.sin(k)*r*(3+h*.22),rand()*w*.32,rand()*(.65+h*.022))
+   }
+ }
+ const strata=Array.from({length:4},()=>new Path2D());
+ for(let i=0;i<1380;i++){
+   let x=rand()*W,y=570+rand()*460,d=rand()**3*61+4,w=rand()**2*21+2;
+   const dx=d*(.3+noise(x/135,y/115)*.9);
+   strata[i%4].addPath(path([[x,y],[x+w,y-6],[x+w*.73-dx*.7,y+d*.75],[x-dx,y+d],[x-dx*.6,y+d*.35]]));
+ }
+ // Monterey cypresses. Trunk and leaf masses share the prevailing wind.
+ const trunks=new Path2D(),leaves=new Path2D(),tips=new Path2D();
+ function cypress(x,y,h){
+   const u=h/100;
+   function branch(x,y,dx,dy,r,n){
+     const a=x+dx,b=y+dy;
+     trunks.addPath(path([[x-r,y],[x+r,y],[a+r*.68,b],[a-r*.72,b]]));
+     if(n)for(let i=0;i<3;i++)branch(a,b,dx*.42+(i-1.25)*h*(.055+.08*rand()),dy*(.34+rand()*.46),r*.54,n-1);
+     else {
+       const size=(10+rand()*11)*u;
+       for(let j=0;j<19;j++){
+         let l=a+size*(rand()-.6)*2,v=b+size*(rand()-.6)*.55;
+         blob(leaves,l,v,size*rand()*.82,size*(.1+rand()*.32));
+         blob(tips,l+size*.27,v-size*.21,size*rand()*.46,size*rand()*.15)
+       }
+     }
+   }
+   branch(x,y,-.045*h,-.40*h,4*u,3)
+ }
+ cypress(46,574,115);cypress(86,578,76);cypress(308,600,49);cypress(339,608,33);
+ cypress(1575,843,114);cypress(1510,846,67);cypress(1618,829,140);
+ const scrub=Array.from({length:4},()=>new Path2D());
+ for(let i=0;i<5100;i++){
+   const x=rand()*W,y=rand()*250+760;
+   if(y<Math.min(783+x*.55,813+(1600-x)*.42)+noise(x*.037,y*.052)*32)continue;
+   const w=rand()**2*12+1;
+   blob(scrub[i%4],x,y,w,w*rand()*.78,rand()*5-2)
+ }
+ // Thin stalks silhouette against the water. Seeds and flecks of
+ // bloom catch the same light as the turf along the near edge.
+ const blades=new Path2D(),flowers=new Path2D(),bent=new Path2D(),surf=new Path2D();
+ for(let i=0;i<2100;i++){
+   const x=rand()*W,y=790+rand()*240,boundary=Math.min(792+x*.56,816+(W-x)*.435);
+   if(y<boundary+24*noise(x*.054,0))continue;
+   const h=rand()**2*39+2,d=h*(.2+.53*rand()),w=1+rand()*3;
+   let leaf=rand()>.79?bent:blades;
+   leaf.moveTo(x-w,y);leaf.quadraticCurveTo(x-d*.1,y-h*.67,x-d,y-h);
+   leaf.quadraticCurveTo(x-d*.19,y-h*.73,x+1,y);leaf.closePath();
+   if(rand()>.86)blob(flowers,x-d,y-h,1.6+rand()*2,1+rand()*2);
+ }
+ for(let i=0;i<580;i++){
+   const u=rand(),x=u<.55?224+u*616:1280+u*246,y=u<.55?820:873;
+   blob(surf,x,y+(rand()-.46)*16,rand()**2*30,rand()*1.5)
+ }
+ // Each row describes light incident on a single scene, from zenith
+ // to water. The horizon warms before any direct light reaches land.
+ const keys=[
+ // p    zenith   sky      air      rim      sea       deeps    haze
+ [0,    '031021','0a203a','143754','31617b','29526b','061628','18344b'],
+ [.19,  '081b34','103355','25506d','ac8c73','496778','0c2539','344e60'],
+ [.30,  '0d2644','1c4568','406780','fbb573','80807a','142f43','5b6870'],
+ [.49,  '184261','436f8b','b89b84','ffc16f','cb9d6e','234354','937e6b'],
+ [.575, '205578','7496a3','e9ad73','ffc06b','e7b273','2f5261','bc946d'],
+ [.70,  '37789d','93b7c4','f3ce9f','ffdb92','ccb592','295568','bba987'],
+ [.78,  '438bb4','a3cbd9','dbe1d2','fff0c1','9ebec4','234f67','a5b9b8'],
+ [1,    '3984b2','93c6df','c8e2eb','fff4dc','88b5c8','234e67','98b4c1']
+ ].map(([p,...colors])=>[p,...colors.map(c=>c.match(/../g).map(d=>parseInt(d,16)))]);
+ function palette(p){
+   let i=1;while(p>keys[i][0])i++;
+   const a=keys[i-1],b=keys[i];
+   return b.slice(1).map((c,j)=>c.map((v,k)=>mix(a[j+1][k],v,(p-a[0])/(b[0]-a[0]))))
+ }
+ const hex=c=>c.match(/../g).map(v=>parseInt(v,16));
+ function blend(a,b,f){return a.map((v,i)=>mix(v,b[i],f))}
+ const rgba=([r,g,b],a=1)=>'rgba('+r+','+g+','+b+','+a+')';
+ const color=(a,b,f)=>rgba(blend(hex(a),hex(b),f));
+ const lamp=hex('ffda8d'),cream=hex('fff4c7'),white=hex('ffffff');
+ function stops(gradient,pairs){for(const [at,c] of pairs)gradient.addColorStop(at,c);return gradient}
+ function paint(c,p,t){
+   const [zen,sky,air,rim,surface,deep,haze]=palette(p);
+   const dawn=smooth(.08,.56,p)*(1-smooth(.61,.89,p)),morning=smooth(.32,.8,p),day=smooth(.65,.95,p);
+   const starsOut=1-smooth(.05,.46,p),direct=smooth(.524,.696,p);
+   // First contact at p ≈ .522, lower limb clear at .653.
+   const u=p-.592,sy=656-575*u-3880*Math.max(0,u)**2*.36;
+   const sx=1374+(sy-sea)*.326,r=40;
+   const land=smooth(.17,.95,p),lit=direct*(1-.24*day);
+   const ink=color('040f1e','243f49',land),shadow=color('07192b','385866',land);
+   const sunlit=color('253040','e8b76e',lit),grass=color('071928','a69a53',land);
+   function fill(p,style,a=1){c.fillStyle=style;c.globalAlpha=a;c.fill(p);c.globalAlpha=1}
+   function rect(x,y,w,h,style,a=1){c.fillStyle=style;c.globalAlpha=a;c.fillRect(x,y,w,h);c.globalAlpha=1}
+   function grad(y,v,...pairs){return stops(c.createLinearGradient(0,y,0,v),pairs)}
+   function glow(x,y,w,h,rgb,a,fall=.28){
+     if(a<=0)return;
+     c.save();c.translate(x,y);c.scale(w,h);
+     const g=stops(c.createRadialGradient(0,0,0,0,0,1),[[0,rgba(rgb,a)],[.37,rgba(rgb,a*fall)],[1,rgba(rgb,0)]]);
+     rect(-1,-1,2,2,g);c.restore()
+   }
+   function disc(x,y,r,style){
+     c.beginPath();c.arc(x,y,r,0,pi*2);c.fillStyle=style;c.fill()
+   }
+   rect(0,0,W,sea+2,grad(0,sea,[0,rgba(zen)],[.44,rgba(sky)],[.8,rgba(air)],[1,rgba(rim)]));
+   glow(1320,500,1150,620,hex('86cee8'),.1*starsOut);
+   glow(251,276,530,570,hex('2367a1'),.15*starsOut);
+   if(starsOut){
+     for(const [x,y,r,k] of stars){
+       const a=starsOut*(.66+.19*Math.sin(k+t*.73))*(1-smooth(350,617,y))*(.36+.64*smooth(210,590,Math.abs(x-800)));
+       if(r>1.4)glow(x,y,r*6,r*6,white,a*.22);
+       disc(x,y,r,rgba(k<1?cream:white,a))
+     }
+   }
+   glow(sx,sea,692,257,hex('ffa557'),.87*smooth(.08,.4,p)*(1-day));
+   glow(sx,sy,734,680,blend(lamp,white,day),.57*smooth(.23,.64,p));
+   glow(sx,sy,390,335,blend(hex('ffba52'),white,day),.8*smooth(.29,.55,p));
+   // Low marine mist between the viewer and the bright bank offshore.
+   // Keep the region behind the early permission text in cool shadow.
+   glow(790,518,728,294,hex('08203a'),.4*smooth(.07,.29,p)*(1-smooth(.3,.48,p)),.67);
+   // Retain the blue undersides in full sun. Tint only the cloud mask.
+   const q=shade.getContext('2d');
+   q.globalCompositeOperation='copy';q.drawImage(clouds,0,0);
+   q.globalCompositeOperation='source-atop';
+   const tint=stops(q.createLinearGradient(0,0,0,522),[
+     [0,rgba(zen,.72*(1-morning))],[.5,rgba(blend(air,lamp,dawn*.4),.68*(1-day))],[1,rgba(rim,.83*(1-day))]]);
+   q.fillStyle=tint;q.fillRect(0,0,1440,522);
+   c.globalAlpha=.052+.16*smooth(.09,.35,p)+.61*morning;
+   c.drawImage(shade,-63+48*p,0,1690,580);c.globalAlpha=1;
+   glow(sx,sy,182,182,blend(lamp,cream,day),.48*smooth(.4,.58,p));
+   glow(sx,sy,95,95,white,.31*smooth(.47,.59,p));
+   // Only the portion of the sun above this waterline is visible.
+   rect(0,sea,W,H-sea,grad(sea,H,[0,rgba(surface)],[.23,rgba(blend(surface,deep,.41))],[1,rgba(deep)]));
+   const wash=blend(hex('ffe4ab'),hex('d5f0fa'),day);
+   glow(sx,sea+12,520,243,wash,.42*smooth(.18,.6,p));
+   const seaLight=blend(surface,wash,.66);
+   c.globalAlpha=.1+.60*land;c.drawImage(waves,0,sea);c.globalAlpha=1;
+   const glint=smooth(.29,.62,p)*(1-.56*day);
+   const shine=blend(hex('ffe19b'),white,day);
+   glow(sx,sea,94,520,shine,.61*glint);
+   if(glint){
+     const v=reflected.getContext('2d');
+     v.globalCompositeOperation='copy';v.drawImage(waveMask,255-sx,0);
+     v.globalCompositeOperation='destination-in';v.scale(1,2.3);
+     v.fillStyle=stops(v.createRadialGradient(255,0,1,255,0,254),[[0,'#fff'],[.25,'#fffe'],[.56,'#fff5'],[1,'#fff0']]);
+     v.fillRect(0,0,510,344);v.resetTransform();
+     c.globalAlpha=glint;c.drawImage(reflected,sx-255,sea);c.globalAlpha=1
+   }
+   for(let i=0;i<295;i++){
+     const k=table[i],x=sx+(table[i+400]*2-1)*(18+k*99),y=sea+1+k*k*337;
+     rect(x,y,1+table[221+i]**3*(12+k*27),.55+table[221+i]*2.2*k,rgba(white),smooth(.518,.595,p)*(.62+.38*Math.sin(t*1.45+i))*(1-.54*day))
+   }
+   // A thin scatter of amber over the water exactly at first light.
+   glow(sx,sea,330,8,cream,dawn*.83);
+   glow(sx,sea,140,45,cream,dawn*.28);
+   const ridge=(p,top,bottom,y1,y2)=>fill(p,grad(y1,y2,[0,top],[1,bottom]));
+   ridge(far,rgba(blend(haze,sky,.35)),rgba(blend(haze,rim,.16)),450,660);
+   ridge(middle,color('10263c','638396',land),rgba(haze),553,684);
+   ridge(head,color('0b2036','4a6775',land),rgba(blend(haze,deep,.35)),535,733);
+   ridge(coast,rgba(blend(haze,deep,.22)),rgba(haze),614,680);
+   glow(sx,sea,636,182,hex('ffcd87'),.48*dawn);
+   glow(sx,sy,300,300,cream,.12*direct);
+   // Keep the luminous face above the gold veil without leaking below the sea.
+   if(sy-r<sea){
+     c.save();c.beginPath();c.rect(0,0,W,sea);c.clip();
+     disc(sx,sy,r,grad(sy-r,sy+r,[0,'#ffffff'],[1,rgba(blend(cream,white,morning))]));
+     c.restore()
+   }
+   fill(foam,rgba(seaLight),.1+.75*land);
+   function stone(p,body,amount){
+     fill(p,body);c.save();c.clip(p);
+     fill(strata[0],ink,.4);fill(strata[1],rgba(haze),.115);
+     fill(strata[2],sunlit,amount*lit);fill(strata[3],ink,.21);
+     c.restore()
+   }
+   for(const {p,top,y} of rocks){
+     let d=(y-sea)/344;
+     fill(p,rgba(blend(haze,hex('142c3d'),.34+.58*d)));
+     fill(top,sunlit,.61*lit);
+   }
+   fill(surf,rgba(seaLight),.48*land);
+   stone(right,shadow,.21);
+   stone(face,shadow,.31);
+   fill(path(ragged([[-5,546],[53,553],[147,557],[209,565],[245,572],[306,582],[373,602],[383,620],[321,609],[242,621],[176,595],[71,610],[-5,617]],.77)),grass);
+   fill(path([[-5,547],[128,551],[229,571],[254,580],[325,585],[372,608],[294,593],[254,596],[205,581],[69,566],[-5,572]]),sunlit,.92*lit);
+   // The beacon has its own light during the dark-adapted portion.
+   const lampOn=1-smooth(.24,.53,p),lx=209,ly=420;
+   const beam=stops(c.createLinearGradient(lx,0,434,0),[[0,rgba(lamp,.16*lampOn)],[1,rgba(cream,0)]]);
+   fill(path([[lx,ly-4],[434,ly-24],[434,ly+47],[lx,ly+5]]),beam);
+   const plaster=color('1c3749','ffefd0',land),roof=color('06111f','314552',land);
+   // Keeper's quarters, tapering tower, balcony, lantern and finial.
+   fill(path([[123,531],[279,531],[279,580],[125,570]]),plaster);
+   fill(path([[123,531],[221,531],[221,578],[125,570]]),shadow);
+   fill(path([[183,570],[167,570],[81,561],[114,559],[162,563]]),ink,.42*lit);
+   fill(path([[113,536],[138,513],[258,513],[289,537]]),roof);
+   fill(path([[229,536],[258,515],[281,536]]),plaster);
+   rect(140,502,11,22,roof);
+   fill(path([[192,443],[226,443],[241,576],[177,576]]),
+     stops(c.createLinearGradient(183,0,237,0),[[0,shadow],[.46,color('153047','96a4a1',land)],[.64,plaster],[1,color('203a47','fff4ca',direct)]]));
+   for(let i=0;i<3;i++)rect(211,466+i*34,5,11,ink);
+   for(const x of [140,160,250,265])rect(x,541,7,12,color('ffcd79','1b3542',1-lampOn));
+   fill(path([[180,437],[238,437],[226,451],[192,451]]),roof);
+   rect(194,410,30,29,roof);rect(198,413,22,17,color('fff4ae','a8d3dc',1-lampOn));
+   for(let i=0;i<7;i++)rect(181+i*9,425,1.6,13,roof);
+   rect(180,424,58,2,roof);rect(208,379,2,25,roof);
+   fill(path([[188,411],[209,395],[230,411]]),roof);
+   fill(path(ragged([[84,563],[129,566],[155,570],[174,569],[193,575],[215,577],[249,576],[288,579],[307,589],[183,585],[120,574]],.94)),grass);
+   glow(lx,ly,91,91,lamp,.53*lampOn);
+   glow(lx,ly,32,32,lamp,.9*lampOn);
+   glow(lx,ly,13,13,white,lampOn);
+   stone(foreground,ink,.23);stone(near,ink,.14);
+   fill(meadow,color('071524','666e39',land));
+   // Morning shadows shorten towards the trees and tower.
+   const length=1-.6*day;
+   for(const [x,y,size] of [[46,574,70],[86,578,46],[308,600,34],[339,608,27],[192,575,130]]){
+     fill(path([[x+6,y],[x-size*length,y-4],[x-size*length-12,y+1],[x-6,y+2]]),ink,.44*lit)
+   }
+   fill(trunks,ink);fill(leaves,color('041121','203f40',land));
+   fill(tips,color('0b2032','827f3e',land),.73);
+   for(let i=0;i<4;i++)fill(scrub[i],[ink,grass,color('061223','374e38',land),sunlit][i],i===3?.49*lit:.63);
+   fill(blades,color('040e1b','30442e',land),.84);
+   fill(bent,color('0d1e28','b69d52',land),.75);
+   fill(flowers,rgba(cream),.81*lit);
+   // A bank of blue shadow in the sheltered cove keeps the horizon
+   // quiet through the translucent agent and transcription choices.
+   const twilight=smooth(.12,.26,p)*(1-smooth(.30,.49,p));
+   glow(825,650,591,246,hex('061a32'),.65*twilight,.9);
+   // A fixed paper grain breaks up banding in the dark sky.
+   c.globalCompositeOperation='overlay';rect(0,0,W,H,c.createPattern(grain,'repeat'),.056);
+   c.globalCompositeOperation='source-over'
+ }
+ return function drawScene(ctx,w,h,t,alt){
+   ctx.save();ctx.scale(w/W,h/H);paint(ctx,sat(alt),t);ctx.restore()
+ }
+})();
+/* ========== END FIRST LIGHT ========== */
+</script>
+<script>
+const steps=[
+ ['Welcome','Can you see my screen?','Walk your agent through what’s on your screen.','Start'],
+ ['Mic','Allow microphone','This records what you say.','Allow microphone'],
+ ['Screen','Allow screen recording','This records your screen while you hold the shortcut, and at no other time.','Open System Settings'],
+ ['Keys','Allow the keyboard shortcut','This lets fn ⌃ start a recording from any app.','Open System Settings'],
+ ['Voice','Choose transcription','Wispr Flow is on this Mac. Pick what turns your voice into text.','Continue'],
+ ['Agents','Connect your agents','This installs the cysms command and a skill, so your agents can watch the recordings you paste.','Connect 4 agents'],
+ ['Try it','Try it','Hold fn ⌃','Say “Can you see my screen?”','Let go'],
+ ['Use it','Now use it','Hold fn ⌃','Circle the small green button','Let go'],
+ ['Hands-free','Record hands-free','Hold fn ⌃ and tap space','Let go. It keeps recording.','Press fn ⌃ to stop'],
+ ['Login','Open at login?','Then the shortcut is ready whenever your Mac starts.'],
+ ['Done','You’re set.','Hold fn ⌃ in any app, say what you want, and paste it into your agent.']
+];
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{alpha:false});
+const nav=document.querySelector('nav'),value=document.querySelector('output');
+const motion=matchMedia('(prefers-reduced-motion: reduce)');
+const mock=document.getElementById('mock'),progress=document.getElementById('progress'),overlay=document.getElementById('overlay');
+let p=0,target=0,step=0,raf=0,swap;
+function content(i){
+ const [,title,...rest]=steps[i];
+ mock.innerHTML=i<6?'<div class="copy '+(i?'':'intro')+'"><h1>'+title+'</h1><p>'+rest[0]+'</p><div class="pill">'+rest[1]+'</div></div>':
+ '<div class="day"><h1>'+title+'</h1><div class="card">'+rest.map((txt,j)=>rest.length===1?txt:'<div class="row"><b>'+(j+1)+'</b>'+txt+'</div>').join('')+'</div></div>';
+ mock.classList.remove('hide');
+}
+function frame(ms){
+ raf=0;
+ p=motion.matches||Math.abs(target-p)<.001?target:p+(target-p)*.05;
+ progress.value=p;value.textContent=p.toFixed(3);
+ drawScene(ctx,canvas.width,canvas.height,motion.matches?0:ms/1000,p);
+ if(!motion.matches)request()
+}
+function request(){if(!raf)raf=requestAnimationFrame(frame)}
+function choose(i,animate=true){
+ step=i;target=ALT[i];clearTimeout(swap);
+ Array.from(nav.children).forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+ if(!animate||motion.matches){content(i)}
+ else {mock.classList.add('hide');swap=setTimeout(()=>content(i),230)}
+ request()
+}
+steps.forEach(([s],i)=>{
+ const btn=document.createElement('button');btn.innerHTML=i+'<span> '+s+'</span>';
+ btn.setAttribute('aria-label',i+' '+steps[i][1]);btn.title=steps[i][1];btn.onclick=()=>choose(i);nav.append(btn)
+});
+progress.oninput=()=>{
+ const f=+progress.value;
+ const i=ALT.reduce((best,x,j)=>Math.abs(f-x)<Math.abs(f-ALT[best])?j:best,0);
+ if(step!==i||mock.classList.contains("hide"))choose(i,false);
+ p=target=f;request()
+};
+overlay.onchange=()=>mock.hidden=!overlay.checked;
+motion.onchange=()=>choose(step,false);
+new ResizeObserver(()=>{
+ const d=Math.min(devicePixelRatio,2);
+ canvas.width=Math.round(canvas.clientWidth*d);canvas.height=Math.round(canvas.clientHeight*d);request()
+}).observe(canvas);
+choose(0,false)
+</script>
+</html>
