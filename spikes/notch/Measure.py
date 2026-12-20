@@ -40,7 +40,7 @@ for name in ("ink", "native", "external"):
         ]
         if len(segment) > 1:
             print(
-                key, len(segment), "max gap ms", round(max(np.diff(segment)) * 1000, 2)
+                key, len(segment), "max gap ms including adjacent buffers", round(max(np.diff(stamps[max(0,np.searchsorted(stamps,segment[0])-1):np.searchsorted(stamps,segment[-1])+2])) * 1000, 2)
             )
 import json
 
@@ -55,3 +55,17 @@ for i, r in enumerate(ref):
     assert images[j, 320, 400, 3] == 255, "sampled a fading stroke"
     assert max(abs(rgb - target)) <= 1, "unexpected colour conversion"
 assert not images[:, :60, :, 3].any(), "indicator leaked into the ink stream"
+
+# Assert that the HUD top edge never paints beyond the pill and its glow.
+native_times = np.loadtxt(d / "native.times")
+native = np.memmap(d / "native.bgra", dtype="uint8", mode="r", shape=(len(native_times),740,800,4))
+before_setup = native_times < float(events["color7"])
+edge = native[before_setup, :4, :120, 3]
+print("max alpha top edge beside pill", edge.max())
+assert not edge.any()
+for i,r in enumerate(ref):
+    j = np.searchsorted(native_times,float(events["color"+str(i)])+.14)-1
+    # Fixed centre of the first 2.4 pt bar. Resampling causes small overshoots.
+    peak = native[j,19,506,:3][::-1].astype(int)
+    print("wave", i, peak)
+    assert max(abs(peak-r["wave"]["chrome"])) <= 6

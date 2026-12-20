@@ -4,11 +4,11 @@ import MetalKit
 
 // Inverse map a tapered sheet. At t=0 the coordinates are the original snapshot.
 final class Warp {
-  let layer = CAMetalLayer()
+  public let layer = CAMetalLayer()
   private let queue: MTLCommandQueue
   private let pipeline: MTLComputePipelineState
   private let input: MTLTexture
-  init(_ image: CGImage, frame: CGRect, scale: CGFloat) throws {
+  public init(_ image: CGImage, frame: CGRect, scale: CGFloat) throws {
     let device = MTLCreateSystemDefaultDevice()!
     queue = device.makeCommandQueue()!
     let source = """
@@ -40,9 +40,9 @@ final class Warp {
     layer.framebufferOnly = false
     layer.frame = frame
     layer.drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale)
-    layer.presentsWithTransaction = true
+    layer.presentsWithTransaction = false
   }
-  func render(_ t: Double) {
+  public func render(_ t: Double, _ presented: ((Double) -> Void)?) {
     guard let drawable = layer.nextDrawable(), let cmd = queue.makeCommandBuffer(),
       let enc = cmd.makeComputeCommandEncoder()
     else { return }
@@ -57,26 +57,27 @@ final class Warp {
     enc.endEncoding()
     cmd.commit()
     cmd.waitUntilScheduled()
+    if let presented { drawable.addPresentedHandler { presented($0.presentedTime) } }
     drawable.present()
   }
 }
 
 final class SetupWindow: NSWindow {
-  override var canBecomeKey: Bool { true }
-  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+  public override var canBecomeKey: Bool { true }
+  public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
     frameRect
   }
 }
-final class Flight {
-  let window: NSWindow
-  let card = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 484))
-  let snapshot = CALayer()
+public final class Flight {
+  public let window: NSWindow
+  public let card = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 484))
+  public let snapshot = CALayer()
   var warp: Warp?
-  var began: Double?
-  var link: CADisplayLink?
-  var useMetal = true
-  let height: CGFloat
-  init(screen: NSScreen) {
+  public var began: Double?
+  public var link: CADisplayLink?
+  public var useMetal = true
+  public let height: CGFloat
+  public init(screen: NSScreen) {
     height = round((screen.frame.height + card.frame.height) / 2)
     let frame = CGRect(
       x: screen.frame.midX - 400, y: screen.frame.maxY - height, width: 800, height: height)
@@ -95,39 +96,15 @@ final class Flight {
     card.wantsLayer = true
     card.layer!.cornerRadius = 16
     card.layer!.masksToBounds = true
-    card.layer!.contents = asset("Dawn")
-    func label(_ value: String, _ y: Double, _ size: Double, _ weight: Int) {
-      let field = NSTextField(labelWithString: value)
-      field.font = Coast.font(size, weight)
-      field.textColor = Paint.foreground
-      field.sizeToFit()
-      field.setFrameOrigin(CGPoint(x: round(400 - field.frame.width / 2), y: y))
-      field.wantsLayer = true
-      field.layer!.shadowColor = Paint.titleShadow.cgColor
-      field.layer!.shadowOpacity = 1
-      field.layer!.shadowRadius = 6
-      card.addSubview(field)
-    }
-    label("You’re set.", 333, 44, 710)
-    label("Hold to record. Let go to copy.", 171, 18, 500)
-    for (i, key) in ["fn", "control"].enumerated() {
-      let cap = Keycap(frame: CGRect(x: 318 + i * 85, y: 221, width: 78, height: 78))
-      cap.name = key
-      card.addSubview(cap)
-    }
-    let done = SquareButton(title: "Done", target: self, action: #selector(fly))
-    done.frame = CGRect(x: 336, y: 102, width: 128, height: 46)
-    done.isBordered = false
-    card.addSubview(done)
-    if !args.contains("--demo") { window.orderFrontRegardless() }
     link = screen.displayLink(target: self, selector: #selector(Flight.frame))
     let rate = Float(screen.maximumFramesPerSecond)
     link?.preferredFrameRateRange = .init(minimum: rate, maximum: rate, preferred: rate)
     link?.isPaused = true
     link?.add(to: .main, forMode: .common)
   }
-  var frameTimes: [Double] = []
-  func prepare() {
+  public var presented: ((Double) -> Void)?
+  public var frameTimes: [Double] = []
+  public func prepare() {
     let bitmap = card.bitmapImageRepForCachingDisplay(in: card.bounds)!
     card.cacheDisplay(in: card.bounds, to: bitmap)
     let original = bitmap.cgImage!
@@ -148,7 +125,7 @@ final class Flight {
         scale: window.backingScaleFactor)
     } catch { print("Metal unavailable", error) }
   }
-  @objc func fly() {
+  @objc public func fly() {
     guard began == nil else { return }
     if reduced {
       window.orderOut(nil)
@@ -163,13 +140,13 @@ final class Flight {
     card.isHidden = true
     let surface = useMetal ? warp?.layer ?? snapshot : snapshot
     window.contentView!.layer!.addSublayer(surface)
-    if surface !== snapshot { warp?.render(0) }
+    if surface !== snapshot { warp?.render(0, presented) }
     CATransaction.commit()
     began = CACurrentMediaTime()
     frameTimes = [began!]
     link?.isPaused = false
   }
-  @objc func frame() {
+  @objc public func frame() {
     guard let began else { return }
     frameTimes.append(CACurrentMediaTime())
     let t = min(1, (CACurrentMediaTime() - began) / Coast.flight)
@@ -186,7 +163,7 @@ final class Flight {
       card.isHidden = false
       self.began = nil
     } else if useMetal, let warp {
-      warp.render(p)
+      warp.render(p, presented)
     } else {
       var tr = CATransform3DIdentity
       tr.m34 = -1 / 1280

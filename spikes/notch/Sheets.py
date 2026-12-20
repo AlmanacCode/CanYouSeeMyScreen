@@ -16,6 +16,9 @@ class Movie:
 
     def read(self, t):
         i = max(0, bisect.bisect_right(self.times, t) - 1)
+        return self.raw(i)
+
+    def raw(self, i):
         n = self.w * self.h * 4
         self.file.seek(i * n)
         img = Image.frombytes(
@@ -59,9 +62,31 @@ def sheet(name, get, times, cols=3):
 beats = [0, 34, 51, 68, 86, 118, 151, 201, 306]
 for k in ["record", "lock", "copy", "open", "close"]:
     h = {"copy": 116, "open": 250, "close": 250}.get(k, 64)
-    sheet(k, lambda t: a.read(t).crop((200, 0, 600, h)), beats)
+    sheet(k, lambda t: a.read(t).crop((200, 0, 600, h)), beats if k != "open" else [0, 42, 58, 75, 92, 117, 151, 306, 420])
 sheet("drop", lambda t: b.read(t).crop((0, 0, 400, 72)), beats)
-sheet("cross", cross, [-98, -65, -32, 0, 17, 34, 51, 85, 118])
+# One row for each raw arrival. A blank cell means no new buffer.
+start = events["cross"]
+def indices(m):
+    lo = bisect.bisect_left(m.times,start)
+    return range(max(0,lo-4),min(len(m.times),lo+5,bisect.bisect_right(m.times,start+.12)))
+order = sorted((m.times[i],j,i) for j,m in enumerate([b,a]) for i in indices(m))
+out = Image.new("RGB",(934,len(order)*65+30),"#111820")
+pen = ImageDraw.Draw(out)
+pen.text((115,6),"External · consecutive complete buffers")
+pen.text((522,6),"Built-in · consecutive complete buffers")
+live=[True,False]
+for r,(stamp,j,i) in enumerate(order):
+    m=[b,a][j]
+    left=200*j
+    frame=m.raw(i).crop((left,0,left+400,59))
+    live[j]=sum(max(frame.getpixel((x,19))) < 12 for x in range(30 if j else 122,95 if j else 190)) > 18
+    pen.text((4,r*65+42),f"{(stamp-start)*1000:+.2f} ms  #{i}",fill="#b0c5db")
+    out.paste(frame,(115+j*407,r*65+30))
+    print("handoff",round((stamp-start)*1000,2),j,i,live)
+    assert not all(live)
+out.save("frames/cross.png")
+out.thumbnail((720,960))
+out.save(d/"cross.jpg",quality=95)
 sheet(
     "ink",
     lambda t: ink.read(t).crop((170, 234, 630, 405)),
@@ -95,3 +120,30 @@ for row, (name, label) in enumerate(
 compare.save("frames/flights.png")
 compare.thumbnail((680, 815))
 compare.save(d / "flights.jpg", quality=92)
+
+
+# The crop follows the 50% alpha point on the trail.
+base=Image.open("frames/ink.png")
+proof=Image.new("RGB",(base.width,base.height+182),"#111820")
+proof.paste(base)
+pen=ImageDraw.Draw(proof)
+import math
+for k,ms in enumerate([680,865,1050,1280]):
+    t=events["ink"]+ms/1000
+    u=min(.95,(ms-610)/640)
+    x,y=round(190+420*u),round(320-56*math.sin(6.28*u))
+    crop=ink.read(t).crop((x-42,y-19,x+42,y+19))
+    proof.paste(crop.resize((336,152),Image.Resampling.NEAREST),(k*350,base.height))
+    pen.text((k*350+6,base.height+155),f"{ms} ms   4×   ink only",fill="#b0c5db")
+proof.save("frames/ink.png")
+proof.thumbnail((980,620))
+proof.save(d/"ink.jpg",quality=96)
+
+space=Movie("space")
+only=Movie("spaceInk")
+t=only.times[-1]-.425
+out=Image.new("RGB",(1224,440),"#111820")
+for i,(label,m,at) in enumerate([("Recording",space,space.times[0]+.14),("Tray during recording",space,t),("Ink only",only,t)]):
+    out.paste(m.read(at).crop((200,0,600,406)),(i*408,0))
+    ImageDraw.Draw(out).text((i*408+8,411),label,fill="#b0c5db")
+out.save("frames/space.png")

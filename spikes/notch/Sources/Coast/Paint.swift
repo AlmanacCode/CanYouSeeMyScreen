@@ -12,8 +12,6 @@ public struct Paint {
   public static let clear = NSColor.clear
   public static let hardware = rgb(0)
   public static let foreground = rgb(0xffffff)
-  public static let recording = rgb(0xff4b33)
-  public static let recordingGlow = recording.withAlphaComponent(0.28)
   public static let panelShadow = hardware.withAlphaComponent(0.35)
   public static let copiedDot = foreground
   public static let stop = foreground.withAlphaComponent(0.72)
@@ -26,7 +24,6 @@ public struct Paint {
   // Invisible clickable region only, never drawn into the pill or movie.
   public static let hit = hardware.withAlphaComponent(0.001)
   // 441–444, 500–506, 591–593, 603, 619–621, 658
-  public static let menuRecording = rgb(0xbf1f11)
   public static let menuHover = rgb(0x0e2233, 0.12)
   public static let key = rgb(0x29292c)
   public static let keyBorder = foreground.withAlphaComponent(0.2)
@@ -48,12 +45,8 @@ public struct Paint {
     ("Rose", rgb(0xd17fa3)), ("Lilac", rgb(0xaa94dc)),
   ]
   public let drawing: NSColor
-  public let replay: Bool
-  public init(choice: Int = 0, replay: Bool = false) {
-    drawing = Self.choices[choice].1
-    self.replay = replay
-  }
-  public var indicator: NSColor { replay ? drawing : Self.recording }  // 598
+  public init(choice: Int = 0) { drawing = Self.choices[choice].1 }
+  public var recordingGlow: NSColor { drawing.withAlphaComponent(0.28) }
   public var edge: NSColor { drawing }  // 193
   public var ring: NSColor { drawing }  // 199
   public var ringFill: NSColor { drawing.withAlphaComponent(0.17) }  // 199
@@ -66,7 +59,7 @@ public struct Paint {
     case .deck: return (Self.deck, Self.deckText, Self.deckBorder)
     case .hot: return (Self.hot, Self.hotText, Self.clear)
     case .held: return (drawing, Self.heldText, Self.clear)
-    case .lock: return (indicator, Self.foreground, Self.clear)
+    case .lock: return (drawing, Self.foreground, Self.clear)
     case .guide: return (Self.guide, Self.foreground, Self.keyBorder)
     case .settings: return (Self.settings, Self.foreground, Self.keyBorder)
     }

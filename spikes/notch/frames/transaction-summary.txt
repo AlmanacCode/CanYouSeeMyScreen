@@ -1,0 +1,8 @@
+record 20 first (0, 16, 17, 4.929499998979736) rest totals [4, 125, 134] clean 1
+lock 20 first (0, 6, 6, 1.7967916646739468) rest totals [0, 41, 57] clean 10
+copy 20 first (0, 16, 16, 1.4967083334340714) rest totals [2, 75, 80] clean 9
+open 20 first (0, 9, 10, 4.461874996195547) rest totals [3, 90, 102] clean 1
+close 20 first (0, 17, 17, 3.1478333330596797) rest totals [1, 118, 133] clean 0
+drop 20 first (0, 0, 0, 1.5079583317856304) rest totals [0, 10, 20] clean 12
+ink 20 first (2, 1, 3, 0.00120833283290267) rest totals [10, 17, 61] clean 13
+warp 20 first (0, 17, 19, 1.1597499978961423) rest totals [2, 210, 333] clean 2

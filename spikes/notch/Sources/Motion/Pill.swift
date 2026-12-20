@@ -1,15 +1,23 @@
 import AppKit
 import Coast
 
+public enum MotionSettings { public static var reduce = false }
 var reduced: Bool {
-  NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    || CommandLine.arguments.contains("--reduce")
+  MotionSettings.reduce || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 }
-func asset(_ name: String) -> NSImage {
-  NSImage(contentsOf: Bundle.module.url(forResource: name, withExtension: "png")!)!
+public struct Recent {
+  public let title, metadata: String
+  public let picture: NSImage
+  public let point: CGPoint
+  public init(_ title: String, _ metadata: String, _ picture: NSImage, _ point: CGPoint) {
+    self.title = title
+    self.metadata = metadata
+    self.picture = picture
+    self.point = point
+  }
 }
-final class Overlay: NSPanel {
-  init(_ frame: CGRect, above: Int = 1) {
+public final class Overlay: NSPanel {
+  public init(_ frame: CGRect, above: Int = 1) {
     super.init(
       contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
@@ -25,42 +33,59 @@ final class Overlay: NSPanel {
     hidesOnDeactivate = false
     animationBehavior = .none
   }
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
-  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+  public override var canBecomeKey: Bool { false }
+  public override var canBecomeMain: Bool { false }
+  public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
     frameRect
   }
 }
 
-enum Mode { case idle, recording, locked, copied, panel }
-final class Pill: NSView {
-  override var isFlipped: Bool { true }
-  var paint = Paint() {
+public enum Mode { case idle, recording, locked, copied, panel }
+public final class Pill: NSView {
+  public override var isFlipped: Bool { true }
+  public var paint = Paint() {
     didSet {
-      dot.backgroundColor = paint.indicator.cgColor
-      dot.shadowColor = paint.indicator.cgColor
-      bars.forEach { $0.backgroundColor = paint.indicator.cgColor }
+      dot.backgroundColor = paint.drawing.cgColor
+      dot.shadowColor = paint.drawing.cgColor
+      bars.forEach { $0.backgroundColor = paint.drawing.cgColor }
       needsDisplay = true
+      if oldValue.drawing != paint.drawing && (mode == .recording || mode == .locked) {
+        // The glow is in the body bitmap. Publish it in the same CA transaction as the dot and bars.
+        body.presentsWithTransaction = true
+        displayIfNeeded()
+        body.presentsWithTransaction = false
+      }
     }
   }
-  private(set) var mode = Mode.idle
+  public private(set) var mode = Mode.idle
   private var size = CGSize.zero, originSize = CGSize.zero, target = CGSize.zero
   private var since = 0.0, second = -1
+  public var liveTray = false
+  public var presented: ((Double) -> Void)?
+  private let body = CAMetalLayer()
+  private let queue = MTLCreateSystemDefaultDevice()!.makeCommandQueue()!
   private let dot = CALayer()
   private var bars = [CALayer]()
-  private let pictures = ["juniper", "chart", "code"].map(asset)
-  var cut = CGSize.zero
-  var flat: Bool { cut.width == 0 }
+  public var rows: [Recent] = []
+  public var cut = CGSize.zero
+  public var flat: Bool { cut.width == 0 }
   private var visibleMode = Mode.idle
   private var drop: Double = 0
   private var fromDrop: Double = 0
-  var moving: Bool { size != target || drop != 0 }
-  var recordStart = 0.0
-  var level: (Double) -> Double = { _ in 0 }
+  public var moving: Bool { size != target || drop != 0 }
+  public var recordStart = 0.0
+  public var level: (Double) -> Double = { _ in 0 }
 
-  func mount(_ geometry: NotchGeometry) {
+  public func mount(_ geometry: NotchGeometry) {
     cut = geometry.cutout?.size ?? .zero
     wantsLayer = true
+    body.device = queue.device
+    body.frame = bounds
+    body.isOpaque = false
+    body.colorspace = Paint.space
+    body.framebufferOnly = false
+    body.presentsWithTransaction = false
+    layer!.addSublayer(body)
     dot.bounds = CGRect(x: 0, y: 0, width: 8, height: 8)
     dot.cornerRadius = 4
     dot.shadowRadius = 4
@@ -70,7 +95,7 @@ final class Pill: NSView {
     layer!.addSublayer(dot)
     for i in 0..<12 {
       let bar = CALayer()
-      bar.backgroundColor = paint.indicator.cgColor
+      bar.backgroundColor = paint.drawing.cgColor
       bar.cornerRadius = 1.2
       bar.position = CGPoint(
         x: bounds.midX + cut.width / 2 + 14 + Double(i) * 4.6,
@@ -83,7 +108,7 @@ final class Pill: NSView {
     target = cut
   }
 
-  func change(_ next: Mode, immediate: Bool = false) {
+  public func change(_ next: Mode, immediate: Bool = false) {
     let h = max(38, cut.height + 6)
     let width = max(344, cut.width + 150)
     switch next {
@@ -93,6 +118,7 @@ final class Pill: NSView {
     case .copied: target = CGSize(width: width, height: cut.height + 72)
     case .panel: target = CGSize(width: width, height: cut.height + 205)
     }
+    if liveTray { target = CGSize(width: width, height: cut.height + (flat ? 243 : 205)) }
     if next != .idle { visibleMode = next }
     fromDrop = flat && mode == .idle && !immediate && !reduced ? -target.height - 6 : 0
     drop = fromDrop
@@ -106,10 +132,10 @@ final class Pill: NSView {
       dot.removeAllAnimations()
     }
     if next != .recording { bars.forEach { $0.isHidden = true } }
-    needsDisplay = true
+    if !moving { needsDisplay = true }
   }
 
-  func tick(_ now: Double) {
+  public func tick(_ now: Double) {
     if moving {
       let u = Coast.ease((now - since) / Coast.expand)
       drop = fromDrop * (1 - u)
@@ -124,7 +150,8 @@ final class Pill: NSView {
     guard mode == .recording || mode == .locked else { return }
     if size.width >= cut.width + 50 {
       dot.position = CGPoint(
-        x: bounds.midX - size.width / 2 + 18, y: target.height / 2 + drop + (flat ? 6 : 0))
+        x: bounds.midX - size.width / 2 + 18,
+        y: max(38, Double(cut.height) + 6) / 2 + drop + (flat ? 6 : 0))
       if dot.isHidden {
         dot.isHidden = false
         if !reduced {
@@ -146,7 +173,7 @@ final class Pill: NSView {
       second = Int(t)
       needsDisplay = true
     }
-    guard mode == .recording, size.width >= target.width - 8 else { return }
+    guard mode == .recording, size.width >= cut.width + 148 else { return }
     let gain = level(t)
     for (i, b) in bars.enumerated() {
       let n = Double(i)
@@ -159,25 +186,60 @@ final class Pill: NSView {
 
   // Publish one immutable backing image. AppKit dirty rectangles previously
   // exposed a partial tray when a sublayer changed in the same transaction.
-  override var wantsUpdateLayer: Bool { true }
-  override func updateLayer() {
+  public override var wantsUpdateLayer: Bool { true }
+  public func warm() {
+    for state in [Mode.recording, .locked, .copied, .panel, .idle] {
+      change(state, immediate: true)
+      _ = bitmap()
+    }
+  }
+  public override func updateLayer() {
+    guard !isHidden, let c = bitmap() else { return }
+    let size = CGSize(width: c.width, height: c.height)
+    if body.drawableSize != size { body.drawableSize = size }
+    guard let d = body.nextDrawable(), let cmd = queue.makeCommandBuffer(),
+      let buffer = queue.device.makeBuffer(
+        bytes: c.data!, length: c.bytesPerRow * c.height, options: .storageModeShared),
+      let enc = cmd.makeBlitCommandEncoder()
+    else { return }
+    enc.copy(
+      from: buffer, sourceOffset: 0, sourceBytesPerRow: c.bytesPerRow,
+      sourceBytesPerImage: c.bytesPerRow * c.height,
+      sourceSize: MTLSize(width: c.width, height: c.height, depth: 1), to: d.texture,
+      destinationSlice: 0, destinationLevel: 0,
+      destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+    enc.endEncoding()
+    if let presented { d.addPresentedHandler { presented($0.presentedTime) } }
+    if body.presentsWithTransaction {
+      cmd.commit()
+      cmd.waitUntilScheduled()
+      d.present()
+    } else {
+      cmd.present(d)
+      cmd.commit()
+    }
+  }
+  private func bitmap() -> CGContext? {
     let scale = window?.backingScaleFactor ?? 1
     let width = Int(ceil(bounds.width * scale))
     let height = Int(ceil(bounds.height * scale))
     guard
       let c = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return }
+        data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: ((width * 4 + 255) / 256) * 256,
+        space: Paint.space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+          | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return nil }
     c.translateBy(x: 0, y: CGFloat(height))
     c.scaleBy(x: scale, y: -scale)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
     paintBody()
     NSGraphicsContext.restoreGraphicsState()
-    layer?.contents = c.makeImage()
+    return c
   }
-  func paintBody() {
+  public func paintBody() {
     Paint.clear.setFill()
     bounds.fill(using: .copy)
     guard size.width > 1 else { return }
@@ -204,13 +266,20 @@ final class Pill: NSView {
         controlPoint2: CGPoint(x: a - 3.6, y: 0))
       path.close()
     }
+    let context = NSGraphicsContext.current!.cgContext
+    context.saveGState()
+    if (mode == .recording || mode == .locked) && size.width > cut.width {
+      context.setShadow(
+        offset: CGSize(width: 0, height: 4), blur: 22.4, color: paint.recordingGlow.cgColor)
+    }
     Paint.hardware.setFill()
     path.fill()
+    context.restoreGState()
     path.addClip()
     guard mode != .idle || moving else { return }
     let layout = mode == .idle ? originSize : target
     let x = bounds.midX - layout.width / 2
-    let y = cut.height
+    let y = cut.height + (liveTray && flat ? 38 : 0)
     func text(
       _ value: String, _ dx: Double, _ dy: Double, _ pt: Double = 13,
       _ color: NSColor = Paint.foreground
@@ -225,12 +294,16 @@ final class Pill: NSView {
       let box = CGRect(x: x + 15, y: top, width: 67, height: 40)
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).addClip()
-      pictures[i].draw(
+      guard rows.indices.contains(i) else {
+        NSGraphicsContext.restoreGraphicsState()
+        return
+      }
+      rows[i].picture.draw(
         in: box, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-      let point = [(90.0, 291.0), (396.0, 204.0), (468.0, 240.0)][i]
+      let point = rows[i].point
       let ring = NSBezierPath(
         ovalIn: CGRect(
-          x: box.minX + (point.0 - 27) * 67 / 640, y: top + (point.1 - 27) * 40 / 384, width: 5.65,
+          x: box.minX + (point.x - 27) * 67 / 640, y: top + (point.y - 27) * 40 / 384, width: 5.65,
           height: 5.65))
       paint.thumbnailFill.setFill()
       ring.fill()
@@ -239,7 +312,10 @@ final class Pill: NSView {
       ring.stroke()
       NSGraphicsContext.restoreGraphicsState()
     }
-    switch visibleMode {
+    if liveTray {
+      text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
+    }
+    switch liveTray ? Mode.panel : visibleMode {
     case .recording, .locked:
       guard w >= cut.width + 50 else { return }
       let edge = bounds.midX - w / 2
@@ -263,18 +339,16 @@ final class Pill: NSView {
       }
       photo(0, y + 15)
       text("Copied", 95, y + 5, 15)
-      text("Make this button bigger.", 95, y + 25, 13, Paint.detail)
-      text("Screen recording · 0:05", 95, y + 43, 12, Paint.detail)
+      text(rows.first?.title ?? "", 95, y + 25, 13, Paint.detail)
+      text(
+        "Screen recording · " + (rows.first?.metadata.components(separatedBy: " · ").last ?? ""),
+        95, y + 43, 12, Paint.detail)
     case .panel:
-      for (i, title) in [
-        "Make this button bigger.", "The sort menu jumps.", "Move this check before save.",
-      ].enumerated() {
+      for (i, recent) in rows.prefix(3).enumerated() {
         let row = y + 8 + Double(i) * 51
         photo(i, row)
-        text(title, 93, row + 2)
-        text(
-          ["Just now · 0:05", "9:28 AM · 0:12", "9:04 AM · 0:31"][i], 93, row + 21, 12,
-          Paint.metadata)
+        text(recent.title, 93, row + 2)
+        text(recent.metadata, 93, row + 21, 12, Paint.metadata)
       }
       for (i, title) in ["Recordings", "Settings"].enumerated() {
         let dx = 12 + Double(i) * (layout.width / 2 - 9)

@@ -1,5 +1,6 @@
 import AppKit
 import Coast
+import Motion
 
 // Deterministic sRGB proof, independent of display profile and video compression.
 extension App {
@@ -25,12 +26,12 @@ extension App {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let secondary = [
-      Paint.foreground, Paint.recordingGlow, Paint.panelShadow, Paint.stop, Paint.detail,
+      Paint.foreground, Paint().recordingGlow, Paint.panelShadow, Paint.stop, Paint.detail,
       Paint.metadata,
-      Paint.rowHover, Paint.actionHover, Paint.menuRecording, Paint.menuHover, Paint.keyBorder,
+      Paint.rowHover, Paint.actionHover, Paint().drawing, Paint.menuHover, Paint.keyBorder,
       Paint.deckText, Paint.deckBorder, Paint.hotText, Paint.heldText, Paint.button,
       Paint.titleShadow,
-      Paint.recording.withAlphaComponent(CGFloat(Paint.dotMinimum)), Paint().keyStyle(.lock).fill,
+      Paint().drawing.withAlphaComponent(CGFloat(Paint.dotMinimum)), Paint().keyStyle(.lock).fill,
     ]
     save("roles", secondary.count * 32, 32) { c in
       for token in secondary {
@@ -41,13 +42,12 @@ extension App {
     }
     for i in Paint.choices.indices {
       choice = i
-      for mini in [false, true] {
-        replay = mini
+      do {
         applyPaint()
         pill.recordStart = 0
         pill.change(.recording, immediate: true)
         pill.tick(2)
-        save("pill-\(i)-\(mini)", Int(pill.bounds.width), 64) { c in
+        save("pill-\(i)", Int(pill.bounds.width), 64) { c in
           pill.paintBody()
           for bar in pill.layer!.sublayers ?? [] where !bar.isHidden {
             c.saveGState()
@@ -71,8 +71,10 @@ extension App {
         let line = CGMutablePath()
         line.move(to: CGPoint(x: 12, y: 32))
         line.addLine(to: CGPoint(x: 58, y: 32))
-        surface.stroke.path = line
-        surface.stroke.render(in: c)
+        c.setStrokeColor(paint.stroke.cgColor)
+        c.setLineWidth(surface.trail.width)
+        c.addPath(line)
+        c.strokePath()
         surface.edge.isHidden = false
         surface.edge.bounds = CGRect(x: 0, y: 0, width: 256, height: 64)
         surface.edge.render(in: c)

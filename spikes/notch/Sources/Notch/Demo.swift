@@ -1,5 +1,6 @@
 import AppKit
 import Coast
+import Motion
 import ScreenCaptureKit
 
 final class Recorder: NSObject, SCStreamOutput {
@@ -31,9 +32,8 @@ final class Recorder: NSObject, SCStreamOutput {
     config.colorSpaceName = CGColorSpace.sRGB
     config.showsCursor = false
     config.pixelFormat = kCVPixelFormatType_32BGRA
-    config.minimumFrameInterval = CMTime(
-      value: 1, timescale: CMTimeScale(screen.maximumFramesPerSecond))
-    config.queueDepth = 5
+    config.minimumFrameInterval = .zero
+    config.queueDepth = 8
     stream = SCStream(filter: filter, configuration: config, delegate: nil)
     let path = ".build/" + name + ".bgra"
     FileManager.default.createFile(atPath: path, contents: nil)
@@ -84,6 +84,7 @@ extension App {
     setup?.window.orderOut(nil)
     setup?.link?.invalidate()
     setup = Flight(screen: active.screen)
+    populate(setup!)
     setup?.useMetal = !args.contains("--transform")
     setup?.window.ignoresMouseEvents = demo
     applyPaint()
@@ -120,6 +121,15 @@ extension App {
         mark("lock")
         set(.locked)
         try await pause(0.47)
+        // Keep the capture stream delivering samples when only Metal changes.
+        // This one-point marker sits outside every pill crop, in the HUD only.
+        let marker = CALayer()
+        marker.frame = CGRect(
+          x: home.screen.frame.width / 2 - 390, y: home.screen.frame.height - 270, width: 1,
+          height: 1)
+        marker.backgroundColor = Paint.foreground.withAlphaComponent(0.04).cgColor
+        home.hud.contentView!.layer!.addSublayer(marker)
+        captureTick = { marker.isHidden.toggle() }
         mark("copy")
         set(.copied)
         try await pause(0.5)
@@ -131,6 +141,8 @@ extension App {
         mark("close")
         set(.idle)
         try await pause(0.42)
+        captureTick = nil
+        marker.removeFromSuperlayer()
         if let away {
           forced = away
           switchTo(away)

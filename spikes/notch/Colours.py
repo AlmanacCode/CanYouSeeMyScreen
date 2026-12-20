@@ -16,7 +16,7 @@ with sync_playwright() as pw:
     page.evaluate("""()=>{
  const board=document.createElement('div')
  board.style='position:fixed;inset:0;background:black;z-index:100000'
- document.body.append(board)
+ document.getElementById('display').append(board)
  const fixtures=[
  '<div class="pill rec"><div class="in"></div></div>',
  '<div class="pill rec"><div class="recdot"></div></div>',
@@ -43,7 +43,7 @@ with sync_playwright() as pw:
  chooseInk(name)
  fixtures.forEach((fixture,col)=>{
  let cell=document.createElement('div')
- cell.style='position:absolute;overflow:hidden;background:black;width:48px;height:48px;font-size:16px;left:'+col*48+'px;top:'+row*52+'px;--draw:'+getComputedStyle(document.getElementById('display')).getPropertyValue('--draw')
+ cell.style='position:absolute;overflow:hidden;background:black;width:48px;height:48px;font-size:16px;left:'+col*48+'px;top:'+row*52+'px;--rec:var(--draw);--draw:'+getComputedStyle(document.getElementById('display')).getPropertyValue('--draw')
  cell.innerHTML=fixture;board.append(cell)
  for (const node of cell.querySelectorAll('*')) node.style.cssText+=';position:absolute!important;inset:0!important;transform:none!important;mask:none!important;opacity:1!important;display:block!important;visibility:visible!important;width:48px!important;height:48px!important;padding:0!important;margin:0!important;animation:none!important;transition:none!important'
  if(col===8){let c=cell.firstChild.getContext('2d');c.strokeStyle=cell.style.getPropertyValue('--draw');c.lineWidth=10;c.beginPath();c.moveTo(0,24);c.lineTo(48,24);c.stroke()}
@@ -85,8 +85,8 @@ for i in range(8):
     def sample(name, x, y):
         return Image.open(d / (name + ".png")).convert("RGB").getpixel((x, y))
 
-    def pill(mini, x):
-        return sample(f"pill-{i}-{mini}", x, 19)
+    def pill(x):
+        return sample(f"pill-{i}", x, 19)
 
     def ink(x, y=32):
         return sample(f"ink-{i}", x, y)
@@ -95,11 +95,11 @@ for i in range(8):
         return sample(f"keys-{i}", k * 64 + 30, 32)
 
     values = [
-        pill("false", 200),
-        pill("false", 50),
-        pill("false", 332),
-        pill("true", 50),
-        pill("true", 332),
+        pill(200),
+        pill(50),
+        pill(332),
+        pill(50),
+        pill(332),
         ink(34, 1),
         ink(75),
         ink(95),
@@ -138,18 +138,20 @@ def opacity(n):
     return "rgb(255 255 255 / " + css(n, r"opacity:([.0-9]+)") + ")"
 
 
+record = css(599, "--draw:(#[a-f0-9]+)")
+assert "--rec:var(--draw)" in lines[598]
 more = {
     "foreground": css(147, "color:(#[a-f0-9]+)"),
-    "recordingGlow": css(154, "(rgba[^)]+[)])"),
+    "recordingGlow": css(154, "(color-mix.*[)])").replace("var(--rec)",record),
     "panelShadow": css(159, "(rgba[^)]+[)])"),
     "stop": opacity(170),
     "detail": opacity(177),
     "metadata": opacity(185),
     "rowHover": css(182, "(rgba[^)]+[)])"),
     "actionHover": css(189, "(rgba[^)]+[)])"),
-    "menuRecording": css(444, "color:(#[a-f0-9]+)"),
+    "menuRecording": css(444, "color:(var[(]--rec[)])").replace("var(--rec)",record),
     "menuHover": css(442, "(rgba[^)]+[)])"),
-    "keyBorder": css(603, "em (#[a-f0-9]+)}"),
+    "keyBorder": css(604, "em (#[a-f0-9]+)}"),
     "deckText": css(500, "color:(#[a-f0-9]+)"),
     "deckBorder": css(500, "em (#[a-f0-9]+)}"),
     "hotText": css(505, "color:(#[a-f0-9]+)"),
@@ -157,11 +159,11 @@ more = {
     "button": css(591, "background:(#[a-f0-9]+)"),
     "titleShadow": css(593, "em (#[a-f0-9]+)"),
     "dotMinimum": "color-mix(in srgb,"
-    + css(127, "--rec:(#[A-F0-9]+)")
+    + record
     + " "
     + str(float(css(165, r"opacity:([.0-9]+)")) * 100)
     + "%,transparent)",
-    "liveLock": css(127, "--rec:(#[A-F0-9]+)"),
+    "liveLock": record,
 }
 with sync_playwright() as pw:
     b = pw.chromium.launch(channel="chrome", args=["--force-color-profile=srgb"])
@@ -186,3 +188,30 @@ with sync_playwright() as pw:
     print({k: v["delta"] for k, v in rows.items()})
     Path("frames/roles.json").write_text(json.dumps(rows, indent=1) + "\n")
 assert all(v["delta"] == 0 for row in [*results, rows] for v in row.values())
+
+# Render the actual lighthouse geometry with each tint against a light menu.
+from PIL import ImageDraw
+icon = Path("Sources/Notch/Assets/menubar.svg").read_text()
+board = Image.new("RGB",(650,8*62),"#111820")
+pen=ImageDraw.Draw(board)
+def luminance(rgb):
+    def channel(v):
+        return v / 3294.6 if v <= 10 else ((v / 255 + .055) / 1.055)**2.4
+    return sum(a * channel(b) for a,b in zip((.2126,.7152,.0722),rgb))
+with sync_playwright() as pw:
+    b=pw.chromium.launch(channel="chrome",args=["--force-color-profile=srgb"])
+    p=b.new_page(viewport={"width":100,"height":52})
+    for i,r in enumerate(results):
+        color=r["dot"]["native"]
+        csscolor="#%02x%02x%02x"%tuple(color)
+        p.set_content(f'<body style="margin:0;display:flex;align-items:center;justify-content:space-evenly;background:#f5f5f5;color:{csscolor}"><style>svg{{width:20px}}div{{background:black;border-radius:50%;padding:6px}}</style>{icon}<div>{icon}</div>')
+        board.paste(Image.open(io.BytesIO(p.screenshot())),(416,i*62+4))
+        pill = Image.open(d/f"pill-{i}.png").convert("RGBA").crop((0,0,405,52))
+        board.paste(pill,(4,i*62+4),pill)
+        contrast=(luminance([245]*3)+.05)/(luminance(color)+.05)
+        black=(luminance(color)+.05)/.05
+        print(csscolor,round(contrast,2),round(black,2))
+        pen.text((528,i*62+18),f"light {contrast:.2f} : 1",fill="white")
+        pen.text((528,i*62+32),f"black {black:.2f} : 1",fill="white")
+    b.close()
+board.save("frames/signals.png")

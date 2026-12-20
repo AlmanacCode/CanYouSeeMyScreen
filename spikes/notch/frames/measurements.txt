@@ -1,13 +1,12 @@
-wave ('seconds 60.11264520833356 cpu% 1.4534529248745744 GPU counter 0 0 fps 120.00802784502828 p99 ms 8.379083330510184\n', None) 59 [32, 37, 37, 28, 32, 39, 41, 46, 32, 36, 26, 34, 31, 26, 27, 25, 27, 26, 27, 27, 25, 27, 27, 31, 37, 26, 39, 30, 25, 25, 28, 26, 32, 27, 26, 27, 28, 25, 25, 25, 30, 27, 28, 30, 27, 27, 22, 26, 26, 27, 26, 29, 30, 26, 31, 28, 27, 27, 27]
-system gpu 29.11864406779661 27
-ink samples 57 age median/p95 (ms) [ 9.52373809 10.15204272]
+Current capture, final release build
+ink samples 57 age median/p95 (ms) [ 9.69255289 17.58550772]
 max alpha at top 0
-record 26 max gap ms 20.83
-open 31 max gap ms 16.67
-transform 31 max gap ms 16.67
-warp 19 max gap ms 16.67
-ink 67 max gap ms 16.67
-drop 17 max gap ms 16.67
+record 28 max gap ms including adjacent buffers 16.67
+open 14 max gap ms including adjacent buffers 241.67
+transform 30 max gap ms including adjacent buffers 66.67
+warp 35 max gap ms including adjacent buffers 162.5
+ink 67 max gap ms including adjacent buffers 16.67
+drop 14 max gap ms including adjacent buffers 466.69
 capture 0 [112 153 213] delta [0 0 0]
 capture 1 [ 88 180 174] delta [-1  0  0]
 capture 2 [139 186 133] delta [ 0  0 -1]
@@ -16,10 +15,46 @@ capture 4 [220 146 105] delta [ 1  0 -1]
 capture 5 [220 104 102] delta [ 1 -1  0]
 capture 6 [210 127 163] delta [1 0 0]
 capture 7 [170 148 220] delta [0 0 0]
-opening callback max ms 20.840458331804257
-metal false frames 39 max interval 8.3610416695592
-metal true frames 40 max interval 8.363708337128628
-miniaturized false
-path ms 77 0.029291666578501463 0.05850000161444768
+max alpha top edge beside pill 0
+wave 0 [113 153 213]
+wave 1 [ 89 182 175]
+wave 2 [141 188 134]
+wave 3 [229 182  96]
+wave 4 [221 147 106]
+wave 5 [219 104 102]
+wave 6 [212 128 165]
+wave 7 [167 146 217]
+
+opening callback max ms 18.852458328183275
+metal false frames 40 max interval 8.371249998162966
+metal true frames 39 max interval 15.727833335404284
+path ms 77 0.19049999536946416 0.5919999966863543
+
+Consecutive handoff buffers. Expanded flags are external then built-in.
+handoff -65.84 1 331 [True, False]
+handoff -65.34 0 145 [True, False]
+handoff -49.17 1 332 [True, False]
+handoff -48.68 0 146 [True, False]
+handoff -32.51 1 333 [True, False]
+handoff -32.01 0 147 [True, False]
+handoff -15.84 1 334 [True, False]
+handoff -15.34 0 148 [True, False]
+handoff 0.83 1 335 [True, False]
+handoff 1.33 0 149 [True, False]
+handoff 17.49 1 336 [True, False]
+handoff 17.99 0 150 [False, False]
+handoff 34.16 1 337 [False, True]
+handoff 42.49 1 338 [False, True]
+handoff 50.83 1 339 [False, True]
+
+Full-screen Space
+space state true true (0.0, 0.0, 1512.0, 949.0) (0.0, 0.0, 1512.0, 982.0) 8194
+fullscreen (0.0, 0.0, 1512.0, 949.0) active true
+live true tray true timer intact true hit true windows active [true, true, true]
+closed true live true timer intact true
+
+Historical wave benchmarks, before the Metal pill and ink revision
+wave ('seconds 60.11264520833356 cpu% 1.4534529248745744 GPU counter 0 0 fps 120.00802784502828 p99 ms 8.379083330510184\n', None) 59 [32, 37, 37, 28, 32, 39, 41, 46, 32, 36, 26, 34, 31, 26, 27, 25, 27, 26, 27, 27, 25, 27, 27, 31, 37, 26, 39, 30, 25, 25, 28, 26, 32, 27, 26, 27, 28, 25, 25, 25, 30, 27, 28, 30, 27, 27, 22, 26, 26, 27, 26, 29, 30, 26, 31, 28, 27, 27, 27]
+system gpu 29.11864406779661 27
 wave ('seconds 62.99962720832991 cpu% 1.6506827835046294 GPU counter 0 0 fps 120.0007100835734 p99 ms 8.379375001823064\n', None) 60 [42, 48, 44, 48, 48, 47, 47, 45, 43, 52, 46, 47, 51, 54, 45, 53, 52, 53, 49, 57, 56, 52, 56, 51, 50, 49, 54, 54, 51, 50, 54, 49, 54, 57, 51, 52, 55, 54, 55, 49, 53, 52, 49, 50, 50, 52, 49, 52, 44, 52, 50, 53, 47, 54, 49, 52, 52, 50, 54, 53]
 system gpu 50.68333333333333 51.0
