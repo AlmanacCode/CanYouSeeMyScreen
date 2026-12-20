@@ -1,0 +1,10 @@
+Each local minute gets a folder named yyyy-MM-dd-HHmm, then -2, -3 and so on.
+The writer publishes the hidden working directory in one move after encoding.
+
+* recording.mp4 holds H.264 video and AAC microphone audio.
+* manifest.json gives ISO 8601 start date, duration in seconds and video pixel dimensions.
+* transcript.json holds text and words with start and end times.
+* events.json holds pointer samples, clicks, physical key codes with modifier flags,
+  and strokes. Each point gives a display ID, local x and y from top left and
+  display width and height in logical points. Fit that rectangle centrally into
+  the video canvas. All times are seconds from the chord.

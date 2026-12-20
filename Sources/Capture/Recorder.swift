@@ -1,0 +1,159 @@
+import AVFoundation
+@preconcurrency import ScreenCaptureKit
+
+/// Screenshot ownership passes once from the framework to the sample queue.
+private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
+
+@MainActor public final class Recorder {
+    public let settings = Settings()
+    private let samples = Samples()
+    private let microphone = Microphone()
+    private var content: SCShareableContent?
+    private var excluded = Set<CGWindowID>()
+    private var stream: SCStream?
+    private var filter: SCContentFilter?
+    private var configuration: SCStreamConfiguration?
+    private var display: CGDirectDisplayID?
+    private var busy = false
+    private var active = false
+    private var ended = false
+    private var warming: Task<Void, Never>?
+    public init() {}
+
+    public func prepare(display: CGDirectDisplayID, excluding windows: Set<CGWindowID>) async throws {
+        guard !busy, !active else { throw CaptureError.busy }
+        busy = true
+        defer { busy = false }
+        guard CGPreflightScreenCaptureAccess() else { throw CaptureError.screenPermission }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            throw CaptureError.microphonePermission
+        }
+        try await microphone.prepare(samples)
+        content = try await shareableContent(onScreenOnly: false)
+        excluded = windows
+        try configure(display)
+    }
+
+    private func makeFilter(_ id: CGDirectDisplayID) throws -> SCContentFilter {
+        guard let content, let screen = content.displays.first(where: { $0.displayID == id }) else {
+            throw CaptureError.displayMissing
+        }
+        return SCContentFilter(display: screen, excludingWindows: content.windows.filter { excluded.contains($0.windowID) })
+    }
+
+    private func configure(_ id: CGDirectDisplayID) throws {
+        let filter = try makeFilter(id)
+        let config = SCStreamConfiguration()
+        config.width = settings.width
+        config.height = settings.height
+        config.minimumFrameInterval = CMTime(value: 1, timescale: settings.fps)
+        config.queueDepth = 4
+        config.pixelFormat = settings.sourcePixelFormat
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.scalesToFit = true
+        config.preservesAspectRatio = true
+        config.showsCursor = false
+        let stream = SCStream(filter: filter, configuration: config, delegate: samples)
+        try stream.addStreamOutput(samples, type: .screen, sampleHandlerQueue: samples.queue)
+        self.stream = stream
+        self.filter = filter
+        configuration = config
+        display = id
+    }
+
+    public func warm() {
+        guard !busy, !active, content != nil, warming == nil else { return }
+        microphone.start(samples)
+        warming = Task {
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            microphone.stop()
+            warming = nil
+        }
+    }
+
+    public func start(url: URL, display id: CGDirectDisplayID, at start: CMTime,
+                      audio: @escaping @Sendable ([Float], Double) -> Void,
+                      failed: @escaping @Sendable (Error) -> Void) async throws {
+        guard !busy, !active else { throw CaptureError.busy }
+        busy = true
+        defer { busy = false }
+        ended = false
+        if display != id || stream == nil { try configure(id) }
+        guard let stream, let filter, let configuration else { throw CaptureError.notRecording }
+        warming?.cancel()
+        warming = nil
+        let sink = samples
+        let selected = ObjectIdentifier(stream)
+        sink.queue.async { sink.gate = start }
+        microphone.start(sink)
+        do {
+            let snapshot: Snapshot = try await captureDeadline("first frame") { pending in
+                SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { @Sendable sample, error in
+                    if let image = sample?.imageBuffer { pending.resolve(.success(Snapshot(image: image))) }
+                    else { pending.resolve(.failure(error ?? CaptureError.empty)) }
+                }
+            }
+            let settings = settings
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                sink.queue.async {
+                    do {
+                        let movie = try Movie(url: url, settings: settings, onAudio: audio)
+                        sink.movie = movie
+                        sink.selected = selected
+                        sink.failed = failed
+                        movie.frame(snapshot.image, at: start)
+                        for sample in sink.buffered { movie.microphone(sample) }
+                        sink.buffered.removeAll()
+                        if let error = movie.error { throw error }
+                        done.resume()
+                    } catch { done.resume(throwing: error) }
+                }
+            }
+            if ended { self.stream = nil }
+            else { try await stream.activate() }
+            active = true
+        } catch {
+            microphone.stop()
+            try? await sink.close(at: start, discard: true)
+            self.stream = nil
+            throw error
+        }
+    }
+
+    public func switchDisplay(to id: CGDirectDisplayID) async throws {
+        guard active, !busy, let stream, display != id else { return }
+        let filter = try makeFilter(id)
+        try await stream.replaceFilter(filter)
+        self.filter = filter
+        display = id
+    }
+
+    /// Close the sample gate immediately, including during stream activation or a display switch.
+    public func seal() {
+        ended = true
+        microphone.stop()
+        samples.queue.async { [samples] in
+            samples.gate = nil
+            samples.selected = nil
+        }
+    }
+
+    public func finishAudio(_ finish: @escaping @Sendable () -> Void) {
+        samples.queue.async(execute: finish)
+    }
+
+    public func stop(at end: CMTime, discard: Bool) async throws {
+        guard active, !busy else { throw CaptureError.notRecording }
+        busy = true
+        defer {
+            active = false
+            busy = false
+            stream = nil
+            if let display { try? configure(display) }
+        }
+        microphone.stop()
+        async let close: Void = samples.close(at: end, discard: discard)
+        try await stream?.deactivate()
+        try await close
+    }
+}

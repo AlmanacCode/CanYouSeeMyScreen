@@ -1,0 +1,143 @@
+import AppKit
+import Coast
+import Motion
+
+extension NSScreen {
+    var id: CGDirectDisplayID {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
+    }
+    static var pointer: NSScreen {
+        screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? screens[0]
+    }
+}
+
+@MainActor final class Indicator: NSObject {
+    private var surfaces = [Surface]()
+    private var current: Surface!
+    private var link: CADisplayLink?
+    private var reveal: Task<Void, Never>?
+    private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var mode = Mode.idle
+    private var began = 0.0
+    private var latest: CGPoint?
+    var level = 0.0
+    var stopRegion: CGRect? { current.pill.stopRegion }
+    var display: UInt32 { current.screen.id }
+    var excluded: Set<CGWindowID> {
+        Set(surfaces.flatMap { [CGWindowID($0.panel.windowNumber), CGWindowID($0.hud.windowNumber)] })
+    }
+    var onDisplay: ((UInt32) -> Void)?
+    var onStop: (() -> Void)?
+    var demo = false
+
+    func mount() {
+        link?.invalidate()
+        link = nil
+        reveal?.cancel()
+        for s in surfaces { s.panel.orderOut(nil); s.ink.orderOut(nil); s.hud.orderOut(nil) }
+        surfaces = NSScreen.screens.map { screen in
+            let s = Surface(screen, flat: false, rows: [])
+            s.apply(Paint())
+            s.pill.level = { [weak self] _ in self?.level ?? 0 }
+            s.pill.warm()
+            s.panel.orderOut(nil)
+            return s
+        }
+        status.button?.image = Coast.menuIcon()
+        status.button?.target = self
+        status.button?.action = #selector(openMenu)
+        current = nil
+        follow()
+    }
+
+    @objc private func openMenu() {
+        let menu = NSMenu()
+        if mode == .locked {
+            menu.addItem(withTitle: "Stop recording", action: #selector(stop), keyEquivalent: "").target = self
+        }
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+    @objc private func stop() { onStop?() }
+
+    func follow() {
+        let id = NSScreen.pointer.id
+        guard let next = surfaces.first(where: { $0.screen.id == id }), current !== next else { return }
+        let old = current
+        old?.panel.orderOut(nil)
+        old?.edge.isHidden = true
+        old?.clearInk()
+        latest = nil
+        link?.invalidate()
+        link = nil
+        current = next
+        status.isVisible = next.pill.flat
+        next.pill.recordStart = began
+        next.pill.change(mode, immediate: true)
+        next.edge.isHidden = mode != .recording
+        reveal?.cancel()
+        reveal = Task {
+            if let old {
+                do { try await Task.sleep(for: .seconds(1.0 / Double(max(1, old.screen.maximumFramesPerSecond)))) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            next.panel.orderFrontRegardless()
+            if mode != .idle { animate() }
+        }
+        onDisplay?(id)
+    }
+
+    func show(_ next: Mode) {
+        if next == .recording { began = CACurrentMediaTime(); level = 0 }
+        mode = next
+        current.pill.recordStart = began
+        current.pill.change(next)
+        if next == .recording {
+            // Submit the first visible change without waiting for a display-link callback.
+            current.pill.tick(began + 1 / Double(max(1, current.screen.maximumFramesPerSecond)))
+            current.pill.displayIfNeeded()
+        }
+        current.edge.isHidden = next != .recording
+        status.button?.contentTintColor = next == .locked || next == .recording ? Paint().drawing : nil
+        if next != .recording { latest = nil; current.trail.lift() }
+        if next == .idle { current.clearInk() }
+        animate()
+    }
+
+    func draw(_ point: CGPoint, begins: Bool) {
+        if begins { current.trail.lift() }
+        latest = point
+    }
+
+    private func animate() {
+        guard link == nil else { return }
+        link = current.screen.displayLink(target: self, selector: #selector(frame))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func frame() {
+        let now = CACurrentMediaTime()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if demo && mode == .recording {
+            let t = now - began
+            level = 0.55 + 0.4 * sin(10 * t)
+            let frame = current.screen.frame
+            latest = CGPoint(x: frame.midX + frame.width * 0.1 * cos(5 * t),
+                             y: frame.midY + frame.height * 0.1 * sin(5 * t))
+        }
+        current.pill.tick(now)
+        if latest != nil || current.hasInk { current.draw(now, latest); latest = nil }
+        CATransaction.commit()
+        if !current.pill.moving && !current.hasInk && mode != .recording && mode != .locked {
+            link?.invalidate()
+            link = nil
+        }
+    }
+
+    func monitorPresentation(_ report: @escaping @Sendable (String, Double) -> Void) {
+        current.pill.presented = { @Sendable in report("pill", $0) }
+        current.trail.presented = { @Sendable in report("ink", $0) }
+    }
+}

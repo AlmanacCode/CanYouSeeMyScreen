@@ -1,0 +1,23 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "Screen",
+    platforms: [.macOS(.v15)], // Raise the minimum here when the new SDK arrives.
+    products: [.executable(name: "CanYouSeeMyScreen", targets: ["App"])],
+    targets: [
+        .target(name: "Recording", exclude: ["README.md"]),
+        .target(name: "Capture"),
+        .target(name: "Shortcut"),
+        .target(name: "Transcription"),
+        .target(name: "Coast", resources: [.process("Assets")]),
+        .target(name: "Motion", dependencies: ["Coast"]),
+        .target(name: "AgentSetup"),
+        .executableTarget(name: "App", dependencies: [
+            "Recording", "Shortcut", "Capture", "Transcription", "Coast", "Motion", "AgentSetup"
+        ]),
+        .executableTarget(name: "cysms", dependencies: ["Recording"]),
+        .testTarget(name: "ScreenTests", dependencies: ["Recording", "Shortcut", "App"])
+    ],
+    swiftLanguageModes: [.v6]
+)
