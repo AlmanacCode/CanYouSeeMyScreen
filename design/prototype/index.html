@@ -298,14 +298,12 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .msg.me{align-self:flex-end;max-width:94%;background:#2B2D31;border-radius:.9em .9em .25em .9em;padding:.55em .7em}
 .msg.it{align-self:flex-start;max-width:96%;color:#DCDDE0;padding:0 .2em}
 @keyframes pop{from{transform:translateY(.5em) scale(.96);opacity:0}}
-.file{display:flex;align-items:center;gap:.5em;margin-top:.45em;font-family:var(--ui);font-size:.74em;color:#A9ABB1;background:rgba(255,255,255,.07);border-radius:.45em;padding:.38em .5em;overflow-wrap:anywhere;line-height:1.3}
-.file svg{width:1.2em;height:1.2em;flex:none}
 .ran{display:flex;align-items:center;gap:.5em;font-size:.88em;color:#8d9096;margin-bottom:.3em}
 .ran svg{color:#35c27f}
-.dots{display:inline-flex;gap:.25em}.dots i{width:.38em;height:.38em;border-radius:50%;background:#9a9da3;animation:breathe .9s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
 .box{display:block;width:100%;text-align:left;border-radius:.8em;background:#232528;padding:.7em .8em;min-height:3em;line-height:1.4;box-shadow:inset 0 0 0 .07em rgba(255,255,255,.12);color:#8d9096;transition:box-shadow .2s}
 .box.want{color:#fff;box-shadow:inset 0 0 0 .12em var(--rec);animation:ring 1.4s infinite}
-.box.full{color:#E9E9EB}
+.box.full{color:#E9E9EB;overflow-wrap:anywhere}
+.box.full .path{font-size:.85em;color:#c0cce2}
 
 /* notch demo */
 #demo{left:9%;top:10.5%;width:82%;height:71%;background:#fbfcfc;display:grid;grid-template-columns:1fr 17em}
@@ -565,25 +563,27 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 .sub6.big{font-size:1.34em;transform:translateX(1.15em)}
 .lasso{width:7.8em;height:4.68em;transition:opacity .37s .12s,transform .44s .12s}
 .lasso .s{opacity:.66}
-.practice.handoff .browser{transform:translateY(-1.8em) scale(.89)}
-.practice.handoff .guide{transform:translateY(-1.35em);transition:transform .35s cubic-bezier(.18,.8,.23,1)}
-.composer{position:absolute;left:5.5%;bottom:-1.12em;width:89%;height:4.2em;display:none;align-items:center;gap:.8em;background:#1a1a1c;color:#fafafa;border:1px solid #ffffff2b;box-shadow:0 .75em 1.9em #01081254;border-radius:.9em;padding:.5em .7em}
-.handoff .composer{display:flex;animation:rise .33s cubic-bezier(.18,.8,.23,1)}
-@keyframes rise{from{transform:translateY(9em)}}
-.composer #box{flex:1;min-width:0;display:flex;align-items:center;gap:.85em;font-weight:560;height:100%;padding:0 .62em;text-align:left;border-radius:.57em}
-.composer #box:disabled{cursor:default}
-.composer #box.want{background:#2a2a2d;box-shadow:inset 0 0 0 1px #ffffff69}
-.composer #box.want:hover{background:#36363a}
-.composer #box:focus{outline:none}
-.composer #box:focus-visible{box-shadow:inset 0 0 0 .1em #fcf4e0}
-.composer .lg{width:1.85em;height:1.85em}
-.composer .keys{margin-left:auto;font-size:.92em}
-.composer .key{background:#ffffff16;color:white;box-shadow:inset 0 0 0 1px #ffffff36}
-.composer .transcript{display:grid;gap:.12em;min-width:0}
-.composer small{display:flex;align-items:center;gap:.4em;font-size:.71em;color:#c0c0c6;white-space:nowrap}
-.composer small svg{width:1.18em;height:1.18em;flex:none}
-.composer small span{overflow:hidden;text-overflow:ellipsis}
-.composer .advance{margin:0;height:2.56em;padding:0 1.05em;min-width:0;font-size:.94em}
+.display:not(.holding) .lasso{visibility:hidden}
+.practice #cue{filter:drop-shadow(0 1px 5px #0a182964)}
+.handoff .browser{transform:translateY(-.86em) scale(.74)}
+.handoff .guide{transform:translateY(-.72em);transition:transform .35s cubic-bezier(.18,.8,.23,1)}
+.v-setup .pill.done{height:6.66em}
+.composer{display:none;position:absolute;left:13%;width:74%;top:13.84em;padding:.6em .85em;background:#19191b;border:1px solid #ffffff32;border-radius:.8em;box-shadow:0 .8em 2em #03101955;line-height:1.32}
+.handoff .composer{display:block}
+.agentTitle{display:flex;align-items:center;gap:.54em;font-weight:620;font-size:.94em}
+.agentTitle .lg{width:1.48em;height:1.48em;border-radius:.35em}
+#box{display:block;margin-top:.4em;width:100%;text-align:left;background:#2a2a2e;padding:.45em .65em;border-radius:.38em;box-shadow:inset 0 0 0 1px #ffffff30;cursor:text;line-height:1.24}
+#box:after{content:"";display:inline-block;vertical-align:text-bottom;height:1.2em;width:2px;background:#9dc4ff;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{55%{visibility:hidden}}
+#box .path{font-size:.87em;color:#c0cce2;letter-spacing:.005em}
+#box:has(.path){cursor:pointer}
+.response{margin-top:.55em}
+.guide button[data-act]{display:flex;align-items:center;gap:.5em}
+.guide .advance{margin:0;font-size:.82em;filter:none}
+@media(prefers-reduced-motion:no-preference){
+ .handoff .composer{animation:arrive .35s cubic-bezier(.18,.8,.23,1)}
+ @keyframes arrive{from{transform:translateY(7em);clip-path:inset(0 0 100%)}to{transform:none;clip-path:inset(-100%)}}
+}
 /* The same flat keys and small corner radius in every window. */
 .btn,.btn.second,.pill .fix,.tabs button,.more button,.tb,.seg,.seg button,.tray .foot button,.sub6,.sys .row button{border-radius:.37em}
 .btn{background:#fff;color:#171719;box-shadow:0 .09em .25em #01071524}
@@ -689,30 +689,6 @@ button:focus-visible{outline:.14em solid var(--rec);outline-offset:.16em}
 #inkLayer,#inkLayer canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
 #inkLayer{display:none}
 .holding:not(:has(.learn)) #inkLayer{display:block}
-.practice .browser[hidden]{display:none}
-.handoff:not(.result) .guide{transform:none}
-.handoff:not(.result) .composer{height:17.9em;top:.25em;padding:0;display:block;overflow:hidden;animation:present .32s cubic-bezier(.19,.8,.24,1)}
-@keyframes present{from{transform:translateY(1.4em)}}
-.agentTitle,.response,.watch,.payload,.sent small{display:flex;align-items:center;gap:.72em}
-.agentTitle{border-bottom:1px solid #ffffff16;font-weight:640;padding:.84em 1.2em}
-.agentTitle small{margin-left:auto;color:#a5a5aa;font-size:.81em;font-weight:460}
-.agentContent{padding:1.2em 1.35em 1.4em;display:flex;flex-direction:column;justify-content:space-between;height:14em}
-.payload{margin:auto;align-items:center;gap:.95em}
-.payload>span{width:3.24em;height:3.24em;background:#292b31;display:grid;place-items:center;border-radius:.52em;color:#9dbce6}
-.payload svg{width:1.9em;height:1.9em}
-.payload b{font-size:1.16em;font-weight:560;letter-spacing:-.018em}
-.payload small{font-size:.85em;margin-top:.23em}
-.agentContent #box{height:4.32em;flex:none;padding:0 1em;justify-content:space-between;box-shadow:inset 0 0 0 .11em var(--draw)}
-.agentContent .key{background:#39393c}
-.sent{background:#303033;border-radius:.67em .67em .15em .67em;align-self:flex-end;line-height:1.5;padding:.9em 1.2em}
-.sent small{color:#c9c9cd;margin-top:.35em;font-size:.79em}
-.watch{font-size:.95em;color:#d4d4d8;margin-bottom:1.2em}
-.response{flex:1;padding-left:.4em}
-.result .composer{animation:none}
-.result .guide{visibility:hidden}
-.result .browser{transform:translateY(-3.2em) scale(.974);transition:none}
-.result .composer{width:97.4%;left:1.3%}
-
 @media(prefers-reduced-motion:reduce){.orb{display:none}*{transition:none!important}}
 </style>
 </head>
@@ -864,10 +840,11 @@ const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const TAU=6.2832;
 const TICK='<svg viewBox="0 0 12 12"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const LOCK='<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="2" fill="currentColor"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>';
-const PATH='~/Movies/Can You See My Screen/2026-12-20 09.41/';
+const ROOT='~/Movies/CanYouSeeMyScreen/';
+const PATH=ROOT+'2026-12-20-0941/';
+const message=text=>text+"<br>Here's my screen recording:<br>"+'<span class="path">'+PATH+'</span>';
 const EXT='<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5H2.5v7h7V7M7 2h3v3M10 2L5.500 6.500"/></svg>';
 const CHK='<svg viewBox="0 0 12 12" width="1em" height="1em"><path d="M2.500 6.500l2.500 2.500 4.500-5.500" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const FILM='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="1.500" y="3.500" width="9" height="9" rx="2"/><path d="M10.500 7l4-2v6l-4-2z"/></svg>';
 const LOGO={"codex": "<svg viewBox=\"0 0 24 24\"><path d=\"M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z\" fill=\"#fff\"></path><path d=\"M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z\" fill=\"url(#lobe-icons-codex-_R_0_)\"></path><defs><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"lobe-icons-codex-_R_0_\" x1=\"12\" x2=\"12\" y1=\"3\" y2=\"21\"><stop stop-color=\"#B1A7FF\"></stop><stop offset=\".5\" stop-color=\"#7A9DFF\"></stop><stop offset=\"1\" stop-color=\"#3941FF\"></stop></linearGradient></defs></svg>", "claudecode": "<svg viewBox=\"0 0 24 24\"><path clip-rule=\"evenodd\" d=\"M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z\" fill=\"#D97757\" fill-rule=\"evenodd\"></path></svg>", "cursor": "<img alt=\"\" src=\"data:image/png;base64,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\">", "geminicli": "<svg viewBox=\"0 0 24 24\"><path d=\"M0 4.391A4.391 4.391 0 014.391 0h15.217A4.391 4.391 0 0124 4.391v15.217A4.391 4.391 0 0119.608 24H4.391A4.391 4.391 0 010 19.608V4.391z\" fill=\"url(#lobe-icons-gemini-cli-_R_0_)\"></path><path clip-rule=\"evenodd\" d=\"M19.74 1.444a2.816 2.816 0 012.816 2.816v15.48a2.816 2.816 0 01-2.816 2.816H4.26a2.816 2.816 0 01-2.816-2.816V4.26A2.816 2.816 0 014.26 1.444h15.48zM7.236 8.564l7.752 3.728-7.752 3.727v2.802l9.557-4.596v-3.866L7.236 5.763v2.801z\" fill=\"#1E1E2E\" fill-rule=\"evenodd\"></path><defs><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"lobe-icons-gemini-cli-_R_0_\" x1=\"24\" x2=\"0\" y1=\"6.587\" y2=\"16.494\"><stop stop-color=\"#EE4D5D\"></stop><stop offset=\".328\" stop-color=\"#B381DD\"></stop><stop offset=\".476\" stop-color=\"#207CFE\"></stop></linearGradient></defs></svg>", "copilot": "<svg fill=\"currentColor\" fill-rule=\"evenodd\" viewBox=\"0 0 24 24\"><path d=\"M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z\"/></svg>", "opencode": "<svg fill=\"currentColor\" fill-rule=\"evenodd\" viewBox=\"0 0 24 24\"><path d=\"M16 6H8v12h8V6zm4 16H4V2h16v20z\"/></svg>", "amp": "<svg viewBox=\"0 0 24 24\"><path d=\"M15.087 23.18L12.03 24l-2.097-7.823-5.738 5.738-2.251-2.251 5.718-5.719-7.769-2.082.82-3.057 11.294 3.08 3.08 11.295z\" fill=\"#F34E3F\"></path><path d=\"M19.505 18.762l-3.057.82-2.564-9.573-9.572-2.564.819-3.057 11.295 3.079 3.08 11.295z\" fill=\"#F34E3F\"></path><path d=\"M23.893 14.374l-3.057.82-2.565-9.572L8.7 3.057 9.52 0l11.295 3.08 3.079 11.294z\" fill=\"#F34E3F\"></path></svg>", "windsurf": "<svg fill=\"currentColor\" fill-rule=\"evenodd\" viewBox=\"0 0 24 24\"><path clip-rule=\"evenodd\" d=\"M23.78 5.004h-.228a2.187 2.187 0 00-2.18 2.196v4.912c0 .98-.804 1.775-1.76 1.775a1.818 1.818 0 01-1.472-.773L13.168 5.95a2.197 2.197 0 00-1.81-.95c-1.134 0-2.154.972-2.154 2.173v4.94c0 .98-.797 1.775-1.76 1.775-.57 0-1.136-.289-1.472-.773L.408 5.098C.282 4.918 0 5.007 0 5.228v4.284c0 .216.066.426.188.604l5.475 7.889c.324.466.8.812 1.351.938 1.377.316 2.645-.754 2.645-2.117V11.89c0-.98.787-1.775 1.76-1.775h.002c.586 0 1.135.288 1.472.773l4.972 7.163a2.15 2.15 0 001.81.95c1.158 0 2.151-.973 2.151-2.173v-4.939c0-.98.787-1.775 1.76-1.775h.194c.122 0 .22-.1.22-.222V5.225a.221.221 0 00-.22-.222z\"/></svg>", "apple": "<svg fill=\"currentColor\" fill-rule=\"evenodd\" viewBox=\"0 0 24 24\"><path d=\"M11.932 6.908c.95 0 2.727-1.291 4.595-1.1.782.032 2.976.316 4.388 2.38-.113.069-2.622 1.528-2.593 4.565.034 3.617 3.166 4.828 3.221 4.85-.029.086-.506 1.723-1.658 3.416-1.002 1.463-2.039 2.919-3.675 2.95-1.606.03-2.125-.955-3.96-.955s-2.409.923-3.931.984c-1.581.06-2.78-1.58-3.79-3.037-2.065-2.98-3.64-8.422-1.527-12.087 1.051-1.824 2.93-2.98 4.969-3.009 1.549-.032 3.011 1.043 3.96 1.043zM16.552 0c.153 1.407-.411 2.817-1.251 3.833-.837 1.013-2.214 1.804-3.555 1.7-.185-1.378.495-2.814 1.27-3.712C13.883.805 15.346.05 16.553 0z\"/></svg>", "wispr": "<img alt=\"\" src=\"data:image/png;base64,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\">"};
 const AGENTS=[['Codex','codex',1],['Claude Code','claudecode',1],['Cursor','cursor',1],['Gemini CLI','geminicli',1],['GitHub Copilot','copilot',0],['OpenCode','opencode',0],['Amp','amp',0],['Windsurf','windsurf',0]];
 const LK={codex:'full',geminicli:'full',cursor:'app',wispr:'app',copilot:'dk',opencode:'dk',windsurf:'dk'};
@@ -1183,7 +1160,9 @@ const drawScene=(()=>{
    fill(path(ragged([[-5,546],[53,553],[147,557],[209,565],[245,572],[306,582],[373,602],[383,620],[321,609],[242,621],[176,595],[71,610],[-5,617]],.77)),grass);
    fill(path([[-5,547],[128,551],[229,571],[254,580],[325,585],[372,608],[294,593],[254,596],[205,581],[69,566],[-5,572]]),sunlit,.92*lit);
    // The beacon has its own light during the dark-adapted portion.
-   const lampOn=1-smooth(.24,.53,p),lx=209,ly=420;
+   const elapsed=S.step===10&&S.dawnAt&&!reduce?(performance.now()-S.dawnAt)/1000:Infinity;
+   const flash=smooth(0,.36,elapsed)*(1-smooth(.36,1.05,elapsed));
+   const lampOn=Math.max(flash,1-smooth(.24,.53,p)),lx=209,ly=420;
    const beam=stops(c.createLinearGradient(lx,0,434,0),[[0,rgba(lamp,.16*lampOn)],[1,rgba(cream,0)]]);
    fill(path([[lx,ly-4],[434,ly-24],[434,ly+47],[lx,ly+5]]),beam);
    const plaster=color('1c3749','ffefd0',land),roof=color('06111f','314552',land);
@@ -1224,6 +1203,18 @@ const drawScene=(()=>{
    // quiet through the translucent agent and transcription choices.
    const twilight=smooth(.12,.26,p)*(1-smooth(.30,.49,p));
    glow(825,650,591,246,hex('061a32'),.65*twilight,.9);
+   // One turn of the lamp, echoed in the sun's reflection.
+   if(elapsed<1.9){
+     function glint(x,y,r){
+       if(r<=0)return;
+       glow(x,y,r*2.7,r*2.7,lamp,.56);
+       fill(path([[x-r,y],[x-r*.14,y-r*.14],[x,y-r*.77],[x+r*.14,y-r*.14],[x+r,y],[x+r*.14,y+r*.14],[x,y+r*.77],[x-r*.14,y+r*.14]]),'#fffbd9');
+     }
+     glint(lx,ly,flash*38);
+     for(const [x,y,size,delay] of [[1355,678,18,.36],[1403,710,12,.48],[1311,733,23,.58],[1362,761,15,.72],[1258,784,12,.89],[1315,810,20,1.02],[1228,850,13,1.17]]){
+       glint(x,y,size*Math.sin(Math.PI*sat((elapsed-delay)/.68))**2);
+     }
+   }
    // A fixed paper grain breaks up banding in the dark sky.
    c.globalCompositeOperation='overlay';rect(0,0,W,H,c.createPattern(grain,'repeat'),.056);
    c.globalCompositeOperation='source-over'
@@ -1335,13 +1326,13 @@ function todo(i){
   `<h2 class="t">Say ${say('Can you see my screen?')}</h2><p>Keep holding both keys.</p>`,
   '<h2 class="t">Let go to stop recording</h2>'
  ][i];
- if(S.step===7)c.innerHTML=[
+ if(S.step===7)cue([
   `Hold ${keys()} to start recording`,
-  `<span>Circle the Subscribe button.</span>`,
-  'Let go to stop and copy.',
+  `<span>Circle the Subscribe button</span>`,
+  'Let go to stop recording',
   '',
   `<span>Say ${say('Make this button bigger')}</span>`
- ][i];
+ ][i]);
  if(S.step===8){
   c.innerHTML=[
     `Hold ${keys()} and tap <span class="keys" data-lock>${kcap('space')}</span>`,
@@ -1364,14 +1355,15 @@ const settingsPane=(crumb)=>`<div class="sys"><div class="crumb">Privacy &amp; S
 
 // Original coffee-country print for the sample site.
 function juniperPrint(){
+ const id=++serial;
  const tree=(x,y,h)=>`<g transform="translate(${x} ${y}) scale(${h/100})"><path d="M-2 1v-14C-17-12-12-70 0-100 12-74 16-13 3-13V1Z" fill="#32251d"/><path d="M-9-27Q-9-63 0-98L-3-32Z" fill="#775039"/></g>`;
  return `<svg class="estate" viewBox="0 0 400 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
  <defs>
-  <linearGradient id="apricot" x2="0" y2="1"><stop stop-color="#ee9e61"/><stop offset=".55" stop-color="#f9d99d"/><stop offset=".92" stop-color="#ffecd1"/></linearGradient>
-  <filter id="grain" x="0%" y="0%" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".57" numOctaves="3" stitchTiles="stitch"/></filter>
-  <clipPath id="orchard"><path d="M-10 209 Q167 175 430 309V370H-10Z"/></clipPath>
+  <linearGradient id="apricot${id}" x2="0" y2="1"><stop stop-color="#ee9e61"/><stop offset=".55" stop-color="#f9d99d"/><stop offset=".92" stop-color="#ffecd1"/></linearGradient>
+  <filter id="grain${id}" x="0%" y="0%" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".57" numOctaves="3" stitchTiles="stitch"/></filter>
+  <clipPath id="orchard${id}"><path d="M-10 209 Q167 175 430 309V370H-10Z"/></clipPath>
  </defs>
- <rect width="400" height="340" fill="url(#apricot)"/>
+ <rect width="400" height="340" fill="url(#apricot${id})"/>
  <circle cx="244" cy="115" r="60" fill="#fff2c8"/>
  <path d="M0 65Q35 66 55 62T105 69L0 71ZM400 98Q353 93 305 99T216 105H400Z" fill="#ffedc0" opacity=".7"/>
  <path d="M0 155 37 133 74 137 115 116 143 113 184 137 219 133 240 143 310 92 343 104 400 71V340H0Z" fill="#df8450"/>
@@ -1385,7 +1377,7 @@ function juniperPrint(){
  ${tree(55,207,77)}${tree(74,202,56)}${tree(170,215,64)}${tree(183,214,48)}
  <path d="M86 203v-28l13-12 13 12v28Z" fill="#ffedc0"/><path d="M112 175h44v29h-44Z" fill="#da7846"/><path d="m80 177 17-18h45l20 18h-49l-15-12-11 12Z" fill="#56261c"/>
  <path d="M94 204v-15a4 4 0 0 1 8 0v15Zm25-22h5v8h-5zm14 0h5v8h-5zm13 0h5v8h-5z" fill="#51271a"/>
- <g clip-path="url(#orchard)">
+ <g clip-path="url(#orchard${id})">
  <path d="M0 178H400V350H0Z" fill="#423424"/>
  ${rep(14,i=>`<path d="M${-110+i*26} 187 Q${-10+i*34} 225 ${25+i*36} 352L${3+i*36} 352Q${-30+i*34} 228 ${-110+i*26} 187" fill="${i%2?'#b27038':'#906234'}"/>`)}
  </g>
@@ -1393,7 +1385,7 @@ function juniperPrint(){
  <path d="M0 274Q120 265 282 343H0Z" fill="#1f241d"/>
  ${tree(360,271,154)}${tree(333,275,104)}${tree(393,246,125)}
  <g fill="none" stroke="#55301d" stroke-width="2.6" stroke-linecap="round"><path d="M105 76q9-4 16 4 6-10 16-9m10-14q6-1 10 4 5-6 11-5m-72-2q5-3 10 1 4-6 9-6"/></g>
- <rect width="400" height="340" filter="url(#grain)" opacity=".23" style="mix-blend-mode:multiply"/>
+ <rect width="400" height="340" filter="url(#grain${id})" opacity=".23" style="mix-blend-mode:multiply"/>
  </svg>`
 }
 function exampleAgent(){
@@ -1468,40 +1460,38 @@ function checkStroke(t){
 }
 function bridge(){
  S.play=null;S.learning=false;S.phase=3;setCount(8);
- show(`<div class="col"><h2 class="t">Try it with ${exampleAgent()[0]}</h2><p class="sub">Ask for a bigger Subscribe button on a coffee website.</p>${advance('Try it')}</div>`);hint()
+ show(`<div class="col"><h2 class="t">Try it with ${exampleAgent()[0]}</h2><p class="sub">Ask your agent to make the Subscribe button bigger.</p>${advance('Try it')}</div>`);hint()
 }
 function practiceSite(){
  S.learning=false;S.phase=0;S.traced=false;
  show(SITE(),()=>{resetLasso();todo(0);hint()})
 }
+function cue(html){
+ const line=$('.practice #cue');
+ line.getAnimations().forEach(a=>a.cancel());
+ line.innerHTML=html;
+ if(html&&!reduce)line.animate([{transform:'translateY(9px)'},{transform:'none'}],{duration:190,easing:'cubic-bezier(.18,.8,.23,1)'});
+}
+function promptKeys(action,ks,verb){
+ cue(`<button data-act="${action}">Press ${kk(ks)} to ${verb}</button>`);
+}
 function offerPaste(){
- const [name,asset]=exampleAgent(),host=$('.practice');
- host.classList.add('handoff');
- $('#pdrop').innerHTML=`<span class="th">${art('juniper')}</span><p>Copied<br><small>Paste into ${name} with ⌘V</small></p>`;
+ const [name,asset]=exampleAgent();
+ $('.practice').classList.add('handoff');
+ $('#pdrop').innerHTML=`<span class="th">${art('juniper')}</span><p>Copied<br><small>Make this button bigger.<br>Screen recording · ${S.dur}</small></p>`;
  pill.className='pill done';
  later(()=>{if(S.phase===1&&pill.classList.contains('done'))pill.className='pill'},3200);
- const browser=host.querySelector('.browser');
- browser.hidden=true;
- const composer=host.querySelector('.composer');
- composer.innerHTML=`<div class="agentTitle">${logo(asset)}${name}<small>Demo</small></div>
- <div class="agentContent"><div class="payload"><span>${FILM}</span><div><b>Make this button bigger.</b><small>Screen recording · ${S.dur}</small></div></div>
- <button id="box" class="want" data-act="paste"><span>Paste into ${name}</span>${kk(['⌘','V'])}</button></div>`;
- $('#box').focus({preventScroll:true});
+ $('.composer').innerHTML=`<div class="agentTitle">${logo(asset)}${name}</div><button id="box" aria-label="Paste into ${name}" data-act="paste"></button>`;
+ promptKeys('paste',['⌘','V'],'paste');
 }
 function submitExample(){
- const [name,asset]=exampleAgent();
- const pane=$('.composer'),body=pane.querySelector('.agentContent');
- body.innerHTML=`<div class="sent">Make this button bigger.<small>${FILM}${PATH}</small></div>
- <div class="watch">${logo(asset)}<span class="dots"><i></i><i></i><i></i></span>Watching your recording</div>`;
- $('#cue').textContent=name+' received your recording';
- later(()=>{
-   const host=$('.practice');host.classList.add('result');
-   host.querySelector('.browser').hidden=false;
-   pane.innerHTML=`<div class="response">${logo(asset)}<span>I found the Subscribe button.</span></div><div id="forward"></div>`;
-   $('#cue').textContent='Watch the Subscribe button';
- },1400);
- later(()=>{$('#sub6').classList.add('big')},1900);
- later(()=>{$('.response>span:last-child').textContent='I made Subscribe bigger.';$('#cue').textContent='';$('#forward').innerHTML=advance()},2360);
+ if(S.view!=='setup'||S.step!==7||S.learning||S.phase!==2)return;
+ S.phase=4;
+ cue('');
+ $('#box').outerHTML='<div class="response" role="status">I made the Subscribe button bigger.</div>';
+ $('#sub6').classList.add('big');
+ later(()=>cue(advance()),reduce?0:480);
+ hint();
 }
 
 const SITE=()=>`<div class="practice">
@@ -1520,7 +1510,7 @@ const STEPS=[
    <button class="btn" data-act="next">Start</button>
    <div class="private">${LOCK}<span>Everything stays on this Mac.</span></div></div>`)},
  ()=>{setCount(1);show(perm('Allow microphone','This records what you say.','Allow microphone','askMic'))},
- ()=>{setCount(2);show(perm('Allow screen recording','This lets you record your screen with the shortcut.','Open System Settings','askScreen'))},
+ ()=>{setCount(2);show(perm('Allow screen recording','This records your screen while you hold the shortcut and at no other time.','Open System Settings','askScreen'))},
  ()=>{setCount(3);show(perm('Allow the keyboard shortcut','This lets the shortcut work in any app.','Open System Settings','askKeys'))},
  ()=>{setCount(4);show(`<div class="col"><h2 class="t">Choose transcription</h2><p class="sub">Choose how to turn your voice into text.</p>
    <div class="opts">${['wispr','apple'].map(k=>`<button class="opt ${S.voice===k?'on':''}" data-voice="${k}" data-act="pick">${logo(k)}<span><b>${voices[k]}</b><small>${k==='wispr'?'Sends audio to Wispr for transcription. Your screen stays on this Mac.':'Works offline on this Mac.'}</small></span><span class="radio"></span></button>`).join('')}</div>
@@ -1537,11 +1527,11 @@ const STEPS=[
    <div class="two"><button class="btn" data-act="next">Open at login</button><button class="btn second" data-act="next">Not now</button></div></div>`)},
  ()=>{setCount(0);show(`<div class="col ready"><h1 class="end">You’re set.</h1>
    <div class="recall">${kk()}</div><p class="lede">Hold to record. Let go to copy.</p>
-   <button class="btn" data-act="finish">Done</button></div>`)}
+   <button class="btn" data-act="finish">Done</button></div>`,()=>{S.dawnAt=performance.now()})}
 ];
 
 function tip(){$('#pdrop').innerHTML=`<p>The app lives here<br><small>Click the notch for recordings and settings</small></p>`;pill.className='pill tip';later(()=>{if(pill.className==='pill tip')pill.className='pill'},5200)}
-function go(n){S.learning=false;if(n===0){S.agentOrder=[];S.example=null}setup.classList.toggle('quiet',[6,7].includes(n));setup.classList.toggle('dawn',n>=8);S.rebind=null;S.byPtr=S.hold=S.locked=false;display.classList.remove('holding');pill.className='pill';timers.forEach(clearTimeout);timers=[];S.play=null;display.classList.remove('free');S.step=n;S.phase=0;S.copied=false;S.to=ALT[n];STEPS[n]();hint()}
+function go(n){S.dawnAt=null;S.learning=false;if(n===0){S.agentOrder=[];S.example=null}setup.classList.toggle('quiet',[6,7].includes(n));setup.classList.toggle('dawn',n>=8);S.rebind=null;S.byPtr=S.hold=S.locked=false;display.classList.remove('holding');pill.className='pill';timers.forEach(clearTimeout);timers=[];S.play=null;display.classList.remove('free');S.step=n;S.phase=0;S.copied=false;S.to=ALT[n];STEPS[n]();hint()}
 function permOff(what,why,pane){show(perm(what+' is off',why,'Open System Settings',pane))}
 function reopenScreen(){show(perm('Reopen the app','Screen recording turns on when the app reopens. Setup carries on at the next step.','Reopen','reopen'))}
 function clash(){S.rebind=null;closeSys();show(`<div class="col"><div class="bigkeys keys">${caps(['fn','⌃'])}</div><h2 class="t">Wispr Flow already uses these keys</h2><p class="sub">Pick a different shortcut for recording. You can change it later in Settings.</p>
@@ -1568,7 +1558,7 @@ const ACT={
  noop:()=>openSys(`<div class="sys"><h4>Watch a recording</h4><p>Read the transcript from the pasted folder. Use cysms to inspect the screen recording at the relevant moment before making a change.</p><div class="row"><button data-act="dismiss">Close</button></div></div>`),
  dismiss:()=>closeSys(),
  toggle:b=>b.classList.toggle('on'),
- folder:()=>{$('#storageNote').textContent='~/Movies/Can You See My Screen/'},
+ folder:()=>{$('#storageNote').textContent=ROOT},
  emptyDemo:()=>{$('#storageNote').innerHTML='Delete all 8 recordings? <button class="tb warn" data-act="eraseDemo">Delete</button> <button class="tb" data-act="cancelErase">Cancel</button>'},
  cancelErase:()=>{$('#storageNote').textContent=''},
  eraseDemo:()=>{S.empty=true;buildLibrary();buildTray();$('.usage').innerHTML='<strong>0 MB</strong><span>No recordings</span>';$('#storageNote').textContent='';$('#storage [data-act=emptyDemo]').disabled=true},
@@ -1578,7 +1568,7 @@ const ACT={
    S.example=AGENTS[first]||['Example agent','codex'];
    $$('#stage .agent').forEach((a,i)=>$$('#aglist .ag')[i].querySelector('.sw')?.classList.toggle('on',a.classList.contains('sel')));b.style.visibility='hidden';$$('#stage .agent').forEach(a=>a.disabled=true);
    sel.forEach((a,i)=>later(()=>{a.querySelector('.tick').classList.add('on');a.querySelector('small').textContent='Connected'},250+i*280));later(()=>go(6),sel.length?900+sel.length*280:150)},
- paste:()=>doPaste(),
+ paste:()=>doPaste(),send:submitExample,
  finish:()=>{
    if(S.flying)return;
    const done=()=>{S.flying=false;display.classList.remove('depart');setView('notch');S.step=0;tip()};
@@ -1657,7 +1647,7 @@ function endHold(){
     else{pill.className='pill';teach(0)}
     return
   }
-  const back=msg=>{pill.className='pill';if(S.view==='setup'){todo(0);live(msg);$$('#say span').forEach(x=>x.classList.remove('lit'));resetLasso()}};
+  const back=msg=>{pill.className='pill';if(S.view==='setup'){todo(0);live(S.step===7?'':msg);$$('#say span').forEach(x=>x.classList.remove('lit'));resetLasso()}};
   if(!wasLocked&&secs<.45){back('Keep holding while you talk, then let go.');return}
   if(S.view==='setup'&&S.step===7&&S.traced&&!S.said){back('Keep holding until you’ve said what to change.');return}
   if(S.view==='setup'&&S.step===7&&!S.traced){back('Circle the button while you hold.');return}
@@ -1674,8 +1664,11 @@ function endHold(){
 function doPaste(){
   if(!S.copied)return;
   if(S.view==='setup'&&S.step===7&&S.phase===1){S.phase=2;S.copied=false;pill.className='pill';
-    hint();submitExample();
-  }else if(S.view==='notch'){S.copied=false;pill.className='pill';const b=$('#dbox');b.className='box full';b.innerHTML=`When I open the sort menu it jumps down and back up.<span class="file">${FILM}<span>${PATH}</span></span>`}
+    const box=$('#box');
+    box.innerHTML=message('Make this button bigger.');
+    box.dataset.act='send';box.removeAttribute('aria-label');
+    promptKeys('send',['return'],'send');hint();
+  }else if(S.view==='notch'){S.copied=false;pill.className='pill';const b=$('#dbox');b.className='box full';b.innerHTML=message('When I open the sort menu it jumps down and back up.')}
 }
 const place=e=>{const r=display.getBoundingClientRect();S.px=(e.clientX-r.left)/r.width;S.py=(e.clientY-r.top)/r.height;cur.style.transform=`translate(${e.clientX-r.left}px,${e.clientY-r.top}px)`};
 display.addEventListener('pointermove',e=>{place(e);
@@ -1694,6 +1687,9 @@ display.addEventListener('pointerdown',e=>{display.focus({preventScroll:true});p
 addEventListener('pointerup',()=>{if(S.byPtr){S.byPtr=false;if(!S.locked)endHold();else freed()}});
 addEventListener('keydown',e=>{
   if(e.code==='Space'&&(canHold()||S.hold)){e.preventDefault();if(document.activeElement&&document.activeElement!==display)display.focus({preventScroll:true});if(!e.repeat){if(S.hold&&S.locked)endHold();else if(S.hold&&S.byPtr&&S.step===8)lock();else startHold()}}
+  if(e.key==='Enter'&&S.view==='setup'&&S.step===7&&!S.learning&&[1,2,4].includes(S.phase)&&!e.target.closest('button[data-act=next]')){
+    e.preventDefault();if(!e.repeat)submitExample();return
+  }
   if(e.key==='Enter'&&S.hold&&!S.locked&&(S.view==='notch'||(S.view==='setup'&&S.step===8))){e.preventDefault();lock()}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='v'&&S.copied){e.preventDefault();doPaste()}
   if(e.key==='Escape'){$('#look').classList.remove('open');closeSys()}});
@@ -1701,6 +1697,11 @@ addEventListener('keyup',e=>{if(e.code==='Space'&&S.hold&&!S.byPtr){e.preventDef
 addEventListener('paste',()=>doPaste());
 
 /* ---------- library ---------- */
+function folder(day,time){
+ const [hour,minute,period]=time.split(/[: ]/);
+ const hh=String(hour%12+(period==='PM'?12:0)).padStart(2,'0');
+ return ROOT+'2026-12-'+[20,19,16][day]+'-'+hh+minute+'/';
+}
 const DAYS=[['Today',[['web','4:32 PM','0:12','Make this button bigger.',13],['code','2:10 PM','1:07','This check runs after the save. Move it before.',38],['cal','11:41 AM','0:09','Why does this event overlap the next one?',10]]],
  ['Yesterday',[['chart','6:04 PM','0:47','This number doesn’t match the line. Which one is right?',31],['map','4:44 PM','0:26','The route should end at this corner.',22],['play','10:18 AM','2:14','The progress bar jumps back when I pause.',62]]],
  ['Wednesday, Dec 16',[['bloom','3:20 PM','0:31','Can this logo sit on the left?',24],['code','9:05 AM','0:18','Rename this method to match the others.',14]]]];
@@ -1717,7 +1718,7 @@ function buildLibrary(mode){
     $('#look').innerHTML=`<div class="sheet"><div><span class="th">${art(c[0])}</span>
       <div class="ctl"><svg viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></svg><span>0:0${c[2]==='0:09'?3:5}</span><span class="bar"><i></i></span><span>${c[2]}</span></div></div>
       <div class="side"><h2>${DAYS[di][0]}<small>${c[1]}, ${c[2]}, ${c[4]} MB</small></h2><blockquote>“${c[3]}”</blockquote>
-      <div class="path">~/Movies/Can You See My Screen/${c[1].replace(':','.').replace(' ','')}/</div><p class="note">A folder with the video, audio and transcript. Delete removes all of it.</p>
+      <div class="path">${folder(di,c[1])}</div><p class="note">A folder with the video, audio and transcript. Delete removes all of it.</p>
       <div class="row"><button class="tb pri" data-act="copy">Copy</button><button class="tb">Show in Finder</button><button class="tb warn">Delete</button></div></div><button class="tb icon" data-act="closeLook" aria-label="Close" style="position:absolute;right:.5em;top:.5em"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>`;
     $('#look').classList.add('open')});
 }
@@ -1793,7 +1794,7 @@ function hint(){
   if(S.view==='setup'&&S.step===3)h+=' <button data-act2="clash" id="clashbtn">Preview a shortcut conflict with Wispr Flow.</button>';
   if(S.view==='setup'&&S.step===4)h='This step shows only when Wispr Flow is installed.';
   if(S.view==='setup'&&S.step===6)h=S.phase?'Play the clip or drag the waveform. The voice and transcript are simulated.':'In this demo, hold Space or press and hold the highlighted keys on screen. Release to finish.';
-  if(S.view==='setup'&&S.step===7)h=S.learning?(S.phase?'Play the clip or drag the waveform.':'Hold Space or drag from the highlighted keys to trace the line.'):S.phase===3?'Click Try it to open the demo website.':S.phase===2?'This demo shows how an agent uses the screen recording and transcript.':S.phase?'Press ⌘V or click the agent composer. This is a simulation.':'Hold Space or drag on the coffee site. Follow the prompts until you’re asked to let go.';
+  if(S.view==='setup'&&S.step===7)h=S.learning?(S.phase?'Play the clip or drag the waveform.':'Hold Space or drag from the highlighted keys to trace the line.'):S.phase===3?'Click Try it to open the demo website.':S.phase?'This chat is simulated. You can also click the keys.':'Space stands in for fn and control in this demo.';
   if(S.view==='setup'&&S.step===8)h=S.phase?'Click Next to continue.':'In this demo, hold Space, tap Return, release Space, then press Space again. Or click the space key on screen, then the shortcut.';
   $('#hint').innerHTML=h;const cb=$('#clashbtn');if(cb)cb.onclick=clash;
 }
