@@ -1,0 +1,45 @@
+{
+ "decoy": {
+  "id": "INV-41558",
+  "customer": "Tidewater Group",
+  "issued": "Nov 20",
+  "due": "Dec 20",
+  "amount": 12744.05,
+  "status": "Paid",
+  "amount_text": "$12,744.05",
+  "index": 4
+ },
+ "target": {
+  "id": "INV-41506",
+  "customer": "Riverstone Ltd",
+  "issued": "Nov 21",
+  "due": "Dec 21",
+  "amount": 7851.91,
+  "status": "Paid",
+  "amount_text": "$7,851.91",
+  "index": 0
+ },
+ "total_all": 316518.53,
+ "total_overdue": 57355.57,
+ "overdue_total_shown": 70099.62,
+ "overdue_count": 9,
+ "flicker": {
+  "t": 19.88,
+  "len": 0.25,
+  "text": "Sync failed (E-1760)"
+ },
+ "misformatted": {
+  "id": "INV-41986",
+  "customer": "Glacier Water",
+  "issued": "Nov 25",
+  "due": "Dec 25",
+  "amount": 7637.61,
+  "status": "Draft",
+  "amount_text": "$763,7.61",
+  "index": 30
+ },
+ "terminal_error": [
+  "TypeError: Cannot read properties of undefined (reading 'currency')",
+  "at statusFor (src/invoices/status.ts:89:21)"
+ ]
+}

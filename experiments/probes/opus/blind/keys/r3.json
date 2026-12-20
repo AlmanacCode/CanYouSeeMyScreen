@@ -1,0 +1,45 @@
+{
+ "decoy": {
+  "id": "INV-66261",
+  "customer": "Hollow Oak",
+  "issued": "Nov 26",
+  "due": "Dec 26",
+  "amount": 13788.53,
+  "status": "Paid",
+  "amount_text": "$13,788.53",
+  "index": 13
+ },
+ "target": {
+  "id": "INV-66149",
+  "customer": "Ironbark Tools",
+  "issued": "Nov 12",
+  "due": "Dec 12",
+  "amount": 8365.47,
+  "status": "Paid",
+  "amount_text": "$8,365.47",
+  "index": 11
+ },
+ "total_all": 313856.01,
+ "total_overdue": 47893.55,
+ "overdue_total_shown": 61682.08,
+ "overdue_count": 5,
+ "flicker": {
+  "t": 20.39,
+  "len": 0.25,
+  "text": "Sync failed (E-7835)"
+ },
+ "misformatted": {
+  "id": "INV-66337",
+  "customer": "Tidewater Group",
+  "issued": "Nov 02",
+  "due": "Dec 02",
+  "amount": 16269.71,
+  "status": "Overdue",
+  "amount_text": "$1626,9.71",
+  "index": 29
+ },
+ "terminal_error": [
+  "TypeError: Cannot read properties of undefined (reading 'currency')",
+  "at formatStatus (src/invoices/status.ts:23:15)"
+ ]
+}

@@ -1,0 +1,4 @@
+# Built on first use from Swift sources; media and run output are ignored at the repo root.
+gen/speech
+cysms/ocr
+**/look/
