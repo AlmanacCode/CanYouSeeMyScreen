@@ -88,8 +88,12 @@ are evaluated at that altitude. Reduce Motion freezes the clock and skips
 the transition. AppKit occlusion pauses updates. The frosted rows use a
 Metal Performance Shaders Gaussian blur of the current sky.
 
-The 472,443-byte material map holds coverage and material identifiers
+The 469,297-byte material map holds coverage and material identifiers
 from the frozen paths, paper, stars and water. It holds no colour frames.
+The generator resolves each silhouette at half coverage before assigning
+its identifier. Interpolating the identifiers created stray points of light
+where the cliff met the sky. FirstLight warms the row blur off the main
+thread while Canvas decodes the lesson illustrations and logos.
 The cloud and foliage planes share storage. Foliage above the cloud
 texture boundary uses the otherwise empty foam channel. To rebuild the map
 run `uv run --no-project --with playwright --with pillow --with numpy python design/native/setup/geometry.py`.
@@ -102,13 +106,29 @@ The bundled Lobe MIT and Host Grotesk OFL notices travel with Coast.
 Cursor and Wispr artwork has no verified redistribution clearance.
 See [asset notes](../../design/prototype/NOTES.md).
 
+## Flight
+
+Motion takes the current window frame and display at the moment of dismissal.
+Its shader maps from the original rectangle to the notch or to the status
+item, using the same coordinate space for both. If AppKit exposes the item
+on another screen, Motion uses its offset from the top right. This assumes
+the menu bars on those screens have the same trailing items. If AppKit has
+no menu window at all, the fallback is the top centre of the current display.
+
+The setup display link is invalidated before taking one snapshot. The card
+is hidden, the backing-scale observer skips the hidden card, and switching
+to accessory mode waits for completion. The new CAMetalLayer holds the
+snapshot at rest until WindowServer reports a presentation or the one-flight
+timeout expires. The animation then takes 320 ms. A new display link belongs
+to the destination display. See the [flight sheets](../../design/native/setup/README.md)
+and run `zsh design/native/setup/flight-proof.sh` to repeat on a Mac with both
+a notch and an external monitor.
+
 ## Limits
 
 See [measurements and sign-off](../../design/native/setup/README.md)
 for actual frame presentation, load, elapsed launch time, control checks
-and crops. Full parity at 1× and 2× remains unproven. The flight uses
-Motion’s original centered geometry. A window dragged off-center can
-finish away from the notch. The replay locator reads the newly published
+and crops. Full parity at 1× and 2× remains unproven. The replay locator reads the newly published
 clipboard path. A direct coordinator callback would avoid that dependency.
 
 - AgentSetup is empty. Directory detection is a hint only. Selecting agents

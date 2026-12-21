@@ -27,7 +27,7 @@ enum Action: Hashable {
     var sky: SkyFrame {
         var result = SkyFrame(
             stage.sky, clock: reduced ? 0 : clock,
-            celebration: stage == .ready && !reduced ? elapsed : 10)
+            celebration: stage == .ready && !reduced ? elapsed : 10, available: flow.available)
         if let lastSky, let targetSky, rise < 1 {
             result.travel(from: lastSky, to: targetSky, fraction: rise)
         }

@@ -53,7 +53,13 @@ import Shortcut
         FirstLight.shared.present(view.sky, scale: window.backingScaleFactor)
         window.displayIfNeeded()
         flight.warm()
-        Task { await Canvas.preload(["juniperHold0", "juniperSmall", "tryHold0", "drawHeld0"]) }
+        FirstLight.warmRows(scale: view.scale)
+        Task {
+            let logos = (0..<Layout.agents.count).map { "agents\($0)" }
+            await Canvas.preload(
+                ["voice0", "voice1", "juniperHold0", "juniperSmall", "tryHold0", "drawHeld0"]
+                    + logos)
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(visibility),
             name: NSWindow.didChangeOcclusionStateNotification, object: window)
@@ -168,6 +174,7 @@ import Shortcut
         if link?.isPaused == false { rescale() }
     }
     @objc func rescale() {
+        guard !flight.card.isHidden else { return }
         view.scale = flight.window.backingScaleFactor
         previousSky = nil
         view.needsDisplay = true
@@ -276,10 +283,8 @@ import Shortcut
                         services.stop()
                         UserDefaults.standard.removeObject(forKey: Self.checkpointKey)
                         UserDefaults.standard.set(true, forKey: "setupComplete")
-                        flight.fly(view.snapshot())
-                        NSApp.setActivationPolicy(.accessory)
-                        Task {
-                            try? await Task.sleep(for: .seconds(Coast.flight + 0.1))
+                        flight.fly(view.snapshot(), menu: services.menuWindow) { [self] in
+                            NSApp.setActivationPolicy(.accessory)
                             Canvas.releaseArtwork()
                             finished()
                         }

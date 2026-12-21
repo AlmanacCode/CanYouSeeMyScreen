@@ -10,7 +10,11 @@ public struct SkyFrame: Equatable {
     var shade: Float
     var shadeAmount: Float = 1
     var rows: [CGRect]
-    public init(_ name: String, clock: Double = 0, celebration: Double = 10) {
+    var available: Set<Int>?
+    public init(
+        _ name: String, clock: Double = 0, celebration: Double = 10, available: Set<Int>? = nil
+    ) {
+        self.available = name == "agents" ? available : nil
         altitude =
             switch name {
             case "mic": 0.068
@@ -34,7 +38,8 @@ public struct SkyFrame: Equatable {
         shade = altitude >= 0.48 ? 2 : ["tryHold", "drawAsk", "bridge"].contains(name) ? 1 : 0
         rows =
             name == "voice"
-            ? [Layout.wispr, Layout.apple] : name == "agents" ? (0..<8).map(Layout.agent) : []
+            ? [Layout.wispr, Layout.apple]
+            : name == "agents" ? Layout.agents.indices.map(Layout.agent) : []
     }
     public mutating func travel(from: String, to: String, fraction: Double) {
         let a = SkyFrame(from)
@@ -56,6 +61,7 @@ public struct SkyFrame: Equatable {
     public static let shared = FirstLight()
     let queue: MTLCommandQueue
     let pipeline: MTLComputePipelineState
+    let frost: MTLComputePipelineState
     let masks: [MTLTexture]
     var scratch: [MTLTexture] = []
     var blur: MPSImageGaussianBlur?
@@ -66,9 +72,30 @@ public struct SkyFrame: Equatable {
     public nonisolated static func warm() {
         Task.detached(priority: .userInitiated) { prepared.withLock { _ in } }
     }
+    // Compile the first blur off the UI thread while Welcome is up. Neither
+    // texture is attached to a layer and the live renderer owns its own encoder.
+    public nonisolated static func warmRows(scale: CGFloat) {
+        Task.detached(priority: .utility) {
+            guard let device = MTLCreateSystemDefaultDevice(),
+                let queue = device.makeCommandQueue(), let command = queue.makeCommandBuffer()
+            else { return }
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: Int(800 * scale), height: Int(484 * scale),
+                mipmapped: false)
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            guard let source = device.makeTexture(descriptor: descriptor),
+                let output = device.makeTexture(descriptor: descriptor)
+            else { return }
+            let filter = MPSImageGaussianBlur(device: device, sigma: Float(scale * 12))
+            filter.edgeMode = .clamp
+            filter.encode(commandBuffer: command, sourceTexture: source, destinationTexture: output)
+            command.commit()
+        }
+    }
     private struct Resources {
         let queue: MTLCommandQueue
         let pipeline: MTLComputePipelineState
+        let frost: MTLComputePipelineState
         let masks: [MTLTexture]
         init() {
             let device = MTLCreateSystemDefaultDevice()!
@@ -77,6 +104,8 @@ public struct SkyFrame: Equatable {
                 let library = try device.makeLibrary(source: FirstLightShader.source, options: nil)
                 pipeline = try device.makeComputePipelineState(
                     function: library.makeFunction(name: "coast")!)
+                frost = try device.makeComputePipelineState(
+                    function: library.makeFunction(name: "frost")!)
                 let url =
                     Bundle.main.url(forResource: "FirstLight", withExtension: "bin") ?? Bundle
                     .module
@@ -111,6 +140,7 @@ public struct SkyFrame: Equatable {
         }
         queue = resources.queue
         pipeline = resources.pipeline
+        frost = resources.frost
         masks = resources.masks
         let device = queue.device
         layer.device = device
@@ -148,15 +178,23 @@ public struct SkyFrame: Equatable {
                 blur?.edgeMode = .clamp
             }
             blur?.encode(commandBuffer: cmd, sourceTexture: output, destinationTexture: scratch[0])
-            let blit = cmd.makeBlitCommandEncoder()!
-            for r in frame.rows {
-                let origin = MTLOrigin(x: Int(r.minX * k), y: Int(r.minY * k), z: 0)
-                blit.copy(
-                    from: scratch[0], sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin,
-                    sourceSize: .init(width: Int(r.width * k), height: Int(r.height * k), depth: 1),
-                    to: output, destinationSlice: 0, destinationLevel: 0, destinationOrigin: origin)
+            let blend = cmd.makeComputeCommandEncoder()!
+            blend.setComputePipelineState(frost)
+            blend.setTexture(output, index: 0)
+            blend.setTexture(scratch[0], index: 1)
+            for (index, r) in frame.rows.enumerated() {
+                var rect = SIMD4(
+                    Float(r.minX * k), Float(r.minY * k), Float(r.width * k), Float(r.height * k))
+                var style = SIMD2(
+                    Float(12 * k), frame.available?.contains(index) == false ? 0.5 : 1)
+                blend.setBytes(&rect, length: 16, index: 0)
+                blend.setBytes(&style, length: 8, index: 1)
+                blend.dispatchThreads(
+                    .init(
+                        width: Int(ceil(r.width * k)) + 1, height: Int(ceil(r.height * k)) + 1,
+                        depth: 1), threadsPerThreadgroup: .init(width: 16, height: 16, depth: 1))
             }
-            blit.endEncoding()
+            blend.endEncoding()
         }
         return cmd
     }

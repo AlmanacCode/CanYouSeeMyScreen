@@ -7,6 +7,7 @@ import Speech
 import Transcription
 
 @MainActor protocol SetupServices: AnyObject {
+    var menuWindow: NSWindow? { get }
     var wispr: Bool { get }
     var microphone: AVAuthorizationStatus { get }
     var screen: Bool { get }
@@ -31,6 +32,10 @@ import Transcription
     init(_ coordinator: Coordinator) {
         self.coordinator = coordinator
         original = coordinator.shortcut
+    }
+    var menuWindow: NSWindow? {
+        coordinator.indicator.follow()
+        return coordinator.indicator.menuWindow
     }
     var wispr: Bool { WisprFlow.installed }
     var microphone: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }

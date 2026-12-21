@@ -19,7 +19,21 @@ with sync_playwright() as pw:
   return np.asarray(Image.open(io.BytesIO(base64.b64decode(data.split(',')[1]))).convert('RGBA'))
  def mask(code):return layer(code)[:,:,3]
  def material(code):return layer(code)[:,:,0]
- geo=material("""[far,middle,head,coast].forEach((s,i)=>fill(s,i+1));for(let r of rocks)fill(r.p,5);
+ # Rasterise each categorical shape separately. Blending numeric material
+ # IDs creates unrelated materials, including bright lamps on dark cliffs.
+ geo=material("""
+ const pixels=q.createImageData(c.width,c.height);
+ q=q.canvas.getContext('2d',{willReadFrequently:true});
+ fill=(shape,id)=>{
+   q.clearRect(0,0,c.width,c.height);
+   q.fill(shape);
+   const coverage=q.getImageData(0,0,c.width,c.height).data;
+   for(let i=3;i<coverage.length;i+=4)if(coverage[i]>=128){
+     pixels.data[i-3]=id;
+     pixels.data[i]=255;
+   }
+ };
+[far,middle,head,coast].forEach((s,i)=>fill(s,i+1));for(let r of rocks)fill(r.p,5);
  [right,face].forEach((s,i)=>fill(s,i+6));
  fill(path(ragged([[-5,546],[53,553],[147,557],[209,565],[245,572],[306,582],[373,602],[383,620],[321,609],[242,621],[176,595],[71,610],[-5,617]],.77)),11);
  fill(path([[-5,547],[128,551],[229,571],[254,580],[325,585],[372,608],[294,593],[254,596],[205,581],[69,566],[-5,572]]),18);
@@ -36,6 +50,7 @@ with sync_playwright() as pw:
  rect(180,424,58,2,roof);rect(208,379,2,25,roof);fill(path([[188,411],[209,395],[230,411]]),roof);
  fill(path(ragged([[84,563],[129,566],[155,570],[174,569],[193,575],[215,577],[249,576],[288,579],[307,589],[183,585],[120,574]],.94)),11);
  [foreground,near,meadow].forEach((s,i)=>fill(s,i+8));
+ q.putImageData(pixels,0,0);
  """)
  foliage=np.zeros_like(geo)
  for i in range(10):

@@ -19,6 +19,17 @@ enum FirstLightShader {
                                      {0x184261, 0x436f8b, 0xb89b84, 0xffc16f, 0xcb9d6e, 0x234354, 0x937e6b},
                                      {0x205578, 0x7496a3, 0xe9ad73, 0xffc06b, 0xe7b273, 0x2f5261, 0xbc946d},
                                      {0x37789d, 0x93b7c4, 0xf3ce9f, 0xffdb92, 0xccb592, 0x295568, 0xbba987}};
+        // Dimmed choices retain part of the original landscape through the glass.
+        kernel void frost(texture2d<float, access::read_write> sky [[texture(0)]],
+                          texture2d<float, access::read> blurred [[texture(1)]],
+                          constant float4 &rect [[buffer(0)]], constant float2 &style [[buffer(1)]],
+                          uint2 p [[thread_position_in_grid]]) {
+            uint2 id = uint2(rect.xy) + p;
+            float2 halfSize = .5 * rect.zw;
+            float2 q = abs(float2(id) + .5 - rect.xy - halfSize) - halfSize + style.x;
+            float coverage = saturate(style.x + .5 - length(max(q, 0.)));
+            sky.write(mix(sky.read(id), blurred.read(id), coverage * style.y), id);
+        }
         kernel void coast(texture2d<uint, access::read> body [[texture(0)]],
                           texture2d<uint, access::read> detail [[texture(1)]],
                           texture2d<float, access::read> paper [[texture(2)]],

@@ -4,12 +4,16 @@ public struct TypeStyle: Sendable {
     public let size: CGFloat
     let weight: Int
     let tracking: CGFloat
-    public init(_ size: CGFloat, _ weight: Int = 400, _ tracking: CGFloat = 0) {
+    let baseline: CGFloat
+    public init(
+        _ size: CGFloat, _ weight: Int = 400, _ tracking: CGFloat = 0, baseline: CGFloat = 0
+    ) {
         self.size = size
         self.weight = weight
         self.tracking = tracking
+        self.baseline = baseline
     }
-    public static let title = Self(33.6, 670, -0.94), body = Self(16.88),
+    public static let title = Self(33.6, 690, -0.94, baseline: -1.25), body = Self(16.88),
         action = Self(15.63, 660, -0.2), guide = Self(19.54, 590, -0.39), hands = Self(17.8, 520)
 }
 
@@ -58,7 +62,7 @@ public struct TypeStyle: Sendable {
             c.textMatrix = .identity
             c.translateBy(
                 x: left ? x : x - w / 2,
-                y: round((y + (font.ascender + font.descender) / 2) * 2) / 2)
+                y: round((y + style.baseline + (font.ascender + font.descender) / 2) * 2) / 2)
             c.scaleBy(x: 1, y: -1)
             c.textPosition = .zero
             CTLineDraw(line, c)
@@ -170,7 +174,7 @@ public struct TypeStyle: Sendable {
             }
         }
         box(
-            r, 12, selected ? Paint.rgb(0x9fb7cb, 0.25) : Paint.rgb(0x0e2435, 0.5),
+            r, 12, selected ? Paint.rgb(0x9fbacd, 64.0 / 255) : Paint.rgb(0x0e2435, 128.0 / 255),
             selected && radio ? .white : Paint.keyBorder, selected && radio ? 1.88 : 1)
     }
     public static func row(
@@ -181,7 +185,7 @@ public struct TypeStyle: Sendable {
             frost(r, selected: selected, radio: radio, backdrop: nil)
             let x = r.minX + (radio ? 13.3 : 10.9)
             let y = r.midY
-            image(icon, .init(x: x, y: y - 15.65, width: 31.3, height: 31.3))
+            image(icon, .init(x: x, y: y - 15.5, width: 31, height: 31))
             let top = y - (radio ? CGFloat(detail.count) * 9.1 : 8)
             text(
                 name, radio ? .init(15.63, 640) : .init(14.85, 620), x + (radio ? 43.8 : 42.2), top,
@@ -189,20 +193,30 @@ public struct TypeStyle: Sendable {
             for (i, line) in detail.enumerated() {
                 text(
                     line, .init(radio ? 13.13 : 12.2), x + (radio ? 43.8 : 42.2),
-                    top + (radio ? 19 : 17) + Double(i) * 17.7,
+                    top + (radio ? 20.5 : 18) + Double(i) * 17.7,
                     .white.withAlphaComponent(radio ? 0.96 : 0.75), left: true)
             }
             guard available else { return }
             let cx = r.maxX - (radio ? 23 : 21.5)
+            let radius: CGFloat = radio ? 10 : 10.55
+            let ink = Paint.rgb(0x0e2233)
             box(
-                .init(x: cx - 10, y: y - 10, width: 20, height: 20), 10, selected ? .white : .clear,
-                Paint.detail, 1.5)
+                .init(x: cx - radius, y: y - radius, width: 2 * radius, height: 2 * radius), radius,
+                selected ? .white : .clear,
+                selected ? .clear : Paint.detail, 1.5)
             if selected {
                 if radio {
-                    box(.init(x: cx - 4, y: y - 4, width: 8, height: 8), 4, Paint.guide)
+                    box(.init(x: cx - 4, y: y - 4, width: 8, height: 8), 4, ink)
                 } else {
-                    Coast.symbol("checkmark", color: Paint.guide).draw(
-                        in: .init(x: cx - 7, y: y - 7, width: 14, height: 14))
+                    let tick = NSBezierPath()
+                    tick.move(to: CGPoint(x: cx - 3.65, y: y + 0.52))
+                    tick.line(to: CGPoint(x: cx - 1.04, y: y + 3.125))
+                    tick.line(to: CGPoint(x: cx + 3.65, y: y - 2.6))
+                    tick.lineWidth = 1.875
+                    tick.lineCapStyle = .round
+                    tick.lineJoinStyle = .round
+                    ink.setStroke()
+                    tick.stroke()
                 }
             }
         }

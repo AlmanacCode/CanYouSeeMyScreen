@@ -21,7 +21,7 @@ no grants. Its practice agent is Codex.
 The highest-error 400 × 140 pixel region from **each state over 3%** is
 shown at 2×, alongside absolute channel error multiplied by four.
 See [first eight](worst-1.png), [next eight](worst-2.png) and
-[last seven](worst-3.png). The gallery includes the whole replay region.
+[last four](worst-3.png). The gallery includes the whole replay region.
 
 The two replay sheets intentionally use the recorded lesson clips, OS pointer,
 audio peaks and square buttons. Chrome shows an invented desktop, circular
@@ -29,11 +29,22 @@ control and simulated audio. The [terminal harness](takes.py) encodes native
 lesson frames with synthesized speech and a known pointer track. These files
 do not establish capture correctness or microphone timing.
 
-I would sign off the 3% comparison for microphone, refused, tryStop, bridge, all
-five Juniper drawing steps, hands locked and hands stopped. The other
-23 states exceed it. They include differences in the coast silhouette,
-key outlines, shadow softness, row detail, text metrics and player content.
-The crops do not support attributing all differences to subpixel text.
+[Detail comparison](details.png) shows Chrome, the preceding build and the
+current build at 2×. All seven crops improved. To regenerate, supply a folder
+of the previous native renders to `details.py`. The lighthouse windows stay
+lit and the intermittent yellow pixels along the tower and cliff are gone.
+The selected agent tick now follows the original SVG path in a filled white
+disc. The previous sheet already had the white disc, with a thinner system
+glyph inside it. The transcription title uses a slightly heavier Core Text
+weight and a higher baseline to match Chrome.
+
+The frosted rows use a rounded mask. Dimmed rows blend the sharp and blurred
+landscape equally. Across the unavailable-agent region at 2×, the proportion
+of pixels beyond eight levels fell from 10.92% to 9.16%. Removing blur entirely
+increased that proportion to 11.18%. Some differences remain in the type,
+the edges of the logos, shadow falloff and cliff silhouette. Twenty states
+still exceed 3% including the two replay states. All seven [sampled points](samples.md)
+match in sRGB. This is a sample, not a claim of exact colour everywhere.
 
 ## Shared player and keys
 
@@ -62,16 +73,66 @@ settled state. The lesson sheets show input milestones.
 - [Hands-free](motion-step11.jpg), [lock and stop](motion-lesson2.jpg), [login](motion-step12.jpg), [finish](motion-step13.jpg), [lamp](motion-ready.jpg), [Metal flight](motion-flight.jpg)
 
 
+## Flight geometry
+
+The [corner](motion-corner.jpg) and [external](motion-external.jpg) sheets
+use 40 ms increments from 0 through 320 ms. The proof moved real AppKit
+windows programmatically and ran both flights. The pictures come from
+the same Metal kernel rendered offscreen on a neutral background. They
+do not capture the desktop. Coordinates below are global AppKit points.
+
+|Display|Window origin|Destination|
+|---|---|---|
+|Built-in 1512 × 982|(36, 54)|(756, 982) at the notch|
+|External 1920 × 1080 at (769, 982)|(805, 1036)|(1732, 2046.5) at the status item|
+
+The external proof uses a real test status item. When AppKit exposes its
+window on a different display the code projects its offset from the top
+right. The sheet cannot verify a different ordering of replicated menu items.
+Run `zsh design/native/setup/flight-proof.sh` with both displays attached.
+
 ## Live window
 
-[Presentation measurements](pacing.md) cover 20 complete passes of the
-main sequence in an installed signed build. [Raw data](presented.txt) include
-the three system loads for each run. The first pass missed 21 intervals
-at load 7.99. The other 19 missed 52 at loads 5.35–8.95. Flight accounted
-for 36 of those 52. Timing predates the last sky mask and shadow adjustments.
-The older timing text files counted callbacks only.
+[Presentation measurements](pacing.md) cover 20 passes of the main
+sequence in a verified copy of the signed development bundle. Each launch
+opens the window with scripted inputs and fixture movies. [Raw data](presented.txt)
+include the three load averages per run. Only positive Metal presentation
+timestamps count. The numbers exclude display intervals across state
+boundaries and do not verify the composited foreground or live capture.
 
-[Final signed launch measurements](launch-parallel.txt) measure process
+The final 20 launches missed **8 intervals in 20,031 presentations** at
+one-minute loads 2.71–4.67. The first run at load 4.67 missed one on
+Welcome (33.34 ms maximum gap), none on transcription or the first Juniper
+screen (16.67 ms each). Those three screens missed none in runs 2–20 at
+loads 2.71–4.14. System caches were warm. The series did not follow a reboot.
+
+Flight missed **2 intervals in 388 presentations** at loads 2.71–4.67.
+The two 33.34 ms gaps were in runs 3 and 8 at loads 3.52 and 3.00.
+Preparation added a median 75.2 ms before motion, range 62.4–92.3 ms at
+loads 2.71–4.67. The earlier pass used a different clock start and higher
+loads. The improvement is not a controlled estimate of a single change.
+
+The original implementation started the animation clock as it resized
+the window and attached the layer. In isolation, with no sky or blur, at
+load 17.03, the old flight presented 39, 72 and 89 ms after the request
+while callbacks arrived at 23, 39, 56 and 72 ms. The gap reproduced before
+any lesson code ran. The new layer presents a stationary snapshot first,
+then starts the clock. Command buffers schedule their own presentations.
+The [preparation table](pacing.md#snapshot-preparation) reports that wait
+separately. The last frame can still be pending at window dismissal.
+
+An [earlier 20-run series](presented-overlap.txt) overlapped gallery rendering
+and compilation, before the final rounded frost mask. It missed two intervals
+in 370 flight presentations at one-minute loads 3.63–17.46. On its first run
+at load 11.50, Welcome missed three intervals, voice missed none and Juniper
+missed one. The final series began after the gallery and tests completed.
+
+[Final signed launch measurements](launch-flight.txt) span process spawn
+through AppKit displayIfNeeded, using the same verified bundle copy as the
+timing run. All ten were under 200 ms. Median 160.2 ms and maximum 168.2 ms
+at load 3.38. This measures ordering the window, not visible scanout.
+
+[Earlier signed launch measurements](launch-parallel.txt) measure process
 spawn through AppKit displayIfNeeded. The first took 209.2 ms at load 6.72.
 All nine warm launches were under 200 ms, median 172.9 ms and maximum
 180.6 ms at load 6.42. The sky material map and Metal pipeline now start

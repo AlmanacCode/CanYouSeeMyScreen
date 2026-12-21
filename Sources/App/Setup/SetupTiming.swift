@@ -7,6 +7,7 @@ import Synchronization
 @MainActor final class SetupTiming: NSObject {
     let view: SetupView
     let flight: Flight
+    let services: any SetupServices
     var link: CADisplayLink?
     var start = 0.0
     let samples = Mutex<[String: [Double]]>([:])
@@ -25,6 +26,7 @@ import Synchronization
     ]
     var index = 0
     init(_ setup: SetupController) {
+        services = setup.services
         self.view = setup.view
         self.flight = setup.flight
         super.init()
@@ -122,21 +124,24 @@ import Synchronization
         let period = link!.duration
         link?.invalidate()
         flight.presented = collect("flight")
-        flight.fly(view.snapshot())
-        Task {
-            try? await Task.sleep(for: .seconds(Coast.flight + 0.2))
-            var load = [Double](repeating: 0, count: 3)
-            getloadavg(&load, 3)
-            let results = samples.withLock { $0 }
-            for label in sequence.map(\.rawValue) + ["flight"] {
-                let times = (results[label] ?? []).sorted()
-                let gaps = zip(times, times.dropFirst()).map { $1 - $0 }
-                let misses = gaps.reduce(0) { $0 + max(0, Int(($1 / period).rounded()) - 1) }
-                print(
-                    "present", label, times.count, period * 1000, (gaps.max() ?? 0) * 1000, misses,
-                    load[0], load[1], load[2])
+        flight.fly(view.snapshot(), menu: services.menuWindow) { [self] in
+            Task {
+                try? await Task.sleep(for: .seconds(0.2))
+                print("prepare", flight.preparation * 1000)
+                var load = [Double](repeating: 0, count: 3)
+                getloadavg(&load, 3)
+                let results = samples.withLock { $0 }
+                for label in sequence.map(\.rawValue) + ["flight"] {
+                    let times = (results[label] ?? []).sorted()
+                    let gaps = zip(times, times.dropFirst()).map { $1 - $0 }
+                    let misses = gaps.reduce(0) { $0 + max(0, Int(($1 / period).rounded()) - 1) }
+                    print(
+                        "present", label, times.count, period * 1000, (gaps.max() ?? 0) * 1000,
+                        misses,
+                        load[0], load[1], load[2])
+                }
+                NSApp.terminate(nil)
             }
-            NSApp.terminate(nil)
         }
     }
 }
