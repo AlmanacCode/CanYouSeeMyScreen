@@ -81,13 +81,18 @@ extension Desk {
             } else if !owner.coordinator.phase.live {
                 binding = true
                 owner.coordinator.shortcut.suspend()
+            } else {
+                notice = "Stop recording before changing the shortcut."
             }
         }
-        small(
-            binding
+        if binding || shortcutNote.isEmpty {
+            small(
+                binding
                 ? bindingHint ?? "Hold the keys together, then let go."
                 : "Hold to record. Press space while holding to go hands-free.", 239, 274)
-        if !shortcutNote.isEmpty && !binding { Canvas.label(shortcutNote, 255, 279, 12, 520, Paint.accent) }
+        } else {
+            Canvas.label(shortcutNote, 274, 239, Coast.detailSize, 520, Paint.accent)
+        }
         Canvas.label("App behavior", 255, 303, 14.88, 590)
         group(323, 128, 381)
         Canvas.label("Open at login", 272, 352)

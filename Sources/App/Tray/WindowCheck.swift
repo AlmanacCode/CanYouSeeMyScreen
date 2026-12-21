@@ -24,7 +24,7 @@ extension AppWindows {
             canvas.displayIfNeeded()
             canvas.focused = nil
             let controls = canvas.targets.indices.filter { !canvas.targets[$0].label.isEmpty }
-            let spoken = canvas.accessibilityChildren()?.compactMap { ($0 as? CanvasAction)?.accessibilityLabel() }
+            let spoken = canvas.accessibilityChildren()?.compactMap { ($0 as? AccessibleControl)?.accessibilityLabel() }
             guard !controls.isEmpty,
                 spoken == controls.filter({ !canvas.targets[$0].keyboardOnly }).map({ canvas.targets[$0].label })
             else { throw CocoaError(.featureUnsupported) }

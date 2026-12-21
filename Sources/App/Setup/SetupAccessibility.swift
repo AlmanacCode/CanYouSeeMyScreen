@@ -15,12 +15,12 @@ extension SetupView {
         case .minimize: return "Minimize"
         case .advance: return stage == .copied ? "Paste" : stage == .pasted ? "Send" : primary
         case .skip: return "Not now"
-        case .skill: return "See the skill"
+        case .skill: return showingSkill ? "Back" : "See the skill"
         case .voice(let flow):
             return flow
-                ? "Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac."
+                ? "Wispr Flow"
                 : "Apple Speech. Works offline on this Mac."
-        case .agent(let i): return Layout.agents[i]
+        case .agent(let i): return Layout.agents[i] + (failedAgents[i].map { ", " + $0 } ?? "")
         case .play: return "Play or pause"
         case .seek: return "Recording position"
         }
@@ -29,7 +29,7 @@ extension SetupView {
         if stage == .welcome { instructions.append("Everything stays on this Mac.") }
         if stage == .trySay { instructions.insert("Say Can you see my screen?", at: 0) }
         if stage == .juniperCircled { instructions.append("Say Make this button bigger") }
-        if stage == .agents {
+        if stage == .agents && !showingSkill {
             instructions.append(
                 "Install the command and skill so your agents can watch the recordings you paste.")
         }

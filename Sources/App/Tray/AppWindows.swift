@@ -24,6 +24,32 @@ import Transcription
     var clips = [Clip]()
     var devices = [(String, String)]()
     var installed = Set<Int>()
+    var connected = Set<Int>()
+    var changing = Set<Int>()
+    var connectionErrors = [Int: String]()
+
+    func refreshAgents() async {
+        (installed, connected) = await services.connections.state()
+        view.needsDisplay = true
+    }
+
+    func toggleAgent(_ index: Int) {
+        guard !fixture, changing.insert(index).inserted else { return }
+        let enable = !connected.contains(index)
+        connectionErrors[index] = nil
+        view.notice = ""
+        Task {
+            do {
+                try await services.connections.set(index, connected: enable)
+            } catch {
+                connectionErrors[index] = error.localizedDescription
+                if view.page == .connections { view.notice = error.localizedDescription }
+            }
+            await refreshAgents()
+            changing.remove(index)
+            view.needsDisplay = true
+        }
+    }
     var login = false, wispr = false
     var permission: Stage?
     var global: Any?, local: Any?
@@ -130,7 +156,7 @@ import Transcription
         permission = checkPermission()
         refresh()
         Task {
-            installed = await services.agents()
+            await refreshAgents()
             let result = await Task.detached {
                 let devices = AVCaptureDevice.DiscoverySession(
                     deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified

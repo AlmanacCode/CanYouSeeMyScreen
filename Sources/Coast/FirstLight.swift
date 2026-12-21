@@ -21,7 +21,7 @@ public struct SkyFrame: Equatable {
             case "screen": 0.13
             case "keys": 0.19
             case "voice": 0.246
-            case "agents": 0.30
+            case "agents", "skill": 0.30
             case "tryHold", "tryReplay": 0.36
             case "drawAsk", "juniperHold", "bridge": 0.42
             case "handsHold": 0.48
@@ -29,7 +29,8 @@ public struct SkyFrame: Equatable {
             case "ready": 0.604
             default: 0
             }
-        time = Float(clock)
+        // Only the stars and the sunlit water sample time in the shader.
+        time = altitude < 0.46 || altitude > 0.518 ? Float(clock) : 0
         func smooth(_ x: Double) -> Double {
             let v = min(1, max(0, x))
             return v * v * (3 - 2 * v)
@@ -58,7 +59,6 @@ public struct SkyFrame: Equatable {
 }
 
 @MainActor public final class FirstLight {
-    public static let shared = FirstLight()
     let queue: MTLCommandQueue
     let pipeline: MTLComputePipelineState
     let frost: MTLComputePipelineState
@@ -132,12 +132,12 @@ public struct SkyFrame: Equatable {
             } catch { fatalError("First Light: \(error)") }
         }
     }
-    private init() {
+    public init() {
         let resources = Self.prepared.withLock { cache in
-            let value = cache!
+            let value = cache
             cache = nil
             return value
-        }
+        } ?? Resources()
         queue = resources.queue
         pipeline = resources.pipeline
         frost = resources.frost

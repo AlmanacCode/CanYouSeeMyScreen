@@ -108,7 +108,7 @@ private final class TrayPanel: NSPanel {
         }
     }
 }
-final class TrayView: ActionCanvas {
+final class TrayView: ActionCanvas, NSViewToolTipOwner {
     weak var owner: AppWindows!
     var issue: Stage?
     var progress = 1.0 { didSet { needsDisplay = true } }
@@ -131,6 +131,13 @@ final class TrayView: ActionCanvas {
         } else {
             owner.tray.close()
         }
+    }
+    func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?
+    ) -> String {
+        guard let i = targets.firstIndex(where: { $0.frame.contains(point) }),
+            owner.clips.indices.contains(i) else { return "" }
+        return owner.clips[i].note
     }
     func actions() {
         targets = []
@@ -155,7 +162,7 @@ final class TrayView: ActionCanvas {
         for (i, clip) in owner.clips.prefix(3).enumerated() {
             hit(
                 .init(x: 11, y: cut.height + 8 + CGFloat(i) * 50, width: 322, height: 50),
-                "Copy " + clip.day + " " + clip.time + ", " + clip.length
+                "Copy " + clip.day + " " + clip.time + ", " + clip.length + clip.spokenNote
             ) { [unowned self] in owner.copy(clip) }
         }
         let y = size.height - (owner.clips.isEmpty ? 46 : 39)
@@ -164,6 +171,7 @@ final class TrayView: ActionCanvas {
     }
     override func draw(_ dirtyRect: NSRect) {
         actions()
+        removeAllToolTips()
         defer { ring() }
         let w = cut.width + (size.width - cut.width) * progress
         let h = cut.height + (size.height - cut.height) * progress
@@ -193,6 +201,12 @@ final class TrayView: ActionCanvas {
                 for (i, clip) in owner.clips.prefix(3).enumerated() {
                     let y = Double(i) * 50 + 13
                     owner.view.photo(clip, .init(x: 17, y: y, width: 67, height: 40))
+                    if !clip.note.isEmpty {
+                        Canvas.issueMark(at: .init(x: 63, y: y + 2))
+                        if progress == 1 {
+                            addToolTip(targets[i].frame, owner: self, userData: nil)
+                        }
+                    }
                     Canvas.label("Copy", 294, y + 20, 11.84, 400, Paint.metadata)
                     Canvas.label(clip.time, 95, y + 12, 13.44, 600, .white)
                     Canvas.label(clip.length, 95, y + 27.5, 11.84, 400, Paint.metadata)

@@ -4,17 +4,14 @@ import Transcription
 
 extension Desk {
     func checkShortcut() {
+        shortcutRead?.cancel()
         guard !owner.fixture, page == .general, WisprFlow.installed else {
             shortcutNote = ""
             return
         }
-        shortcutRead?.cancel()
         shortcutNote = ""
         let chord = owner.prefs.shortcut
-        let codes: [(CGEventFlags, UInt16)] = [
-            (.maskControl, 59), (.maskSecondaryFn, 63), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55),
-        ]
-        let modifiers = Set(codes.compactMap { chord.flags.contains($0.0) ? $0.1 : nil })
+        let modifiers = Set(Preferences.modifierKeys.compactMap { chord.flags.contains($0.flag) ? $0.code : nil })
         var keys = modifiers
         if let key = chord.key { keys.insert(key) }
         shortcutRead = Task {
@@ -28,7 +25,7 @@ extension Desk {
                             "lens": "opening Lens", "ptt": "dictation",
                         ][match.action] ?? "a Wispr Flow shortcut"
                     shortcutNote =
-                        "Wispr Flow uses these keys for " + action + ". Both will fire. Choose another shortcut."
+                        "Wispr Flow uses these keys for " + action + ". Choose another shortcut."
                 } else if !bindings.contains(where: { $0.keys == keys }),
                     !(chord.flags == Shortcut.standard.flags && chord.key == nil),
                     bindings.contains(where: {

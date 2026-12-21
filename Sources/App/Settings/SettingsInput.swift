@@ -88,13 +88,7 @@ extension Desk {
         Canvas.box(pad, 10, Paint.grid, Paint.divider)
         Canvas.group {
             NSBezierPath(rect: pad).addClip()
-            for i in 0..<36 {
-                for j in 0..<11 {
-                    Canvas.box(
-                        .init(x: 262 + Double(i) * 16, y: 258 + Double(j) * 16, width: 1.5, height: 1.5), 0.8,
-                        Paint.metadata.withAlphaComponent(0.16))
-                }
-            }
+            Canvas.drawingGrid()
             let c = Canvas.context
             c.setStrokeColor(ink.1.cgColor)
             c.setLineCap(.round)

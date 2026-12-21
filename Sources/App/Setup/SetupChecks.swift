@@ -17,7 +17,7 @@ extension SetupTiming {
             print(
                 "screen", Int(screen.frame.width), Int(screen.frame.height),
                 window.backingScaleFactor, window.screen == screen, view.stage.rawValue,
-                FirstLight.shared.layer.drawableSize)
+                view.firstLight.layer.drawableSize)
         }
         window.setFrameOrigin(initial)
         let suite = "setup-test-" + UUID().uuidString
@@ -60,6 +60,7 @@ extension SetupTiming {
                 view.keyDown(with: key(48, .shift))
                 ok = ok && view.focus == view.targets.last?.0
             }
+            view.focus = nil
             invoked = nil
             if stage == .copied {
                 _ = view.performKeyEquivalent(with: key(9, .command))

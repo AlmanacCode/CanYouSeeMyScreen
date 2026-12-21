@@ -115,6 +115,9 @@ extension Desk {
                 guard r.maxY + 25 > top, r.minY - 35 < 518 else { continue }
                 if let title { Canvas.label(title, r.minX, r.minY - 23, 17.6, 630) }
                 photo(clip, r)
+                if !clip.note.isEmpty {
+                    Canvas.issueMark(at: .init(x: r.maxX - 25, y: r.minY + 6))
+                }
                 Canvas.box(
                     CGRect(x: r.maxX - 43, y: r.maxY - 23, width: 38, height: 18), 4,
                     Paint.hardware.withAlphaComponent(0.8))
@@ -136,7 +139,7 @@ extension Desk {
                 hit(
                     r.intersection(CGRect(x: 0, y: top, width: 876, height: 518 - top)),
                     (selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play ") + clip.day + " "
-                        + clip.time + ", " + clip.length + ", " + String(clip.text.prefix(100)), clip: clip.url
+                        + clip.time + ", " + clip.length + ", " + String(clip.text.prefix(100)) + clip.spokenNote, clip: clip.url
                 ) { [unowned self] in
                     guard owner.retention.moving != clip.url else { return }
                     if selecting {

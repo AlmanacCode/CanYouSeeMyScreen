@@ -13,6 +13,7 @@ extension AppWindows {
                 path: "logo/app-icon-128.png"))
         windows.login = true
         windows.installed = Set(0..<4)
+        windows.connected = windows.installed
         let view = windows.view
         let tray = windows.tray.content
         let times = [992, 850, 701, -356, -436, -822, -4840, -5215]
@@ -29,18 +30,24 @@ extension AppWindows {
         }
         windows.clips = clips
         func shot(_ name: String, _ surface: NSView) throws {
-            let size = surface.bounds.size
-            let c = CGContext(
-                data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8,
-                bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            c.translateBy(x: 0, y: size.height * 2)
-            c.scaleBy(x: 2, y: -2)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-            surface.draw(surface.bounds)
-            NSGraphicsContext.restoreGraphicsState()
-            let data = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
+            let data = NSBitmapImageRep(cgImage: Canvas.snapshot(surface)).representation(using: .png, properties: [:])!
             try data.write(to: dir.appending(path: name + "-native.png"))
+        }
+        if let index = args.firstIndex(of: "--state"), args.indices.contains(index + 1) {
+            let state = args[index + 1]
+            switch state {
+            case "conflict":
+                view.navigate(.general)
+                view.shortcutNote = "Wispr Flow uses these keys for opening Lens. Choose another shortcut."
+            case "interrupted":
+                view.navigate(.library)
+                var clip = clips[0]
+                clip.note = "Your Mac went to sleep. Transcript incomplete. Apple Speech transcribed this recording because Wispr Flow wasn’t running."
+                view.detail = clip
+            default: throw CocoaError(.featureUnsupported)
+            }
+            try shot(state, view)
+            return true
         }
         for page in Desk.Page.allCases {
             view.navigate(page)
@@ -62,7 +69,7 @@ extension AppWindows {
         view.chosen = [clips[0].url]
         try shot("selection", view)
         view.navigate(.general)
-        view.shortcutNote = "Wispr Flow uses these keys for opening Lens. Both will fire. Choose another shortcut."
+        view.shortcutNote = "Wispr Flow uses these keys for opening Lens. Choose another shortcut."
         try shot("conflict", view)
         view.navigate(.storage)
         view.confirmation = clips

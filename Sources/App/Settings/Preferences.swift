@@ -59,12 +59,12 @@ import Shortcut
         if shortcut.key != nil { keys.append(defaults.dictionary(forKey: "chord")?["label"] as? String ?? "") }
         return keys
     }
+    static let modifierKeys: [(flag: CGEventFlags, code: UInt16, label: String)] = [
+        (.maskSecondaryFn, 63, "fn"), (.maskControl, 59, "control"), (.maskAlternate, 58, "option"),
+        (.maskShift, 56, "shift"), (.maskCommand, 55, "command"),
+    ]
     static func labels(_ flags: CGEventFlags) -> [String] {
-        let names: [(CGEventFlags, String)] = [
-            (.maskSecondaryFn, "fn"), (.maskControl, "control"), (.maskAlternate, "option"), (.maskShift, "shift"),
-            (.maskCommand, "command"),
-        ]
-        return names.compactMap { flags.contains($0.0) ? $0.1 : nil }
+        modifierKeys.compactMap { flags.contains($0.flag) ? $0.label : nil }
     }
 }
 

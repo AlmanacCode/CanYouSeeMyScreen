@@ -1,3 +1,4 @@
+import Coast
 import Foundation
 import Recording
 
@@ -7,11 +8,10 @@ struct Clip: Sendable {
     let duration: Double
     let text: String
     let bytes: Int
-    var movie: URL { url.appending(path: "recording.mp4") }
-    var length: String {
-        let s = Int(duration.rounded())
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
+    var movie: URL { url.appending(path: RecordingFile.movie.rawValue) }
+    var length: String { Coast.clock(duration.rounded()) }
+    var note = ""
+    var spokenNote: String { note.isEmpty ? "" : ". " + note }
     var size: String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
     var time: String {
         date.formatted(date: .omitted, time: .shortened)
@@ -50,19 +50,37 @@ actor Archive {
             guard values.isSymbolicLink == false else { throw Failure.unsafe }
             return try decoder.decode(T.self, from: Data(contentsOf: file))
         }
-        let manifest: Manifest = try load("manifest.json")
-        struct Summary: Decodable { let text: String }
-        let transcript: Summary = try load("transcript.json")
+        let manifest: Manifest = try load(RecordingFile.manifest.rawValue)
+        struct Summary: Decodable {
+            let text: String
+            let partial: Bool?
+            let issue: String?
+        }
+        let transcript: Summary = try load(RecordingFile.transcript.rawValue)
         guard (0...Double(Int32.max)).contains(manifest.duration) else { throw Failure.changed }
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .isSymbolicLinkKey]
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isSymbolicLinkKey, .isDirectoryKey]
         let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
         let bytes = try files.reduce(0) { sum, file in
             let values = try file.resourceValues(forKeys: keys)
-            guard values.isSymbolicLink != true else { throw Failure.unsafe }
+            guard values.isSymbolicLink == false else { throw Failure.unsafe }
+            if values.isDirectory == true {
+                let directory = RecordingFile(rawValue: file.lastPathComponent)
+                guard directory == .frames || directory == .cache else { throw Failure.unsafe }
+                let children = try FileManager.default.contentsOfDirectory(
+                    at: file, includingPropertiesForKeys: Array(keys))
+                return try children.reduce(sum) { total, child in
+                    let entry = try child.resourceValues(forKeys: keys)
+                    guard entry.isSymbolicLink == false, entry.isDirectory == false else { throw Failure.unsafe }
+                    return total + (entry.fileSize ?? 0)
+                }
+            }
             return sum + (values.fileSize ?? 0)
         }
+        let incomplete = manifest.partial == true || transcript.partial == true
+        let note = [manifest.interruption, incomplete ? "Transcript incomplete." : nil, transcript.issue]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         return Clip(
-            url: url, date: manifest.date, duration: manifest.duration, text: transcript.text, bytes: bytes)
+            url: url, date: manifest.date, duration: manifest.duration, text: transcript.text, bytes: bytes, note: note)
     }
     func list() throws -> (clips: [Clip], failed: Int) {
         var clips = [Clip]()
@@ -78,13 +96,12 @@ actor Archive {
         guard clip.url.lastPathComponent.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(-[0-9]+)?/) != nil
         else { throw Failure.unsafe }
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: clip.url.path))
-        guard names.isSuperset(of: ["recording.mp4", "manifest.json", "events.json", "transcript.json"]),
-            names.isSubset(of: [
-                "recording.mp4", "manifest.json", "events.json", "transcript.json", "audio.wav", ".DS_Store",
-            ])
+        guard names.isSuperset(of: Library.required), names.isSubset(of: Library.known)
         else { throw Failure.unsafe }
         let current = try read(clip.url)
-        guard current.date == clip.date, current.bytes == clip.bytes, current.text == clip.text else {
+        guard current.date == clip.date, current.bytes == clip.bytes, current.text == clip.text,
+            current.note == clip.note
+        else {
             throw Failure.changed
         }
         var destination: NSURL?

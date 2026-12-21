@@ -4,7 +4,7 @@ import Coast
 import CoreImage
 import Shortcut
 
-final class Desk: ActionCanvas {
+final class Desk: ActionCanvas, NSViewToolTipOwner {
     enum Page: Int, CaseIterable { case general, recording, drawing, connections, storage, library }
     weak var owner: AppWindows!
     var page = Page.library
@@ -27,7 +27,7 @@ final class Desk: ActionCanvas {
     var chosen = Set<URL>()
     var selecting = false, largest = false
     var offset = 0.0, limit = 0.0
-    static let renderer = CIContext(options: [.workingColorSpace: NSNull()])
+    var blurTask: Task<Void, Never>?
     var blur: NSImage?
     var detail: Clip?
     var confirmation = [Clip]()
@@ -53,7 +53,7 @@ final class Desk: ActionCanvas {
         let p = convert(event.locationInWindow, from: nil)
         notice = ""
         focused = nil
-        targets.last { $0.0.contains(p) }?.1()
+        targets.last { !$0.keyboardOnly && $0.frame.contains(p) }?.run()
         needsDisplay = true
     }
     func button(
@@ -66,6 +66,12 @@ final class Desk: ActionCanvas {
     func navigate(_ next: Page) {
         dismiss()
         page = next
+        if next == .connections && !owner.fixture {
+            Task {
+                await owner.refreshAgents()
+                if page == .connections, let error = owner.connectionErrors.values.first { notice = error }
+            }
+        }
         offset = 0
         choosing(false)
         notice = ""
@@ -87,6 +93,10 @@ final class Desk: ActionCanvas {
         player?.removeFromSuperview()
         player = nil
         detail = nil
+        setAccessibilityHelp(nil)
+        removeAllToolTips()
+        blurTask?.cancel()
+        blurTask = nil
         blur = nil
         needsDisplay = true
     }
@@ -111,6 +121,11 @@ final class Desk: ActionCanvas {
             }
         }
         super.advance(backward: backward)
+    }
+    func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?
+    ) -> String {
+        detail?.note ?? ""
     }
     override func scrollWheel(with event: NSEvent) {
         guard page == .library, detail == nil, confirmation.isEmpty else { return }
@@ -154,6 +169,10 @@ final class Desk: ActionCanvas {
         }
         if !confirmation.isEmpty { confirm() }
         ring()
-        if !notice.isEmpty { Canvas.cap(notice, .init(x: 128, y: 470, width: 620, height: 36)) }
+        if !notice.isEmpty {
+            let rect = CGRect(x: 128, y: 470, width: 620, height: 36)
+            Canvas.box(rect, Coast.corner, Paint.control)
+            Canvas.notice(notice, in: rect, style: Layout.status)
+        }
     }
 }

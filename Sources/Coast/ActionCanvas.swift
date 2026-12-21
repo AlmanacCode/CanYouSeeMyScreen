@@ -1,49 +1,66 @@
 import AppKit
-import Coast
 
-/// Each drawn control has one action shared by pointer, keyboard and VoiceOver.
-@MainActor final class CanvasAction: NSAccessibilityElement {
-    private nonisolated let perform: @MainActor @Sendable (Bool) -> Void
-    init(_ perform: @escaping @MainActor @Sendable (Bool) -> Void) {
-        self.perform = perform
+@MainActor public final class AccessibleControl: NSAccessibilityElement {
+    nonisolated let invoke: @MainActor @Sendable (Double) -> Void
+    private nonisolated let onFocus: (@MainActor @Sendable () -> Void)?
+    public init(onFocus: (@MainActor @Sendable () -> Void)? = nil, _ action: @escaping @MainActor @Sendable (Double) -> Void) {
+        self.onFocus = onFocus
+        invoke = action
         super.init()
     }
-    override func accessibilityPerformPress() -> Bool {
-        Task { @MainActor [perform] in perform(true) }
+    public override func accessibilityPerformPress() -> Bool {
+        Task { @MainActor [invoke] in invoke(0) }
         return true
     }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { Task { @MainActor [perform] in perform(false) } }
+    public override func accessibilityPerformIncrement() -> Bool {
+        Task { @MainActor [invoke] in invoke(1) }
+        return true
+    }
+    public override func accessibilityPerformDecrement() -> Bool {
+        Task { @MainActor [invoke] in invoke(-1) }
+        return true
+    }
+    public override func setAccessibilityFocused(_ focused: Bool) {
+        if focused, let onFocus { Task { @MainActor in onFocus() } }
         super.setAccessibilityFocused(focused)
     }
 }
 
-class ActionCanvas: NSView {
-    typealias Target = (frame: CGRect, run: () -> Void, label: String, clip: URL?, keyboardOnly: Bool)
-    var targets = [Target]()
-    var focused: Int?
-    private var children = [Int: CanvasAction]()
-    override var acceptsFirstResponder: Bool { true }
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override init(frame: NSRect) {
+open class FocusCanvas: NSView {
+    public override var acceptsFirstResponder: Bool { true }
+    public override var isFlipped: Bool { true }
+
+    public func nextFocus<T: Equatable>(_ items: [T], after current: T?, backward: Bool) -> T? {
+        guard !items.isEmpty else { return nil }
+        let i = current.flatMap { items.firstIndex(of: $0) } ?? (backward ? 0 : -1)
+        return items[(i + (backward ? -1 : 1) + items.count) % items.count]
+    }
+}
+
+open class ActionCanvas: FocusCanvas {
+    public typealias Target = (frame: CGRect, run: () -> Void, label: String, clip: URL?, keyboardOnly: Bool)
+    public var targets = [Target]()
+    public var focused: Int?
+    private var children = [Int: AccessibleControl]()
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func hit(
+    public func hit(
         _ rect: CGRect, _ label: String, clip: URL? = nil, keyboardOnly: Bool = false, _ run: @escaping () -> Void
     ) {
         targets.append((rect, run, label, clip, keyboardOnly))
     }
-    func invoke(_ index: Int) {
+    public func invoke(_ index: Int) {
         guard targets.indices.contains(index) else { return }
         targets[index].run()
         needsDisplay = true
     }
-    func focus(_ index: Int) {
+    public func focus(_ index: Int) {
         guard targets.indices.contains(index), !targets[index].label.isEmpty else { return }
         window?.makeFirstResponder(self)
         focused = index
@@ -52,20 +69,17 @@ class ActionCanvas: NSView {
             NSAccessibility.post(element: child, notification: .focusedUIElementChanged)
         }
     }
-    func ring() {
+    public func ring() {
         guard let focused, targets.indices.contains(focused),
             window?.firstResponder === self, !targets[focused].label.isEmpty
         else { return }
         Canvas.box(targets[focused].frame.insetBy(dx: -2, dy: -2), Coast.corner + 2, .clear, Paint.accent, 2)
     }
-    func advance(backward: Bool) {
+    open func advance(backward: Bool) {
         let indices = targets.indices.filter { !targets[$0].label.isEmpty }
-        guard !indices.isEmpty else { return }
-        let step = backward ? -1 : 1
-        let position = focused.flatMap { indices.firstIndex(of: $0) } ?? (backward ? 0 : -1)
-        focus(indices[(position + step + indices.count) % indices.count])
+        if let next = nextFocus(indices, after: focused, backward: backward) { focus(next) }
     }
-    func handleKey(_ event: NSEvent) -> Bool {
+    open func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         else { return false }
         if event.keyCode == 48 {
@@ -78,19 +92,21 @@ class ActionCanvas: NSView {
         }
         return false
     }
-    private func accessible(_ index: Int) -> CanvasAction? {
+    private func accessible(_ index: Int) -> AccessibleControl? {
         guard let window, targets.indices.contains(index), !targets[index].keyboardOnly,
             !targets[index].label.isEmpty
         else { return nil }
         let label = targets[index].label
-        let child: CanvasAction
+        let child: AccessibleControl
         if let cached = children[index], cached.accessibilityLabel() == label {
             child = cached
         } else {
-            child = CanvasAction { [weak self] press in
-                // A redraw can replace a button while an accessibility action is queued.
+            child = AccessibleControl(onFocus: { [weak self] in
                 guard let self, targets.indices.contains(index), targets[index].label == label else { return }
-                if press { invoke(index) } else if focused != index { focus(index) }
+                if focused != index { focus(index) }
+            }) { [weak self] _ in
+                guard let self, targets.indices.contains(index), targets[index].label == label else { return }
+                invoke(index)
             }
             children[index] = child
         }
@@ -100,7 +116,7 @@ class ActionCanvas: NSView {
         child.setAccessibilityFrame(window.convertToScreen(convert(targets[index].frame, to: nil)))
         return child
     }
-    override func accessibilityChildren() -> [Any]? {
+    open override func accessibilityChildren() -> [Any]? {
         var elements: [Any] = targets.indices.compactMap { accessible($0) }
         elements.append(contentsOf: subviews.filter { !$0.isHidden })
         return elements

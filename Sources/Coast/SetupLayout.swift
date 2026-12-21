@@ -26,8 +26,8 @@ public enum Layout {
             x: i % 2 == 0 ? 165.6 : 403.3, y: 167.1 + Double(i / 2) * 55.7, width: 231.1,
             height: 49.1)
     }
-    public static let wispr = CGRect(x: 204.6, y: 189.8, width: 390.7, height: 79.6),
-        apple = CGRect(x: 204.6, y: 277.3, width: 390.7, height: 61.9)
+    public static let wispr = CGRect(x: 204.6, y: 198.65, width: 390.7, height: 61.9),
+        apple = CGRect(x: 204.6, y: 268.45, width: 390.7, height: 61.9)
     public static let example =
         "Make this button bigger.\nHere's my screen recording:\n~/Movies/CanYouSeeMyScreen/2026-12-20-0941/"
     public static func curve(_ t: Double, growing: Bool = false) -> Double {
@@ -187,12 +187,11 @@ extension Canvas {
         }
     }
     public static func transport(_ r: CGRect, paused: Bool, position: Double, duration: Double) {
-        func clock(_ t: Double) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
         box(.init(x: 225, y: r.midY - 11.75, width: 23.5, height: 23.5), Coast.corner, .white)
         Coast.symbol(paused ? "play.fill" : "pause.fill", color: Paint.guide).draw(
             in: .init(x: 230, y: r.midY - 7, width: 14, height: 14))
-        text(clock(position * duration), Layout.time, 261, r.midY)
-        text(clock(duration), Layout.time, 560, r.midY)
+        text(Coast.clock(position * duration), Layout.time, 261, r.midY)
+        text(Coast.clock(duration), Layout.time, 560, r.midY)
         for i in 0..<66 {
             let u = Double(i)
             let h = 23 * (0.15 + 0.85 * abs(sin(u * 1.73 + 0.4) * sin(u * 0.25 + 0.5)))

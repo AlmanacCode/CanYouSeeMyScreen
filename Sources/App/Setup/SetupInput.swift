@@ -42,6 +42,10 @@ extension SetupView {
         return super.performKeyEquivalent(with: event)
     }
     override func keyDown(with event: NSEvent) {
+        if showingSkill && [53, 36, 76].contains(event.keyCode) {
+            action?(.skill, 0)
+            return
+        }
         if stage.replay, [49, 123, 124].contains(event.keyCode), focus != .advance,
             let player = subviews.compactMap({ $0 as? RecordingPlayer }).first
         {
@@ -51,10 +55,7 @@ extension SetupView {
         guard !event.isARepeat else { return }
         switch event.keyCode {
         case 48:
-            guard !targets.isEmpty else { return }
-            let direction = event.modifierFlags.contains(.shift) ? -1 : 1
-            let i = targets.firstIndex { $0.0 == focus } ?? (direction > 0 ? -1 : 0)
-            focus = targets[(i + direction + targets.count) % targets.count].0
+            focus = nextFocus(targets.map(\.0), after: focus, backward: event.modifierFlags.contains(.shift))
             needsDisplay = true
         case 123, 124:
             if focus == .seek {
@@ -63,12 +64,13 @@ extension SetupView {
             }
         case 36, 76, 49:
             if stage == .copied { return }
-            if event.keyCode != 49 && targets.contains(where: { $0.0 == .advance }) {
-                action?(.advance, 0)
-                return
-            }
             if let focus {
-                action?(focus, 0)
+                if focus == .seek {
+                    action?(.seek, min(1, playerPosition + 0.05))
+                } else {
+                    action?(focus, 0)
+                    if case .voice = focus { self.focus = focus }
+                }
             } else if targets.contains(where: { $0.0 == .advance }) {
                 action?(.advance, 0)
             }

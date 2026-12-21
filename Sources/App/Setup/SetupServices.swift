@@ -1,5 +1,7 @@
+import AgentSetup
 import AVFoundation
 import AppKit
+import Coast
 import Recording
 import ServiceManagement
 import Shortcut
@@ -15,7 +17,7 @@ import Transcription
     func request(_ stage: Stage) async throws
     func choose(wispr: Bool)
     func agents() async -> Set<Int>
-    func connect(_ agents: [Int]) async throws
+    func connect(_ index: Int) async throws
     func login() async throws
     func recording() throws -> URL
     func start(
@@ -72,23 +74,12 @@ import Transcription
         else { throw CocoaError(.fileNoSuchFile) }
     }
     func choose(wispr: Bool) { Dictation.Choice.selected = wispr ? .wispr : .apple }
+    let connections = AgentConnections()
     func agents() async -> Set<Int> {
-        await Task.detached {
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            return Set(
-                [
-                    ".codex", ".claude", ".cursor", ".gemini", ".copilot", ".config/opencode",
-                    ".config/amp",
-                    ".codeium/windsurf",
-                ].enumerated().compactMap { i, path in
-                    FileManager.default.fileExists(atPath: home.appending(path: path).path)
-                        ? i : nil
-                })
-        }.value
+        await connections.state().installed
     }
-    func connect(_ agents: [Int]) async throws {
-        // AgentSetup has no installer yet. Only an explicit skip can proceed.
-        guard agents.isEmpty else { throw CocoaError(.featureUnsupported) }
+    func connect(_ index: Int) async throws {
+        try await connections.set(index, connected: true)
     }
     func login() async throws {
         try await Task.detached {
@@ -129,10 +120,7 @@ import Transcription
             original.onInput?(input)
             if input.type == .leftMouseDragged || input.type == .mouseMoved {
                 DispatchQueue.main.async {
-                    pointer(
-                        CGPoint(
-                            x: input.location.x,
-                            y: CGDisplayBounds(CGMainDisplayID()).height - input.location.y))
+                    pointer(Coast.screenPoint(input.location))
                 }
             }
         }
@@ -172,5 +160,22 @@ import Transcription
             name != ".."
         else { throw CocoaError(.fileReadUnknown) }
         return coordinator.root.appending(path: String(name))
+    }
+}
+
+// Serialize edits because agents can share the same CLI and skill directory.
+actor AgentConnections {
+    func state() -> (installed: Set<Int>, connected: Set<Int>) {
+        (Set(AgentSetup.present().map(\.rawValue)), Set(AgentSetup.connected().map(\.rawValue)))
+    }
+
+    func set(_ index: Int, connected: Bool) throws {
+        guard let agent = Agent(rawValue: index) else { throw CocoaError(.fileNoSuchFile) }
+        if connected {
+            let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/cysms")
+            try AgentSetup.connect([agent], cli: cli)
+        } else {
+            try AgentSetup.disconnect([agent])
+        }
     }
 }

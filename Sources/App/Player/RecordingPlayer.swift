@@ -58,6 +58,7 @@ import Coast
         player.replaceCurrentItem(with: AVPlayerItem(url: take.movie))
         needsLayout = true
         link = displayLink(target: self, selector: #selector(refreshPlayback))
+        link?.isPaused = !autoplay
         link?.add(to: .main, forMode: .common)
         if autoplay { player.play() }
         needsDisplay = true
@@ -77,9 +78,14 @@ import Coast
         if player.rate == 0 {
             if progress >= 0.999 { seek(0) }
             player.play()
+            link?.isPaused = false
         } else {
-            player.pause()
+            pause()
         }
+    }
+    func stepForward() {
+        guard let media else { return }
+        seek(progress + 1 / media.duration)
     }
     func seek(_ fraction: Double) {
         guard let media else { return }
@@ -92,10 +98,14 @@ import Coast
     }
     @objc private func refreshPlayback() {
         guard let media else { return }
-        let t = player.currentTime().seconds
-        guard t.isFinite else { return }
         let changed = paused != (player.rate == 0)
         paused = player.rate == 0
+        if paused { link?.isPaused = true }
+        let t = player.currentTime().seconds
+        guard t.isFinite else {
+            needsDisplay = changed || player.currentItem?.status == .failed
+            return
+        }
         if !dragging && (t / media.duration != progress || changed) {
             progress = t / media.duration
             updateCursor()
@@ -121,7 +131,7 @@ import Coast
     override func draw(_ dirtyRect: NSRect) {
         guard let media else { return }
         if player.currentItem?.status == .failed {
-            Canvas.text("Couldn’t play the recording.", Layout.label, bar.midX, bar.midY)
+            Canvas.text("Reopen the recording to try again.", Layout.label, bar.midX, bar.midY)
             return
         }
         controls(media, progress, paused)
@@ -189,10 +199,16 @@ import Coast
 }
 
 extension RecordingPlayer {
-    func pause() { player.pause() }
+    func pause() {
+        player.pause()
+        paused = true
+        link?.isPaused = true
+        updateAccessibility()
+        needsDisplay = true
+    }
     func occluded(_ hidden: Bool) {
         if hidden { pause() }
-        link?.isPaused = hidden
+        link?.isPaused = hidden || paused
     }
     override func accessibilityChildren() -> [Any]? {
         guard let window else { return [] }
@@ -215,7 +231,7 @@ extension RecordingPlayer {
         position.setAccessibilityMaxValue(duration)
         position.setAccessibilityValue(progress * duration)
         position.setAccessibilityValueDescription(
-            Self.clock(progress * duration) + " of " + Self.clock(duration))
+            Coast.clock(progress * duration) + " of " + Coast.clock(duration))
     }
 }
 extension RecordingPlayer { func muteForTest() { player.isMuted = true } }

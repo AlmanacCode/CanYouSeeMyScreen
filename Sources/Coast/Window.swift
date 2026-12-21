@@ -107,7 +107,6 @@ public struct TypeStyle: Sendable {
             hints: nil)
     }
     static let cache = NSCache<NSString, NSImage>()
-    public static func backdrop(_ name: String) { FirstLight.shared.draw(SkyFrame(name)) }
     public static func progress(_ step: Int, total: Int = 10) {
         guard step > 0 else { return }
         let width: CGFloat = step < 10 ? 43 : 51.5

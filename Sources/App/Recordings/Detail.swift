@@ -12,6 +12,10 @@ extension Desk {
     func play(_ clip: Clip) {
         focused = nil
         detail = clip
+        if !clip.note.isEmpty {
+            setAccessibilityHelp(clip.note)
+            addToolTip(.init(x: 497, y: 245, width: 275, height: 105), owner: self, userData: nil)
+        }
         animate(0.30)
         let movie = RecordingPlayer(frame: .init(x: 104, y: 135, width: 372, height: 248), transport: .plain)
         player = movie
@@ -34,28 +38,22 @@ extension Desk {
     func sheet(_ clip: Clip) {
         targets = []
         hit(bounds, "") { [unowned self] in dismiss() }
-        if blur == nil {
-            let c = CGContext(
-                data: nil, width: 876, height: 518, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            c.translateBy(x: 0, y: 518)
-            c.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-            Canvas.box(bounds, 15, Paint.window)
-            let buttons = targets
-            library()
-            targets = buttons
-            NSGraphicsContext.restoreGraphicsState()
-            if let cg = c.makeImage() {
-                let background = CIImage(cgImage: cg).clampedToExtent().applyingGaussianBlur(sigma: 10)
-                if let image = Self.renderer.createCGImage(background, from: bounds) {
-                    blur = NSImage(cgImage: image, size: bounds.size)
-                }
+        if blurTask == nil {
+            let image = Canvas.snapshot(bounds, scale: 1) {
+                Canvas.box(bounds, 15, Paint.window)
+                let buttons = targets
+                library()
+                targets = buttons
+            }
+            blurTask = Task { [weak self] in
+                guard !Task.isCancelled, let result = await Backdrop.shared.blur(image),
+                    !Task.isCancelled, let self else { return }
+                blur = NSImage(cgImage: result, size: bounds.size)
+                needsDisplay = true
             }
         }
         blur?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        Canvas.box(bounds, 15, NSColor(srgbRed: 8 / 255, green: 8 / 255, blue: 10 / 255, alpha: 0.62))
+        Canvas.box(bounds, 15, Paint.dimmer)
         let r = CGRect(x: 88, y: 119, width: 701, height: 280)
         hit(r, "") {}
         Canvas.group {
@@ -88,7 +86,7 @@ extension Desk {
                     [weak movie] in movie?.toggle()
                 }
                 hit(.init(x: 159, y: 358, width: 282, height: 25), "Seek", keyboardOnly: true) { [weak movie] in
-                    movie?.toggle()
+                    movie?.stepForward()
                 }
             }
             Canvas.label(clip.day, 497, 149, 16.8, 660)
@@ -98,7 +96,7 @@ extension Desk {
                 .font: Coast.font(16.8, 440), .foregroundColor: Paint.label,
             ]
             let height = min(
-                69,
+                clip.note.isEmpty ? 69 : 39,
                 ceil(
                     (text as NSString).boundingRect(
                         with: .init(width: 275, height: 70), options: .usesLineFragmentOrigin, attributes: attrs
@@ -110,9 +108,16 @@ extension Desk {
             Canvas.label(
                 "~/Movies/CanYouSeeMyScreen/" + clip.url.lastPathComponent + "/", 497, y, 11.2, 450,
                 Paint.folderPath)
-            Canvas.label(
-                "A folder with the video, audio and transcript.", 497, y + 32, 11.84, 430, Paint.folderNote)
-            Canvas.label("Delete removes all of it.", 497, y + 48, 11.84, 430, Paint.folderNote)
+            if clip.note.isEmpty {
+                Canvas.label(
+                    "A folder with the video, audio and transcript.", 497, y + 32, 11.84, 430, Paint.folderNote)
+                Canvas.label("Delete removes all of it.", 497, y + 48, 11.84, 430, Paint.folderNote)
+            } else {
+                (clip.note as NSString).draw(
+                    with: .init(x: 497, y: y + 14, width: 275, height: 332 - y),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: [.font: Coast.font(Coast.detailSize, 450), .foregroundColor: Paint.accent])
+            }
             Canvas.appIcon(.close, in: .init(x: 761, y: 132, width: 14, height: 14), color: Paint.label)
             hit(.init(x: 754, y: 126, width: 28, height: 27), "Close player") { [unowned self] in dismiss() }
             let copyRect = CGRect(x: 497, y: 356, width: 54, height: 27)
@@ -127,6 +132,10 @@ extension Desk {
         }
     }
     func ask(_ items: [Clip]) {
+        guard !items.isEmpty else {
+            notice = page == .storage ? "There are no recordings to delete." : "Select a recording to delete."
+            return
+        }
         focused = nil
         confirmation = items
         (player as? RecordingPlayer)?.pause()
@@ -142,10 +151,10 @@ extension Desk {
         if page == .storage {
             let y = 441.0
             Canvas.label("Delete all \(confirmation.count) recordings?", 255, y, 13.5, 440, Paint.secondary)
-            button("Delete", .init(x: 403, y: y - 14, width: 54, height: 28), Paint.destructive) {
+            button("Delete", .init(x: 475, y: y - 14, width: 54, height: 28), Paint.destructive) {
                 [unowned self] in deleteConfirmed()
             }
-            button("Cancel", .init(x: 461, y: y - 14, width: 57, height: 28)) { [unowned self] in confirmation = []
+            button("Cancel", .init(x: 537, y: y - 14, width: 57, height: 28)) { [unowned self] in confirmation = []
             }
             return
         }
@@ -175,5 +184,16 @@ extension Desk {
                 notice = "Couldn’t delete every recording. Check the remaining folders in Finder."
             }
         }
+    }
+}
+
+private actor Backdrop {
+    static let shared = Backdrop()
+    private lazy var renderer = CIContext(options: [.workingColorSpace: NSNull()])
+
+    func blur(_ image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 10)
+        return renderer.createCGImage(output, from: input.extent)
     }
 }

@@ -1,3 +1,4 @@
+import Coast
 import Foundation
 import Testing
 
@@ -90,4 +91,10 @@ import Testing
   flow.shortcut(.up, at: 2)
   #expect(flow.published() == nil)
   #expect(flow.stage == .juniperHold)
+}
+
+@Test func staticSkyIgnoresClockTicks() {
+    #expect(SkyFrame("handsHold", clock: 1) == SkyFrame("handsHold", clock: 2))
+    #expect(SkyFrame("welcome", clock: 1) != SkyFrame("welcome", clock: 2))
+    #expect(SkyFrame("ready", clock: 1) != SkyFrame("ready", clock: 2))
 }

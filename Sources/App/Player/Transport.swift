@@ -20,7 +20,7 @@ extension RecordingPlayer {
                     controlHeight: 16, glyphX: 0, glyphSize: 12.16, playWidth: 20.66,
                     elapsed: 33.87, duration: 13.21, leading: 55.58, trailing: 34.92,
                     trackHeight: 3.64, time: TypeStyle(12.16),
-                    text: NSColor(srgbRed: 180 / 255, green: 180 / 255, blue: 186 / 255, alpha: 1))
+                    text: Paint.playerText)
             }
         }
     }
@@ -60,10 +60,10 @@ extension RecordingPlayer {
         let y = bar.midY
         let glyph = metrics.glyph(in: bounds)
         Canvas.text(
-            Self.clock(position * media.duration), metrics.time, bar.minX + metrics.elapsed, y,
+            Coast.clock(position * media.duration), metrics.time, bar.minX + metrics.elapsed, y,
             metrics.text)
         Canvas.text(
-            Self.clock(media.duration), metrics.time, bar.maxX - metrics.duration, y, metrics.text)
+            Coast.clock(media.duration), metrics.time, bar.maxX - metrics.duration, y, metrics.text)
         switch transport {
         case .waveform:
             Canvas.box(glyph.insetBy(dx: -6, dy: -6), Coast.corner, Paint.key, Paint.keyBorder)
@@ -99,13 +99,10 @@ extension RecordingPlayer {
                 x: seekBounds.minX, y: y - radius, width: seekBounds.width,
                 height: metrics.trackHeight)
             Canvas.box(
-                track, radius, NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 62 / 255, alpha: 1)
+                track, radius, Paint.playerTrack
             )
             track.size.width *= position
             if track.width > 0 { Canvas.box(track, radius, Paint.label) }
         }
-    }
-    static func clock(_ seconds: Double) -> String {
-        String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
     }
 }

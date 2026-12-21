@@ -8,21 +8,11 @@ extension SetupView {
         let previous = renderSky
         renderSky = true
         defer { renderSky = previous }
-        let c = CGContext(
-            data: nil, width: Int(bounds.width * scale), height: Int(bounds.height * scale),
-            bitsPerComponent: 8,
-            bytesPerRow: 0, space: Paint.space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.translateBy(x: 0, y: bounds.height * scale)
-        c.scaleBy(x: scale, y: -scale)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-        draw(bounds)
-        NSGraphicsContext.restoreGraphicsState()
-        return c.makeImage()!
+        return Canvas.snapshot(self, scale: scale)
     }
     func stageFixture(_ state: Stage, time: Double) {
         fixture = true
+        agentScanComplete = true
         paint = Paint(choice: 0)
         elapsed = time
         flow = SetupFlow()
@@ -72,6 +62,7 @@ extension SetupView {
                     ?? ([Stage.trySay, .juniperCircled, .copied, .pasted].contains(state)
                         ? 0.4 : 10)
                 view.stageFixture(state, time: time)
+                view.showingSkill = state == .agents && args.contains("--skill")
                 if let i = args.firstIndex(of: "--from"), args.indices.contains(i + 1),
                     let from = Stage(rawValue: args[i + 1])
                 {

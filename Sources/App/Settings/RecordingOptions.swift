@@ -49,10 +49,9 @@ extension Desk {
                 owner.prefs.voice = i == 0 ? .wispr : .apple
             }
         }
-        small(
-            owner.fixture || owner.prefs.voice == .wispr
-                ? "Wispr transcribes your audio online. Your screen stays on this Mac."
-                : "Everything stays on this Mac.", 274)
+        if !owner.fixture && owner.prefs.voice == .apple {
+            small("Everything stays on this Mac.", 274)
+        }
         Canvas.label("Video", 255, 320, 14.88, 590)
         group(340, 122, 401)
         Canvas.label("Resolution", 272, 370)
@@ -106,17 +105,18 @@ extension Desk {
             let y = 145 + Double(i / 2) * 73.4
             Canvas.box(.init(x: x, y: y, width: 284, height: 64), 8, Paint.card)
             Canvas.image("agents" + String(i), .init(x: x + 12, y: y + 17, width: 30, height: 30))
-            Canvas.label(name, x + 52, y + 32, 14.8, 540)
-            if owner.installed.contains(i) {
+            let active = owner.connected.contains(i)
+            let failure = owner.connectionErrors[i]
+            let retry = active ? "Retry disconnecting." : "Retry connecting."
+            let status = owner.changing.contains(i) ? "Updating…" : failure == nil ? nil : retry
+            Canvas.label(name, x + 52, y + (status == nil ? 32 : 22), 14.8, 540)
+            if let status { Canvas.label(status, x + 52, y + 43, Coast.detailSize, 430, Paint.secondary) }
+            if owner.installed.contains(i) || active {
                 let r = CGRect(x: x + 240, y: y + 22, width: 33, height: 20)
-                Canvas.toggle(owner.fixture, r)
-                hit(r, "Connect " + name) { [unowned self] in
-                    Task {
-                        do { try await owner.services.connect([i]) } catch {
-                            notice =
-                                "Agent setup isn’t available in this build. Copy the recording from Recordings."
-                        }
-                    }
+                Canvas.toggle(active, r)
+                let label = (active ? "Disconnect " : "Connect ") + name
+                hit(r, label + ((failure ?? status).map { ", " + $0 } ?? "")) { [unowned self] in
+                    owner.toggleAgent(i)
                 }
             } else {
                 Canvas.label("Not installed", x + 208, y + 32, 11.6, 430, Paint.secondary)

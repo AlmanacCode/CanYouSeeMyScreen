@@ -11,7 +11,6 @@ import Shortcut
     lazy var replay = RecordingPlayer(frame: .zero)
     var link: CADisplayLink?
     var lastCheck = 0.0
-    var failedSpeech = false
     var entered = 0.0
     var swap: (Stage, Stage, Double)?
     var requesting = false
@@ -44,13 +43,13 @@ import Shortcut
             object: nil)
         entered = CACurrentMediaTime()
         NSApp.setActivationPolicy(.regular)
-        flight.card.layer?.addSublayer(FirstLight.shared.layer)
+        flight.card.layer?.addSublayer(view.firstLight.layer)
         flight.card.addSubview(view)
         window.makeKeyAndOrderFront(nil)
         view.scale = window.backingScaleFactor
         window.makeFirstResponder(view)
         NSApp.activate()
-        FirstLight.shared.present(view.sky, scale: window.backingScaleFactor)
+        rescale()
         window.displayIfNeeded()
         flight.warm()
         FirstLight.warmRows(scale: view.scale)
@@ -81,6 +80,7 @@ import Shortcut
             let found = await services.agents()
             view.flow.available = found
             view.flow.selected = found.sorted()
+            view.agentScanComplete = true
             view.needsDisplay = true
         }
     }
@@ -95,9 +95,11 @@ import Shortcut
     func move(_ next: Stage) {
         guard stage != next else { return }
         let from = stage
+        link?.preferredFrameRateRange = .default
         if !measuring { persist(interrupted ?? next) }
         if !recording { services.listen(view.reduced && next.waiting) }
         view.notice = nil
+        view.showingSkill = false
         view.focus = nil
         flight.window.makeFirstResponder(view)
         entered = CACurrentMediaTime()
@@ -176,28 +178,33 @@ import Shortcut
     @objc func rescale() {
         guard !flight.card.isHidden else { return }
         view.scale = flight.window.backingScaleFactor
-        previousSky = nil
         view.needsDisplay = true
-        FirstLight.shared.present(view.sky, scale: flight.window.backingScaleFactor)
+        let sky = view.sky
+        previousSky = sky
+        view.firstLight.present(sky, scale: view.scale)
     }
     func render(_ now: Double) {
-        let ambient = now - lastSkyTime > 1.0 / 12
+        let ambient = !view.reduced && now - lastSkyTime >= 1.0 / 12
         if ambient {
             view.clock = now
             lastSkyTime = now
         }
-        guard
-            ambient || swap != nil || view.rise < 1 || view.needsDisplay
-                || stage == .ready && view.elapsed < 2
-        else { return }
         let sky = view.sky
         guard sky != previousSky else { return }
         previousSky = sky
-        FirstLight.shared.present(sky, scale: flight.window.backingScaleFactor)
+        view.firstLight.present(sky, scale: flight.window.backingScaleFactor)
     }
     @objc func frame() {
         let now = CACurrentMediaTime()
-        defer { render(now) }
+        defer {
+            render(now)
+            let animating = swap != nil || view.rise < 1 || recording
+                || (!view.reduced && (view.elapsed < 2 || stage == .copied || stage == .pasted))
+            let rate: Float = animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
+            if link?.preferredFrameRateRange.preferred != rate {
+                link?.preferredFrameRateRange = .init(minimum: rate, maximum: rate, preferred: rate)
+            }
+        }
         if let (from, to, start) = swap {
             let t = now - start
             view.transition(from: from, to: to, time: t)
@@ -249,10 +256,14 @@ import Shortcut
         case .minimize: flight.window.miniaturize(nil)
         case .voice(let wispr): move(wispr ? .voice : .apple)
         case .agent(let i):
+            view.failedAgents[i] = nil
+            view.notice = view.failedAgents.values.first
             view.flow.choose(i)
             view.needsDisplay = true
         case .skill:
-            view.notice = "The skill isn’t included in this build. Deselect the agents to continue."
+            view.showingSkill.toggle()
+            if !view.showingSkill { view.notice = view.failedAgents.values.first }
+            view.focus = nil
             view.needsDisplay = true
         case .seek: replay.seek(progress)
         case .play: replay.toggle()
@@ -273,7 +284,16 @@ import Shortcut
                         return
                     case .voice, .apple: services.choose(wispr: stage == .voice)
                     case .agents:
-                        try await services.connect(view.flow.selected)
+                        view.failedAgents.removeAll()
+                        for index in view.flow.selected {
+                            do { try await services.connect(index) } catch {
+                                view.failedAgents[index] = error.localizedDescription
+                            }
+                        }
+                        guard view.failedAgents.isEmpty else {
+                            view.notice = view.flow.selected.compactMap { view.failedAgents[$0] }.first
+                            return
+                        }
                         try await startLessons()
                     case .tryReplay, .drawReplay: replay.pause()
                     case .login: try await services.login()
@@ -285,6 +305,8 @@ import Shortcut
                         UserDefaults.standard.set(true, forKey: "setupComplete")
                         flight.fly(view.snapshot(), menu: services.menuWindow) { [self] in
                             NSApp.setActivationPolicy(.accessory)
+                            view.firstLight.layer.removeFromSuperlayer()
+                            view.removeFromSuperview()
                             Canvas.releaseArtwork()
                             finished()
                         }
@@ -293,11 +315,8 @@ import Shortcut
                     }
                     advance()
                 } catch {
-                    if stage == .agents && view.flow.selected.isEmpty && !services.keys {
+                    if stage == .agents && !services.keys {
                         recoverShortcut()
-                    } else if stage == .agents && !view.flow.selected.isEmpty {
-                        view.notice =
-                            "The installer isn’t in this build. Deselect the agents to continue."
                     } else if stage == .login {
                         view.notice = "Allow the app in Login Items, then try again."
                     } else {

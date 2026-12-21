@@ -1,6 +1,9 @@
 import AppKit
 
 extension Paint {
+    public static let playerText = rgb(0xb4b4ba)
+    public static let playerTrack = rgb(0x3a3a3e)
+    public static let dimmer = rgb(0x08080a, 0.62)
     public static let folderPath = rgb(0x8e8e94), folderNote = rgb(0x8d9096)
     public static let selection = rgb(0x2f7df6)
     public static let window = rgb(0x1a1a1c), sidebar = rgb(0x202022), card = rgb(0x262628),
@@ -85,4 +88,82 @@ extension Canvas {
 extension Layout {
     public static func sheetScale(_ t: Double) -> Double { 0.95 + 0.05 * timing(t, 0.2, 1.2, 0.3, 1) }
     public static func traySlide(_ t: Double) -> Double { timing((t - 0.06) / 0.32, 0.2, 0.9, 0.3, 1) }
+}
+
+extension Canvas {
+    private static let dots: CGPath = {
+        let path = CGMutablePath()
+        for i in 0..<36 {
+            for j in 0..<11 {
+                path.addEllipse(in: .init(x: 262 + Double(i) * 16, y: 258 + Double(j) * 16, width: 1.5, height: 1.5))
+            }
+        }
+        return path.copy()!
+    }()
+
+    public static func drawingGrid() {
+        context.setFillColor(Paint.metadata.withAlphaComponent(0.16).cgColor)
+        context.addPath(dots)
+        context.fillPath()
+    }
+}
+
+extension Coast {
+    public static func screenPoint(_ quartz: CGPoint) -> CGPoint {
+        CGPoint(x: quartz.x, y: CGDisplayBounds(CGMainDisplayID()).height - quartz.y)
+    }
+
+    public nonisolated static func clock(_ seconds: Double) -> String {
+        String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+}
+
+extension Canvas {
+    public static func snapshot(_ view: NSView, scale: CGFloat = 2) -> CGImage {
+        snapshot(view.bounds, scale: scale) { view.draw(view.bounds) }
+    }
+
+    public static func snapshot(_ bounds: CGRect, scale: CGFloat, draw: () -> Void) -> CGImage {
+        let c = CGContext(
+            data: nil, width: Int(bounds.width * scale), height: Int(bounds.height * scale),
+            bitsPerComponent: 8,
+            bytesPerRow: 0, space: Paint.space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.translateBy(x: 0, y: bounds.height * scale)
+        c.scaleBy(x: scale, y: -scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
+        return c.makeImage()!
+    }
+}
+
+extension Canvas {
+    public static func issueMark(at point: CGPoint) {
+        let rect = CGRect(origin: point, size: .init(width: 19, height: 19))
+        box(rect, Coast.corner, Paint.hardware.withAlphaComponent(0.8))
+        icon("info.circle", rect.insetBy(dx: 3, dy: 3), Paint.accent)
+    }
+}
+
+extension Layout {
+    public static let status = TypeStyle(13.76, 540, -0.16)
+}
+
+extension Canvas {
+    public static func notice(_ message: String, in bounds: CGRect, style: TypeStyle) {
+        let width = (message as NSString).size(withAttributes: [.font: Coast.font(style.size, style.weight)]).width
+        if width <= bounds.width - Coast.unit {
+            text(message, style, bounds.midX, bounds.midY)
+        } else {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            (message as NSString).draw(
+                with: bounds.insetBy(dx: Coast.unit / 2, dy: 0),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: [.font: Coast.font(Coast.detailSize, 520), .foregroundColor: Paint.label,
+                             .paragraphStyle: paragraph])
+        }
+    }
 }

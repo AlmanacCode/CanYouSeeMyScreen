@@ -89,6 +89,20 @@ import Testing
                 transcript: .init(text: String(age), words: []),
                 events: .init(pointer: [], clicks: [], strokes: [])))
     }
+    let oldest = try #require(try await archive.list().clips.last)
+    for name in [RecordingFile.frames.rawValue, RecordingFile.cache.rawValue] {
+        try manager.createDirectory(at: oldest.url.appending(path: name), withIntermediateDirectories: false)
+    }
+    let link = oldest.url.appending(path: RecordingFile.frames.rawValue)
+    try manager.removeItem(at: link)
+    try manager.createSymbolicLink(at: link, withDestinationURL: root)
+    await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
+    try manager.removeItem(at: link)
+    try manager.createDirectory(at: link, withIntermediateDirectories: false)
+    let extra = oldest.url.appending(path: "keep.txt")
+    try Data().write(to: extra)
+    await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
+    try manager.removeItem(at: extra)
     let clips = try await archive.list().clips
     let playing = clips[1].url
     let selected = clips[2].url
@@ -101,4 +115,19 @@ import Testing
     #expect(try await archive.list().clips.map(\.url) == Array(clips.prefix(3)).map(\.url))
     // Remove only the fixture returned by Finder, after verifying its contents.
     if try Reader().read(item).transcript.text == "10" { try manager.removeItem(at: item) }
+}
+
+@Test func recordingNotesPreserveEveryReason() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) } }
+    let writer = try Writer(root: root)
+    try Data().write(to: writer.movie)
+    var manifest = Manifest(date: .now, duration: 4, width: 1, height: 1)
+    manifest.interruption = "Your Mac went to sleep."
+    manifest.partial = true
+    _ = try writer.publish(.init(
+        manifest: manifest, transcript: .init(text: "A", words: [], issue: "Wispr Flow was closed."),
+        events: .init(pointer: [], clicks: [], strokes: [])))
+    let clip = try #require(try await Archive(root: root).list().clips.first)
+    #expect(clip.note == "Your Mac went to sleep. Transcript incomplete. Wispr Flow was closed.")
 }

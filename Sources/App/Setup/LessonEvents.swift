@@ -17,7 +17,6 @@ extension SetupController {
         view.flow.shortcut(e, at: Double(time) / 1e9)
         if e == .down {
             recording = true
-            failedSpeech = false
             view.notice = nil
         }
         if e == .up || e == .cancel { recording = false }
@@ -44,18 +43,13 @@ extension SetupController {
     }
     func report(_ message: String) {
         if message.hasPrefix("transcription ") {
-            failedSpeech = true
-            view.notice = "No transcript. Check your transcription settings."
+            // Apple fallback also carries an issue. The published paste is the
+            // lesson's success signal, even when it contains only the video path.
+            view.notice = String(message.dropFirst("transcription ".count))
             view.needsDisplay = true
             return
         }
         if message == "copied", let next = view.flow.published() {
-            if failedSpeech && next == .copied {
-                view.flow.resetLesson()
-                view.notice = "No transcript. Check your transcription settings and try again."
-                view.needsDisplay = true
-                return
-            }
             if next.replay {
                 do {
                     let url = try services.recording()

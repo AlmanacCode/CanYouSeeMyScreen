@@ -115,7 +115,7 @@ import Synchronization
         }
         fixturePlayer?.update(view)
         view.needsDisplay = true
-        FirstLight.shared.present(
+        view.firstLight.present(
             view.sky, scale: flight.window.backingScaleFactor, report: collect(next.rawValue))
         guard dt >= duration else { return }
         index += 1

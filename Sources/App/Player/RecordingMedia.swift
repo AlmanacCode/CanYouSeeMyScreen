@@ -11,7 +11,7 @@ struct RecordingMedia: Sendable {
     static func read(_ folder: URL) async throws -> Self {
         try await Task.detached(priority: .userInitiated) {
             let take = try Reader().read(folder)
-            let movie = folder.appending(path: "recording.mp4")
+            let movie = folder.appending(path: RecordingFile.movie.rawValue)
             let asset = AVURLAsset(url: movie)
             let duration = try await asset.load(.duration).seconds
             guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }

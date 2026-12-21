@@ -1,3 +1,4 @@
+import AgentSetup
 import AppKit
 import Coast
 
@@ -8,11 +9,12 @@ enum Action: Hashable {
     case skill, play, seek, close, minimize
 }
 
-@MainActor final class SetupView: NSView {
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+@MainActor final class SetupView: FocusCanvas {
     // Remote accessibility clients retain identifiers across separate queries.
     var accessibleControls: [Action: AccessibleControl] = [:]
+    var showingSkill = false
+    var agentScanComplete = false
+    var failedAgents = [Int: String]()
     var flow = SetupFlow()
     var stage: Stage { flow.stage }
     var reduced = false
@@ -21,12 +23,13 @@ enum Action: Hashable {
     var lastSky: String?
     var targetSky: String?
     var rise = 1.0
+    lazy var firstLight = FirstLight()
     var renderSky = true
     var clock = 0.0
     var scale: CGFloat = 2
     var sky: SkyFrame {
         var result = SkyFrame(
-            stage.sky, clock: reduced ? 0 : clock,
+            showingSkill ? "skill" : stage.sky, clock: reduced ? 0 : clock,
             celebration: stage == .ready && !reduced ? elapsed : 10, available: flow.available)
         if let lastSky, let targetSky, rise < 1 {
             result.travel(from: lastSky, to: targetSky, fraction: rise)
@@ -53,7 +56,7 @@ enum Action: Hashable {
         primary = ""
         Canvas.group {
             NSBezierPath(roundedRect: bounds, xRadius: Coast.unit, yRadius: Coast.unit).addClip()
-            if renderSky { FirstLight.shared.draw(sky, scale: scale) }
+            if renderSky { firstLight.draw(sky, scale: scale) }
             if stage == .ready && !reduced { Canvas.celebration(elapsed) }
             Canvas.lights()
             if stage != .ready {
@@ -70,7 +73,7 @@ enum Action: Hashable {
             if !fixture { updateAccess() }
             if let notice {
                 Canvas.box(Layout.notice, Coast.corner, Paint.guide)
-                Canvas.text(notice, Layout.label, 400, 465)
+                Canvas.notice(notice, in: Layout.notice, style: Layout.label)
             }
         }
     }
@@ -87,6 +90,17 @@ enum Action: Hashable {
         targets.append((action, r))
     }
     func content() {
+        if stage == .agents && showingSkill {
+            spokenText("Recording skill", .title, 400, 59)
+            instructions.append(AgentSetup.skill)
+            Canvas.groupCard(.init(x: 58, y: 91, width: 684, height: 298))
+            (AgentSetup.skill as NSString).draw(
+                with: .init(x: 80, y: 105, width: 640, height: 274),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: Coast.font(Layout.time.size, 440), .foregroundColor: Paint.label])
+            button("Back", 406.7, action: .skill)
+            return
+        }
         switch stage {
         case .welcome:
             spokenText("Can you see my screen?", Layout.welcome, 400, 163.3)
@@ -102,7 +116,7 @@ enum Action: Hashable {
         case .screen:
             prompt(
                 "Allow screen recording",
-                ["This records your screen while you", "hold the shortcut and at no other time."])
+                ["Hold the shortcut to record your screen.", "Tap space to keep recording hands-free."])
         case .reopen:
             prompt(
                 "Reopen the app",
@@ -118,9 +132,7 @@ enum Action: Hashable {
             spokenText("Choose how to turn your voice into text.", .body, 400, 157.3)
             Canvas.row(
                 Layout.wispr, icon: "voice0", name: "Wispr Flow",
-                detail: [
-                    "Sends audio to Wispr for transcription. Your", "screen stays on this Mac.",
-                ],
+                detail: [],
                 selected: stage == .voice, radio: true)
             Canvas.row(
                 Layout.apple, icon: "voice1", name: "Apple Speech",
@@ -135,10 +147,22 @@ enum Action: Hashable {
             for (i, name) in Layout.agents.enumerated() {
                 let r = Layout.agent(i)
                 let found = flow.available.contains(i)
+                let status: String
+                if failedAgents[i] != nil {
+                    status = "Retry or uncheck"
+                } else if found {
+                    status = "Found"
+                } else {
+                    status = agentScanComplete ? "Not installed" : "Checking…"
+                }
                 Canvas.row(
-                    r, icon: "agents\(i)", name: name, detail: [found ? "Found" : "Not installed"],
+                    r, icon: "agents\(i)", name: name, detail: [status],
                     selected: flow.selected.contains(i), available: found)
                 if found { targets.append((.agent(i), r)) }
+            }
+            if !agentScanComplete {
+                spokenText("Checking installed agents…", Layout.label, 400, 429)
+                return
             }
             let n = flow.selected.count
             button(
