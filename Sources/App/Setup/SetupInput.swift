@@ -4,8 +4,6 @@ import Coast
 extension SetupView {
     func hit(_ e: NSEvent) -> Action? {
         let p = convert(e.locationInWindow, from: nil)
-        if p.y < 36 && p.x < 33 { return .close }
-        if p.y < 36 && p.x < 51 { return .minimize }
         return targets.first { $0.1.contains(p) }?.0
     }
     override func mouseDown(with event: NSEvent) {
@@ -27,6 +25,13 @@ extension SetupView {
         if let pressed, pressed == hit(event), pressed != .seek { action?(pressed, 0) }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if [123, 124].contains(event.keyCode), !event.isARepeat,
+            !(window?.firstResponder is NSTextView),
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        {
+            action?(event.keyCode == 123 ? .back : .forward, 0)
+            return true
+        }
         if event.modifierFlags.contains(.command), let key = event.charactersIgnoringModifiers,
             ["q", "w", "m"].contains(key)
         {
@@ -46,7 +51,7 @@ extension SetupView {
             action?(.skill, 0)
             return
         }
-        if stage.replay, [49, 123, 124].contains(event.keyCode), focus != .advance,
+        if stage.replay, event.keyCode == 49, focus != .advance,
             let player = subviews.compactMap({ $0 as? RecordingPlayer }).first
         {
             player.keyDown(with: event)
@@ -55,13 +60,11 @@ extension SetupView {
         guard !event.isARepeat else { return }
         switch event.keyCode {
         case 48:
-            focus = nextFocus(targets.map(\.0), after: focus, backward: event.modifierFlags.contains(.shift))
+            focus = nextFocus(
+                targets.map(\.0), after: focus, backward: event.modifierFlags.contains(.shift))
             needsDisplay = true
         case 123, 124:
-            if focus == .seek {
-                action?(
-                    .seek, min(1, max(0, playerPosition + (event.keyCode == 123 ? -0.05 : 0.05))))
-            }
+            action?(event.keyCode == 123 ? .back : .forward, 0)
         case 36, 76, 49:
             if stage == .copied { return }
             if let focus {

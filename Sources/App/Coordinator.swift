@@ -128,6 +128,7 @@ import Transcription
             }
             return
         }
+        let wasLocked = phase == .locked
         guard phase.accept(.shortcut(event)) else { return }
         switch event {
         case .down:
@@ -151,19 +152,20 @@ import Transcription
             indicator.show(.locked)
             shortcut.stopRegion = indicator.stopRegion
         case .up, .cancel:
-            transcribing = event == .up
+            let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cancelled: event == .cancel)
+            transcribing = ending == .save
             if transcribing { paste = RecordingPaste(clipboard) }
             shortcut.stopRegion = nil
             recorder.seal()
-            if event == .cancel { speech?.cancel() }
+            if ending != .save { speech?.cancel() }
             recorder.finishAudio { [audio] in audio?.finish() }
             pointer.stop()
-            indicator.show(event == .cancel ? .idle : .finishing)
+            indicator.show(ending == .save ? .finishing : .idle)
             let start = operation
             Task {
                 await start?.value
                 await switching?.value
-                await end(time, cancel: event == .cancel)
+                await end(time, ending: ending)
             }
         case .warm: break
         }
@@ -253,7 +255,7 @@ import Transcription
         }
     }
 
-    private func published(folder: URL, notice: String?, copiedToBoard: Bool) {
+    private func published(_ outcome: TakeReport, notice: String?, copiedToBoard: Bool) {
         _ = phase.accept(.published)
         indicator.show(.copied, notice: notice, savedOnly: !copiedToBoard)
         copied = Task {
@@ -261,7 +263,7 @@ import Transcription
             catch { return }
             if phase.accept(.reset) { indicator.show(.idle) }
         }
-        report?(.saved(folder: folder, copied: copiedToBoard))
+        report?(outcome)
     }
 
     private func clearTake() {
@@ -276,7 +278,8 @@ import Transcription
         transcribing = false
     }
 
-    private func end(_ time: UInt64, cancel: Bool) async {
+    private func end(_ time: UInt64, ending: TakeEnding) async {
+        let cancel = ending != .save
         var take = Take.recording
         var notice: String?
         do {
@@ -298,7 +301,7 @@ import Transcription
                 audio?.finish()
                 if let speech {
                     let result = await speech.value
-                    transcript = result.transcript
+                    transcript = result.resolved(audioEndedAt: capture.audioEndedAt)
                     timings = result.timings
                 }
                 let settings = recorder.settings
@@ -315,13 +318,9 @@ import Transcription
                 if let reason = transcript.issue {
                     NSLog("Transcription: %@", reason)
                 }
-                if flow != nil && transcript.engine == "apple-local" {
-                    notice = transcript.issue
-                    if transcript.partial == true { notice = (notice ?? "") + " Some audio is missing." }
-                }
-                else if manifest.interruption != nil { notice = "Interrupted" }
-                else if transcript.partial == true { notice = "Partial" }
-                else if transcript.engine == nil { notice = "No speech" }
+                if let problem = transcript.issue { notice = problem }
+                else if let interruption = manifest.interruption { notice = interruption }
+                else if transcript.partial == true { notice = "Some audio is missing — check your microphone." }
                 let data = Recording(manifest: manifest, transcript: transcript, events: trace.events)
                 identity = try Take.directoryID(pending.movie.deletingLastPathComponent())
                 return try await Task.detached { try pending.publish(data) }.value
@@ -339,7 +338,9 @@ import Transcription
             complete(folder: folder, identity: identity, result: result,
                      late: late.isEmpty ? nil : late.joined(separator: " "), shutdown: recorder.shutdown)
             clearTake()
-            published(folder: folder, notice: notice, copiedToBoard: clipboardFailure == nil)
+            let copiedToBoard = clipboardFailure == nil
+            let outcome = TakeReport.published(folder: folder, copied: copiedToBoard, transcript: transcript)
+            published(outcome, notice: notice, copiedToBoard: copiedToBoard)
             if let clipboardFailure, report == nil, !quitting { show(clipboardFailure) }
         } catch {
             speech?.cancel()
@@ -350,7 +351,7 @@ import Transcription
             _ = phase.accept(.reset)
             if cancel && error is CancellationError {
                 indicator.show(.idle)
-                report?(.cancelled)
+                report?(ending == .tooShort ? .tooShort : .cancelled)
                 return
             }
             if quitting {

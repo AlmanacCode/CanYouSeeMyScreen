@@ -124,18 +124,54 @@ to the destination display. See the [flight sheets](../../design/native/setup/RE
 and run `zsh design/native/setup/flight-proof.sh` to repeat on a Mac with both
 a notch and an external monitor.
 
+## Setup permissions and navigation
+
+The eleven counted steps include Microphone, Screen & System Audio
+Recording, direct capture and Accessibility in that order. Earlier grants
+display Already allowed and Next. A grant observed while waiting advances.
+The transcription step stays in place when Wispr is absent. Apple is then
+selected and the unavailable row is disabled.
+
+SetupPermission derives the first missing requirement from the checkpoint
+and current grants. ScreenProbe checks a separate process using the existing
+status command if the live screen switch still reads off. Only a discrepancy
+offers Reopen. The relaunch helper waits for the old process to exit.
+Direct access is remembered after a successful stream probe and cleared
+when screen access is observed off. There is no silent first capture to
+discover consent. [Second consent and recovery](../quirks/direct-screen-consent.md)
+explains why.
+
+The floating guide follows Settings using window metadata. Accessibility
+lookup runs off the main thread and only reads the focused pane. A
+transparent panel rings a single visible match and ignores clicks.
+The icon carries the running app's file URL. Window metadata, row search
+and restart adapt Front Desk under the [MIT notice](../../THIRD-PARTY-NOTICES.md).
+The guide never toggles a switch.
+
+Back and Next are available by click or arrow keys. Practice can be passed
+explicitly without fabricating a take. An active take must end before
+navigation. Next on Open at login leaves the system setting alone. Back
+restores the chosen transcription and agent selections. The three setup
+window controls are AppKit standard buttons with zoom disabled. They draw
+inactive in offscreen fixtures.
+
+[Permission states](../../design/native/setup/permissions.jpg),
+[guide and recovery](../../design/native/setup/permission-recovery.jpg)
+and [navigation](../../design/native/setup/navigation.jpg) are native
+fixtures. Reproduce without running the app from the repository root.
+
+```sh
+mkdir -p .build/access-art
+SETUP_PERMISSION_GALLERY="$PWD/.build/access-art" scripts/test.sh
+uv run --no-project --with pillow python design/native/setup/permissions.py
+```
+
 ## Limits
 
 See [measurements and sign-off](../../design/native/setup/README.md)
 for actual frame presentation, load, elapsed launch time, control checks
-and crops. Full parity at 1× and 2× remains unproven. The replay locator reads the newly published
-clipboard path. A direct coordinator callback would avoid that dependency.
+and crops. Full parity at 1× and 2× remains unproven. The coordinator now reports the saved folder directly. Failed, cancelled, too-short and silent takes reset the lesson and show a practice instruction.
 
-- AgentSetup is empty. Directory detection is a hint only. Selecting agents
-  reports the missing installer. Deselecting all continues without installing.
-  The experimental skill calls verbs the production CLI does not implement.
-  Do not distribute that skill. Connect the installer and skill preview when
-  their owner supplies them.
 - The welcome promise conflicts with Wispr cloud transcription. Compare
   [Welcome](../../design/native/setup/01-pairs.jpg) and
   [transcription](../../design/native/setup/02-pairs.jpg).

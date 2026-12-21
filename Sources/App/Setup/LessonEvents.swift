@@ -52,7 +52,10 @@ extension SetupController {
     func report(_ message: TakeReport) {
         switch message {
         case .saved(let folder, let copied):
-            guard let next = view.flow.savedLesson(copied: copied) else { return }
+            guard let next = view.flow.savedLesson(copied: copied) else {
+                failed()
+                return
+            }
             if next.replay {
                 Task {
                     do {
@@ -68,24 +71,27 @@ extension SetupController {
                     view.needsDisplay = true
                 }
             }
+        case .tooShort:
+            failed("That was too short. Hold fn and control, then speak.")
+        case .noSpeech:
+            failed("Hold fn and control and speak while you record.")
         case .failed:
             failed()
         case .cancelled:
-            recording = false
-            view.flow.resetLesson()
-            view.notice =
-                stage == .handsHold
-                ? "Tap space before you let go."
-                : stage == .juniperHold
-                    ? "Circle the button while you hold."
-                    : "Keep holding while you talk, then let go."
-            view.needsDisplay = true
+            failed(
+                stage.index == Stage.handsHold.index
+                    ? "Tap space before you let go."
+                    : stage.practice
+                        ? "Circle the button while you hold."
+                        : "Keep holding while you talk, then let go.")
         }
     }
-    func failed() {
+    func failed(_ hint: String = SetupController.lessonRetry) {
         recording = false
         view.flow.resetLesson()
-        view.notice = "Couldn’t finish the recording. Check permissions and try again."
+        entered = CACurrentMediaTime()
+        services.listen(stage.waiting && flight.window.isKeyWindow)
+        view.notice = hint
         view.needsDisplay = true
     }
 }

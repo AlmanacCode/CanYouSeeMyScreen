@@ -3,7 +3,7 @@ import AppKit
 import Coast
 
 enum Action: Hashable {
-    case advance, skip
+    case advance, skip, back, forward
     case voice(Bool)
     case agent(Int)
     case skill, play, seek, close, minimize
@@ -47,6 +47,7 @@ enum Action: Hashable {
     var preview: [Stage: (RecordingMedia, CGImage)] = [:]
     var trace: Int?
     var fixture = false
+    var allowed = Set<SetupPermission>()
     var hasChoice = true
     var notice: String?
     var agentName: String { Layout.agents[flow.agent] }
@@ -58,14 +59,13 @@ enum Action: Hashable {
             NSBezierPath(roundedRect: bounds, xRadius: Coast.unit, yRadius: Coast.unit).addClip()
             if renderSky { firstLight.draw(sky, scale: scale) }
             if stage == .ready && !reduced { Canvas.celebration(elapsed) }
-            Canvas.lights()
+            if renderSky { drawButtons() }
             if stage != .ready {
-                Canvas.progress(
-                    stage.index - (!hasChoice && stage.index > 4 ? 1 : 0), total: hasChoice ? 10 : 9
-                )
+                Canvas.progress(stage.index, total: Stage.login.index)
             }
             Canvas.group(opacity) {
                 content()
+                navigation()
                 if let focus, let r = targets.first(where: { $0.0 == focus })?.1 {
                     Canvas.box(r.insetBy(dx: -3, dy: -3), Coast.corner, .clear, .white, 2)
                 }
@@ -84,7 +84,9 @@ enum Action: Hashable {
     ) {
         let r = CGRect(x: x - width / 2, y: y, width: width, height: height)
         Canvas.button(
-            title, in: r, style: action == .skip ? .secondary : stage.index >= 9 ? .dark : .primary,
+            title, in: r,
+            style: action == .skip
+                ? .secondary : stage.index >= Stage.handsHold.index ? .dark : .primary,
             pressed: pressed == action, focused: focus == action, arrow: arrow)
         if action == .advance { primary = title }
         targets.append((action, r))
@@ -97,8 +99,14 @@ enum Action: Hashable {
             (AgentSetup.skill as NSString).draw(
                 with: .init(x: 80, y: 105, width: 640, height: 274),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: Coast.font(Layout.time.size, 440), .foregroundColor: Paint.label])
+                attributes: [
+                    .font: Coast.font(Layout.time.size, 440), .foregroundColor: Paint.label,
+                ])
             button("Back", 406.7, action: .skill)
+            return
+        }
+        if let permission = stage.permission, allowed.contains(permission) {
+            prompt(permission.rawValue, ["Already allowed"], "Next", Layout.actionWidth)
             return
         }
         switch stage {
@@ -115,14 +123,18 @@ enum Action: Hashable {
             prompt("Microphone is off", ["Turn it on in System Settings to record what you say."])
         case .screen:
             prompt(
-                "Allow screen recording",
-                ["Hold the shortcut to record your screen.", "Tap space to keep recording hands-free."])
+                "Screen & System Audio Recording",
+                ["Turn on Can You See My Screen in System Settings."])
+        case .direct:
+            prompt(
+                "Let it record directly", ["macOS may ask one more time. Choose Allow."],
+                "Continue", Layout.actionWidth)
         case .reopen:
             prompt(
                 "Reopen the app",
                 [
                     "Screen recording turns on when the app",
-                    "reopens. Setup carries on at the next step.",
+                    "reopens. Setup will pick up here.",
                 ],
                 "Reopen", Layout.actionWidth)
         case .keys:
@@ -132,13 +144,14 @@ enum Action: Hashable {
             spokenText("Choose how to turn your voice into text.", .body, 400, 157.3)
             Canvas.row(
                 Layout.wispr, icon: "voice0", name: "Wispr Flow",
-                detail: [],
-                selected: stage == .voice, radio: true)
+                detail: hasChoice ? [] : ["Not installed"],
+                selected: stage == .voice, available: hasChoice, radio: true)
             Canvas.row(
                 Layout.apple, icon: "voice1", name: "Apple Speech",
                 detail: ["Works offline on this Mac."],
                 selected: stage == .apple, radio: true)
-            targets = [(.voice(true), Layout.wispr), (.voice(false), Layout.apple)]
+            if hasChoice { targets.append((.voice(true), Layout.wispr)) }
+            targets.append((.voice(false), Layout.apple))
             button("Continue", 362.6)
         case .agents:
             spokenText("Connect your agents", .title, 400, 72.3)

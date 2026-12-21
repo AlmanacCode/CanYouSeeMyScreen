@@ -49,7 +49,7 @@ extension SetupTiming {
                 $0.accessibilityLabel()
             }
             var ok =
-                labels.count == view.targets.count + 2 && labels.allSatisfy { !$0.isEmpty }
+                labels.count == view.targets.count + 3 && labels.allSatisfy { !$0.isEmpty }
                 && view.accessibilityLabel()?.isEmpty == false
             for (item, _) in view.targets {
                 view.keyDown(with: key(48))

@@ -43,34 +43,28 @@ import Transcription
     var screen: Bool { CGPreflightScreenCaptureAccess() }
     var keys: Bool { AXIsProcessTrusted() }
     func request(_ stage: Stage) async throws {
-        let pane: String
+        guard let permission = stage.permission else { return }
         switch stage {
         case .mic:
-            _ = await AVCaptureDevice.requestAccess(for: .audio)
-            return
-        case .refused: pane = "Microphone"
+            if microphone == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                return
+            }
+            if microphone == .authorized { return }
         case .screen:
+            if screen { return }
             if await Task.detached(operation: { CGRequestScreenCaptureAccess() }).value { return }
-            pane = "ScreenCapture"
         case .keys:
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": false] as CFDictionary)
-            pane = "Accessibility"
+            if keys { return }
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         case .reopen:
-            let config = NSWorkspace.OpenConfiguration()
-            config.createsNewApplicationInstance = true
             UserDefaults.standard.set(true, forKey: "resumeScreenSetup")
-            _ = try await NSWorkspace.shared.openApplication(
-                at: Bundle.main.bundleURL, configuration: config)
-            NSApp.terminate(nil)
+            try SetupSettings.restart()
             return
+        case .refused: if microphone == .authorized { return }
         default: return
         }
-        guard
-            NSWorkspace.shared.open(
-                URL(
-                    string: "x-apple.systempreferences:com.apple.preference.security?Privacy_"
-                        + pane)!)
-        else { throw CocoaError(.fileNoSuchFile) }
+        try await SetupSettings.open(permission)
     }
     func choose(wispr: Bool) { Dictation.Choice.selected = wispr ? .wispr : .apple }
     let connections = AgentConnections()

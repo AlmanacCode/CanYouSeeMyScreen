@@ -11,6 +11,8 @@ extension SetupView {
     }
     func label(_ item: Action) -> String {
         switch item {
+        case .back: return "Back"
+        case .forward: return "Next"
         case .close: return "Close"
         case .minimize: return "Minimize"
         case .advance: return stage == .copied ? "Paste" : stage == .pasted ? "Send" : primary
@@ -49,43 +51,41 @@ extension SetupView {
     }
     override func accessibilityChildren() -> [Any]? {
         guard let window else { return [] }
-        let controls =
-            targets + [
-                (.close, CGRect(x: 15, y: 17, width: 12, height: 12)),
-                (.minimize, CGRect(x: 34, y: 17, width: 12, height: 12)),
-            ]
+        let buttons = subviews.compactMap { $0 as? NSButton }
         let player = subviews.compactMap { $0 as? RecordingPlayer }.first
         let playback = player?.accessibilityChildren() as? [AccessibleControl]
-        return controls.map { item, frame in
-            if let playback, playback.count == 2 {
-                if item == .play { return playback[0] }
-                if item == .seek { return playback[1] }
-            }
-            let child =
-                accessibleControls[item]
-                ?? AccessibleControl { [weak self] delta in
-                    guard let self else { return }
-                    action?(item, item == .seek ? min(1, max(0, playerPosition + delta * 0.05)) : 0)
+        return buttons as [Any]
+            + targets.map { item, frame in
+                if let playback, playback.count == 2 {
+                    if item == .play { return playback[0] }
+                    if item == .seek { return playback[1] }
                 }
+                let child =
+                    accessibleControls[item]
+                    ?? AccessibleControl { [weak self] delta in
+                        guard let self else { return }
+                        action?(
+                            item, item == .seek ? min(1, max(0, playerPosition + delta * 0.05)) : 0)
+                    }
 
-            accessibleControls[item] = child
-            child.setAccessibilityParent(self)
-            child.setAccessibilityFrame(window.convertToScreen(convert(frame, to: nil)))
-            child.setAccessibilityLabel(label(item))
-            child.setAccessibilityRole(.button)
-            switch item {
-            case .voice(let wispr):
-                child.setAccessibilityRole(.radioButton)
-                child.setAccessibilityValue((stage == .voice) == wispr)
-            case .agent(let i):
-                child.setAccessibilityRole(.checkBox)
-                child.setAccessibilityValue(flow.selected.contains(i))
-            case .seek:
-                child.setAccessibilityRole(.slider)
-                child.setAccessibilityValue(playerPosition)
-            default: break
+                accessibleControls[item] = child
+                child.setAccessibilityParent(self)
+                child.setAccessibilityFrame(window.convertToScreen(convert(frame, to: nil)))
+                child.setAccessibilityLabel(label(item))
+                child.setAccessibilityRole(.button)
+                switch item {
+                case .voice(let wispr):
+                    child.setAccessibilityRole(.radioButton)
+                    child.setAccessibilityValue((stage == .voice) == wispr)
+                case .agent(let i):
+                    child.setAccessibilityRole(.checkBox)
+                    child.setAccessibilityValue(flow.selected.contains(i))
+                case .seek:
+                    child.setAccessibilityRole(.slider)
+                    child.setAccessibilityValue(playerPosition)
+                default: break
+                }
+                return child
             }
-            return child
-        }
     }
 }

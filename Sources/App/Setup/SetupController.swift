@@ -14,7 +14,13 @@ import Shortcut
     var entered = 0.0
     var swap: (Stage, Stage, Double)?
     var requesting = false
-    var openedScreen = false
+    lazy var normalLevel = flight.window.level
+    var guide: PermissionGuide?
+    var monitor: Task<Void, Never>?
+    var permissionRequest: Task<Void, Never>?
+    var freshScreen: Bool?
+    var probe: Task<Void, Never>?
+    var nextProbe = ContinuousClock.now
     var interrupted: Stage?
     var measuring = false
     var recording = false
@@ -25,6 +31,7 @@ import Shortcut
         self.finished = finished
         flight = Flight(screen: .pointer)
         super.init()
+        view.installButtons()
         view.wantsLayer = true
         view.renderSky = false
         view.action = { [weak self] action, value in self?.handle(action, value) }
@@ -34,7 +41,18 @@ import Shortcut
         let window = flight.window
         view.reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         self.measuring = measuring
-        if !measuring { restore() }
+        view.hasChoice = services.wispr
+        if !measuring {
+            restore()
+            let currentGrants = grants
+            if !currentGrants.contains(.screen) {
+                UserDefaults.standard.removeObject(forKey: Self.directKey)
+            }
+            view.allowed = currentGrants
+            view.flow.stage = SetupPermission.resume(stage, granted: currentGrants)
+            pollPermission()
+            watchPermissions()
+        }
         window.title = "Can you see my screen?"
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.group)
@@ -74,12 +92,14 @@ import Shortcut
         NotificationCenter.default.addObserver(
             self, selector: #selector(returned), name: NSApplication.didBecomeActiveNotification,
             object: nil)
-        view.hasChoice = services.wispr
         resumeLessons()
         Task {
             let found = await services.agents()
             view.flow.available = found
-            view.flow.selected = found.sorted()
+            let saved = UserDefaults.standard.array(forKey: Self.agentsKey) as? [Int]
+            view.flow.selected = (saved ?? found.sorted()).filter(found.contains)
+            let explicit = UserDefaults.standard.array(forKey: Self.explicitKey) as? [Int] ?? []
+            view.flow.explicit = explicit.filter(view.flow.selected.contains)
             view.agentScanComplete = true
             view.needsDisplay = true
         }
@@ -88,13 +108,14 @@ import Shortcut
     @objc func returned() {
         flight.window.makeKey()
         if stage.waiting { services.listen(true) }
-        guard openedScreen, stage == .screen, swap == nil else { return }
-        openedScreen = false
-        if !services.screen { move(.reopen) }
+        pollPermission()
     }
     func move(_ next: Stage) {
         guard stage != next else { return }
         let from = stage
+        if from.lesson && !next.lesson { services.stop() }
+        if from.permission != nil { stopGuide() }
+        if next.permission != nil { view.allowed = grants }
         link?.preferredFrameRateRange = .default
         if !measuring { persist(interrupted ?? next) }
         if !recording { services.listen(view.reduced && next.waiting) }
@@ -121,42 +142,15 @@ import Shortcut
     func advance() {
         var flow = view.flow
         flow.next()
-        if flow.stage == .voice && !view.hasChoice {
-            services.choose(wispr: false)
-            flow.next()
+        if flow.stage == .voice
+            && (!view.hasChoice || UserDefaults.standard.bool(forKey: Self.choiceKey))
+        {
+            flow.stage = .apple
         }
         move(flow.stage)
     }
     func check() {
         switch stage {
-        case .mic, .refused:
-            if services.microphone == .authorized {
-                advance()
-            } else if services.microphone != .notDetermined {
-                move(.refused)
-            }
-        case .screen, .reopen:
-            if services.screen {
-                openedScreen = false
-                UserDefaults.standard.removeObject(forKey: "resumeScreenSetup")
-                advance()
-            }
-        case .keys:
-            if services.keys {
-                if let interrupted {
-                    self.interrupted = nil
-                    move(interrupted)
-                    guard interrupted != .agents else { return }
-                    Task {
-                        do { try await startLessons() } catch {
-                            move(.agents)
-                            view.notice = "Check permissions and try again."
-                        }
-                    }
-                } else {
-                    advance()
-                }
-            }
         case _ where (stage.waiting || recording) && !services.keys: recoverShortcut()
         case .handsLocked:
             if !CGEventSource.flagsState(.combinedSessionState).contains([
@@ -198,9 +192,11 @@ import Shortcut
         let now = CACurrentMediaTime()
         defer {
             render(now)
-            let animating = swap != nil || view.rise < 1 || recording
+            let animating =
+                swap != nil || view.rise < 1 || recording
                 || (!view.reduced && (view.elapsed < 2 || stage == .copied || stage == .pasted))
-            let rate: Float = animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
+            let rate: Float =
+                animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
             if link?.preferredFrameRateRange.preferred != rate {
                 link?.preferredFrameRateRange = .init(minimum: rate, maximum: rate, preferred: rate)
             }
@@ -242,10 +238,15 @@ import Shortcut
         }
     }
     func handle(_ action: Action, _ progress: Double) {
-        guard action == .close || (!requesting && swap == nil) else { return }
+        guard action == .close || action == .minimize || (!requesting && swap == nil) else {
+            return
+        }
         view.notice = nil
         switch action {
+        case .back, .forward: navigate(back: action == .back)
         case .close:
+            monitor?.cancel()
+            stopGuide()
             link?.invalidate()
             replay.stop()
             flight.window.orderOut(nil)
@@ -254,11 +255,16 @@ import Shortcut
                 NSApp.terminate(nil)
             }
         case .minimize: flight.window.miniaturize(nil)
-        case .voice(let wispr): move(wispr ? .voice : .apple)
+        case .voice(let wispr):
+            guard view.hasChoice || !wispr else { return }
+            UserDefaults.standard.set(!wispr, forKey: Self.choiceKey)
+            move(wispr ? .voice : .apple)
         case .agent(let i):
             view.failedAgents[i] = nil
             view.notice = view.failedAgents.values.first
             view.flow.choose(i)
+            UserDefaults.standard.set(view.flow.selected, forKey: Self.agentsKey)
+            UserDefaults.standard.set(view.flow.explicit, forKey: Self.explicitKey)
             view.needsDisplay = true
         case .skill:
             view.showingSkill.toggle()
@@ -269,6 +275,19 @@ import Shortcut
         case .play: replay.toggle()
         case .skip: if stage == .login { advance() }
         case .advance:
+            if stage.permission != nil {
+                authorize()
+                return
+            }
+            if stage == .agents && !view.agentScanComplete { return }
+            if stage.index > Stage.keys.index {
+                let needed = SetupPermission.resume(stage, granted: grants)
+                if needed.permission != nil {
+                    services.stop()
+                    move(needed)
+                    return
+                }
+            }
             requesting = true
             Task {
                 defer {
@@ -277,11 +296,6 @@ import Shortcut
                 }
                 do {
                     switch stage {
-                    case .mic, .refused, .keys, .screen, .reopen:
-                        openedScreen = stage == .screen
-                        try await services.request(stage)
-                        check()
-                        return
                     case .voice, .apple: services.choose(wispr: stage == .voice)
                     case .agents:
                         view.failedAgents.removeAll()
@@ -291,13 +305,15 @@ import Shortcut
                             }
                         }
                         guard view.failedAgents.isEmpty else {
-                            view.notice = view.flow.selected.compactMap { view.failedAgents[$0] }.first
+                            view.notice =
+                                view.flow.selected.compactMap { view.failedAgents[$0] }.first
                             return
                         }
                         try await startLessons()
                     case .tryReplay, .drawReplay: replay.pause()
                     case .login: try await services.login()
                     case .ready:
+                        monitor?.cancel()
                         link?.invalidate()
                         link = nil
                         services.stop()

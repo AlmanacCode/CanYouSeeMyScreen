@@ -31,8 +31,26 @@ import Foundation
 
 enum TakeReport: Equatable {
     case saved(folder: URL, copied: Bool)
+    case noSpeech(folder: URL, copied: Bool, reason: String)
+    case tooShort
     case cancelled
     case failed
+
+    static func published(folder: URL, copied: Bool, transcript: Transcript) -> Self {
+        guard transcript.text.isEmpty else { return .saved(folder: folder, copied: copied) }
+        return .noSpeech(folder: folder, copied: copied,
+                         reason: transcript.issue ?? Dictation.Failure.noSpeech.message(usedApple: false))
+    }
+}
+
+enum TakeEnding {
+    static let minimumHold = 0.3
+    case save, cancel, tooShort
+
+    init(duration: Double, locked: Bool, cancelled: Bool) {
+        if !locked && duration < Self.minimumHold { self = .tooShort }
+        else { self = cancelled ? .cancel : .save }
+    }
 }
 
 /// The only destructive transition is requested before the writer is sealed.

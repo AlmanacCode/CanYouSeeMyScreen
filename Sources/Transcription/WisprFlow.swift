@@ -64,8 +64,7 @@ import AppKit
         let history = try await Task.detached { try WisprHistory() }.value
         guard paste.currentGesture else { throw FlowFailure.interrupted }
         let take = FlowTake(history: history, paste: paste)
-        // Let a dispatched start settle even if the owner has cancelled.
-        try await Task { try await take.begin(active, firstFn: firstFn) }.value
+        try await take.begin(active, firstFn: firstFn)
         paste.observe()
         take.resultDeadline = resultDeadline
         current = take
@@ -110,10 +109,10 @@ import AppKit
             adopted = true
             return
         }
-        do {
-            // The helper receives Fn before the application writes the session.
-            // Let that pending PTT start identify itself before sending a link.
-            if let firstFn {
+        // Fn may already have reached Wispr. Allow that session to appear
+        // even on a slip so cancellation can dismiss its exact UUID.
+        if let firstFn {
+            try await Task {
                 while Date().timeIntervalSince(firstFn) < 0.35 {
                     if let session = try FlowPreferences.read().activeDictationSession {
                         guard session.startTimestamp >= floor(firstFn.timeIntervalSince1970 * 1000)
@@ -124,8 +123,14 @@ import AppKit
                     }
                     try await Task.sleep(for: .milliseconds(12))
                 }
-            }
-            guard paste.currentGesture else { throw FlowFailure.interrupted }
+            }.value
+            if adopted { return }
+        }
+        // Never initiate a new dictation for an already cancelled take.
+        try Task.checkCancellation()
+        guard paste.currentGesture else { throw FlowFailure.interrupted }
+        // Once the link is dispatched, cancellation must wait for its UUID.
+        try await Task {
             let start = Date().timeIntervalSince1970 * 1000
             try await send("start")
             let deadline = ContinuousClock.now + .seconds(2)
@@ -143,10 +148,7 @@ import AppKit
                 try await Task.sleep(for: .milliseconds(15))
             }
             throw FlowFailure.unconfirmed
-        } catch {
-            paste.close()
-            throw error
-        }
+        }.value
     }
 
     func lock() {

@@ -7,7 +7,9 @@ root=Path(__file__).resolve().parents[2]
 os.chdir(root)
 app='.build/debug/CanYouSeeMyScreen'
 out=root/'design/native/setup'
-names=subprocess.check_output([app,'--setup-states'],text=True).split()
+# Only the original steps have a frozen Chrome counterpart.
+names=[n for n in subprocess.check_output([app,'--setup-states'],text=True).split()
+       if (out/f'{n}-chrome.png').is_file()]
 def sheet(images,cols,width,dest):
  h=round(images[0].height*width/images[0].width)
  result=Image.new('RGB',((width+4)*cols,(h+4)*((len(images)+cols-1)//cols)),'#222226')

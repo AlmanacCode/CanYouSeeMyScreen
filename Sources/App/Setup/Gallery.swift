@@ -35,7 +35,9 @@ extension SetupView {
     }
     static func gallery(_ args: [String]) throws -> Bool {
         if args.contains("--setup-states") {
-            print(Stage.allCases.map(\.rawValue).joined(separator: "\n"))
+            print(
+                (Stage.allCases.map(\.rawValue) + AccessGallery.states.keys.sorted()).joined(
+                    separator: "\n"))
             return true
         }
         guard let i = args.firstIndex(of: "--setup-state") else { return false }
@@ -43,6 +45,7 @@ extension SetupView {
             args.indices.contains(path + 1)
         else { throw CocoaError(.fileWriteInvalidFileName) }
         let view = SetupView(frame: Canvas.bounds)
+        view.installButtons()
         if let j = args.firstIndex(of: "--trace"), args.indices.contains(j + 1),
             let count = Int(args[j + 1])
         {
@@ -50,6 +53,18 @@ extension SetupView {
         }
         if args.contains("--1x") { view.scale = 1 }
         let all = args[i + 1] == "all"
+        let destination = URL(fileURLWithPath: args[path + 1])
+        let extra = all ? AccessGallery.states.keys.sorted() : [args[i + 1]]
+        for name in extra {
+            if let image = AccessGallery.render(name, scale: view.scale) {
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+                    .write(
+                        to: all
+                            ? destination.appendingPathComponent(name + "-native.png") : destination
+                    )
+                if !all { return true }
+            }
+        }
         let states = all ? Stage.allCases : [Stage(rawValue: args[i + 1])].compactMap { $0 }
         guard !states.isEmpty else { throw CocoaError(.fileReadUnknown) }
         for state in states {

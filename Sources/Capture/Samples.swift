@@ -144,7 +144,9 @@ private final class FinalMovie: @unchecked Sendable {
         var info = CaptureResult()
         info.speechGap = movie.speechGap
         if movie.error != nil { info.interruption = "Screen recording stopped unexpectedly." }
-        else if movie.lostAudio || movie.lastAudioEnd == nil { info.interruption = "Microphone audio was interrupted." }
+        else if movie.lostAudio && movie.lastAudioEnd != nil {
+            info.interruption = "The microphone stopped — check its connection."
+        }
         if movie.lostAudio || movie.lastAudioEnd == nil {
             if let end = movie.lastAudioEnd, let origin = movie.origin {
                 info.audioEndedAt = max(0, (end - origin).seconds)

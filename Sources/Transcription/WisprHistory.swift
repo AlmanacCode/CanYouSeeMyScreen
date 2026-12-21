@@ -2,21 +2,48 @@ import Foundation
 import SQLite3
 
 public enum FlowFailure: String, LocalizedError {
-    public var errorDescription: String? {
+    public var errorDescription: String? { guidance(usedApple: false) }
+
+    public func guidance(usedApple: Bool) -> String {
+        let reason: String
+        let action: String
         switch self {
-        case .missing: "Wispr isn’t installed."
-        case .stopped: "Wispr isn’t running."
-        case .signedOut: "Wispr is signed out."
-        case .busy: "Wispr was already dictating."
-        case .timeout, .unconfirmed: "Wispr took too long."
-        case .historyUnavailable, .schemaUnavailable: "Wispr’s history couldn’t be read."
-        case .preferencesUnavailable: "Wispr’s settings couldn’t be read."
-        case .helperUnavailable: "Wispr’s helper isn’t running."
-        case .noPasteGuard: "Wispr’s paste couldn’t be blocked."
-        case .noSpeech: "Wispr heard no speech."
-        case .deliveryFailed: "Wispr didn’t respond."
-        case .interrupted: "Wispr was interrupted."
+        case .missing:
+            reason = "Wispr isn’t installed"
+            action = "install Wispr"
+        case .stopped:
+            reason = "Wispr isn’t running"
+            action = "open Wispr"
+        case .signedOut:
+            reason = "Wispr is signed out"
+            action = "sign in to Wispr"
+        case .busy:
+            reason = "Wispr was already dictating"
+            action = "finish that dictation first"
+        case .timeout:
+            reason = "Wispr took too long"
+            action = "try again"
+        case .historyUnavailable, .schemaUnavailable:
+            reason = "Wispr’s history couldn’t be read"
+            action = "check its history settings"
+        case .preferencesUnavailable:
+            reason = "Wispr’s settings couldn’t be read"
+            action = "reopen Wispr"
+        case .noSpeech:
+            reason = "Wispr heard no speech"
+            action = "speak closer to the microphone"
+        case .helperUnavailable, .noPasteGuard:
+            reason = "Wispr’s helper wasn’t ready"
+            action = "reopen Wispr"
+        case .interrupted:
+            reason = "Wispr was interrupted"
+            action = "try again"
+        case .deliveryFailed, .unconfirmed:
+            reason = "Wispr didn’t respond"
+            action = "reopen Wispr"
         }
+        let prefix = usedApple ? "Apple transcribed because " : ""
+        return "\(prefix)\(reason) — \(action)."
     }
 
     case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable

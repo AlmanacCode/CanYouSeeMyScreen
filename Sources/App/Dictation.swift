@@ -20,9 +20,34 @@ import Transcription
 
     static let apple = AppleSpeech()
 
+    enum Failure: Sendable, Equatable {
+        case noAudio, permission, unavailable, noSpeech
+        case wispr(FlowFailure)
+
+        func message(usedApple: Bool) -> String {
+            switch self {
+            case .noAudio: return "No audio was recorded — check your microphone."
+            case .permission: return "Allow Speech Recognition in System Settings."
+            case .unavailable: return "Apple dictation is unavailable — check your language settings."
+            case .noSpeech: return "Apple returned no text — try speaking closer to the microphone."
+            case .wispr(let failure): return failure.guidance(usedApple: usedApple)
+            }
+        }
+    }
+
     struct Result: Sendable {
         var transcript: Transcript
         var timings: Task<[Word], Never>?
+        var failure: Failure?
+
+        // Only the movie writer knows whether audio reached the recording.
+        // An empty speech stream can also mean conversion failed.
+        func resolved(audioEndedAt: Double?) -> Transcript {
+            var value = transcript
+            let problem: Failure? = audioEndedAt == 0 ? .noAudio : failure
+            value.issue = problem?.message(usedApple: value.engine == Choice.apple.rawValue)
+            return value
+        }
 
         func finalize(in folder: URL) async throws {
             if let timings {
@@ -48,33 +73,22 @@ import Transcription
             await apple.session?.cancel()
             return Result(transcript: .init(text: "", words: [], issue: "Cancelled."))
         }
-        guard primary != nil else { return Result(transcript: await apple.finish()) }
+        guard primary != nil else { return await apple.finish() }
         let backup = Task { await apple.finish() }
-        let result = await flow.finish()
-        if let failure = result.issue {
+        var result = await flow.finish()
+        if let failure = result.failure {
             var fallback = await backup.value
-            let reason = fallback.engine == nil ? failure : "Used Apple. " + failure
-            fallback.issue = [reason, fallback.issue].compactMap { $0 }.joined(separator: " ")
-            return Result(transcript: fallback)
-        }
-        let timings = Task.detached(priority: .utility) { [duration] in
-            let local = await backup.value
-            return align(result.text, to: local.words, duration: duration)
-        }
-        return Result(transcript: result, timings: timings)
-    }
-
-    private nonisolated static func reason(_ error: Error, id: String) -> String {
-        if let failure = error as? FlowFailure { return failure.localizedDescription }
-        if id == "wispr-flow" { return FlowFailure.deliveryFailed.localizedDescription }
-        if id == "apple-local" {
-            switch error {
-            case TranscriptionError.permissionDenied: return "Allow Speech Recognition in System Settings."
-            case TranscriptionError.modelUnavailable: return "Apple dictation is unavailable for this language."
-            default: return "Apple couldn’t transcribe the audio."
+            if fallback.failure != .permission && fallback.failure != .unavailable {
+                fallback.failure = failure
             }
+            return fallback
         }
-        return "\(id): \(error)"
+        let text = result.transcript.text
+        result.timings = Task.detached(priority: .utility) { [duration] in
+            let local = await backup.value
+            return align(text, to: local.transcript.words, duration: duration)
+        }
+        return result
     }
 
     private static func start(_ engine: (any TranscriptionEngine)?) async -> Attempt {
@@ -83,31 +97,37 @@ import Transcription
             try await engine.prepare(locale: .current, vocabulary: [])
             return Attempt(id: engine.id, session: try await engine.start())
         } catch {
-            return Attempt(id: engine.id, failure: reason(error, id: engine.id))
+            return Attempt(id: engine.id, failure: error)
         }
     }
 
     private struct Attempt: Sendable {
         let id: String
         var session: (any TranscriptionSession)?
-        var failure: String?
+        var failure: Error?
 
-        func finish() async -> Transcript {
+        func finish() async -> Result {
             do {
-                guard let session else {
-                    return .init(text: "", words: [], issue: failure ?? "Dictation was unavailable.")
-                }
+                if let failure { throw failure }
+                guard let session else { throw TranscriptionError.modelUnavailable }
                 let result = try await session.finish()
                 guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    if id == "wispr-flow" { throw FlowFailure.noSpeech }
-                    return .init(text: "", words: [], issue: "No speech was recognized.")
+                    let empty: Failure = id == Choice.wispr.rawValue ? .wispr(.noSpeech) : .noSpeech
+                    return Result(transcript: .init(text: "", words: []), failure: empty)
                 }
                 let words = result.words.map { Word(text: $0.text, start: $0.start, end: $0.end) }
                 var transcript = Transcript(text: result.text, words: words, engine: result.engine)
                 transcript.partial = result.partial
-                return transcript
+                return Result(transcript: transcript)
             } catch {
-                return .init(text: "", words: [], issue: reason(error, id: id))
+                let problem: Failure
+                switch error {
+                case let flow as FlowFailure: problem = .wispr(flow)
+                case TranscriptionError.permissionDenied: problem = .permission
+                case TranscriptionError.modelUnavailable: problem = .unavailable
+                default: problem = id == Choice.wispr.rawValue ? .wispr(.deliveryFailed) : .noSpeech
+                }
+                return Result(transcript: .init(text: "", words: []), failure: problem)
             }
         }
     }

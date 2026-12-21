@@ -58,7 +58,10 @@ public struct ShortcutState {
         if awaitingRelease && released { awaitingRelease = false }
         if !requiredPresent || (shortcut.key != nil && !keyDown) {
             switch phase {
-            case .held: return cancel()
+            case .held:
+                // A missing key-up and a normal release have the same meaning.
+                phase = .idle
+                return .up
             case .lockedHeld, .stopping:
                 // Wait for a clean release even if a key-up went missing.
                 phase = phase == .lockedHeld ? .locked : .idle
@@ -306,11 +309,14 @@ struct TapPolicy: Equatable {
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if type == .tapDisabledByUserInput, let tap, !CGEvent.tapIsEnabled(tap: tap), !paused {
+                interrupt("macOS stopped sending keyboard input.")
+            }
             tick()
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
-            interrupt("Secure input or a session change stopped recording.")
+            interrupt("macOS restricted keyboard input.")
             return false
         }
 
@@ -381,16 +387,14 @@ struct TapPolicy: Equatable {
               CGEvent.tapIsEnabled(tap: tap) else {
             if sleeping { interrupt("The Mac went to sleep.") }
             else if sessionInactive { interrupt("The session ended.") }
-            else if IsSecureEventInputEnabled() { interrupt("Secure input stopped recording.") }
+            else if IsSecureEventInputEnabled() { interrupt("macOS restricted keyboard input.") }
             else { interrupt("Keyboard monitoring became unavailable.") }
             return
         }
         let flags = CGEventSource.flagsState(.combinedSessionState)
         let keyDown = state.shortcut.key.map { CGEventSource.keyState(.combinedSessionState, key: $0) } ?? false
-        var next = state
-        if next.reconcile(flags: flags, keyDown: keyDown) == .cancel {
-            interrupt("The recording shortcut was released.")
-        } else { state = next }
+        let event = state.reconcile(flags: flags, keyDown: keyDown)
+        emit(event)
     }
 
     private func emit(_ event: ShortcutEvent?, at timestamp: UInt64 = DispatchTime.now().uptimeNanoseconds) {

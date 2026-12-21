@@ -21,6 +21,7 @@ extension SetupController {
     }
     func restore(defaults: UserDefaults = .standard) {
         if defaults.bool(forKey: "resumeScreenSetup") {
+            defaults.removeObject(forKey: "resumeScreenSetup")
             view.flow.stage = .screen
             return
         }
@@ -40,8 +41,9 @@ extension SetupController {
             }, report: { [weak self] s in self?.report(s) })
         services.listen(stage.waiting && flight.window.isKeyWindow)
     }
-    func resumeLessons() {
-        guard !measuring, (6...9).contains(stage.index), stage != .handsStopped else { return }
+    func resumeLessons(at target: Stage? = nil) {
+        let destination = target ?? stage
+        guard !measuring, destination.lesson else { return }
         requesting = true
         Task {
             defer { requesting = false }
@@ -64,6 +66,8 @@ extension SetupController {
         view.notice = "Turn on Accessibility for this app in System Settings."
     }
     @objc func cleanUp() {
+        monitor?.cancel()
+        stopGuide()
         link?.invalidate()
         link = nil
         replay.stop()

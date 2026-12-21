@@ -43,3 +43,15 @@ First live check when authorized: release a Wispr recording and immediately dict
 - Both outcomes clear the old take before admitting another shortcut, reporting to Setup or opening a modal alert. Setup receives a saved folder URL and copy status. It opens replay directly from that folder. When copying fails in the simulated composer, Setup proceeds to the send step without requesting an unrelated paste.
 
 The follow-up tests exercise paused and resumed port policy, deferred helper repair on a private pasteboard, a failed stop and a missing stop callback, admission after each failure, late interruption messages on disk, and each lesson destination with and without clipboard success. The two helper tests are serialized because they exercise the same process-wide gesture. Native event delivery, stream restarts, notch rendering and modal reentrancy were reviewed in code only.
+
+## First practice take and short holds
+
+The reported 130 ms take ended at about the first 100 ms reconciliation tick. The previous monitor inferred an interruption whenever the required flags disappeared without a key-up. Missing flags alone cannot distinguish release from an alert taking focus. Reconciliation now emits one ordinary release through the same lesson route as key-up. A confirmed keyboard tap disable by macOS or secure-input restriction can still interrupt a take. Neither is evidence of a specific dialog.
+
+Unlocked holds below 300 ms use the discard path. The threshold uses gesture timestamps before any writer or transcription wait. A locked take is exempt. The app does not publish a clipboard item on this path. A cancelled start can still adopt a pending Fn session for dismissal but does not request a fresh hands-free dictation.
+
+The microphone starts on a separate queue while the first screenshot is requested. Sealing closes the audio gate immediately. If no sample has reached the movie by then, the writer records zero for the audio end time. This can happen during microphone startup, a device failure or an interruption. The reported zero cannot establish which occurred. Video can continue without audio.
+
+The writer’s missing-audio fact takes precedence over engine errors. The saved transcript issue and notch share one action. A missing permission takes priority over a secondary transcription failure. Setup receives a typed outcome for a saved transcript, a saved movie without words, a short hold, cancellation or failure. The no-speech outcome includes the folder, copy status and reason.
+
+Unit tests exercise the missed-release path, the nanosecond before, at and after the threshold, a short locked hold, speech permissions, missing audio, Wispr state, Apple returning empty text and the saved report variants. No live recording or input was used.

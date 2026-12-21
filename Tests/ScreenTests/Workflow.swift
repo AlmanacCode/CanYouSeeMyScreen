@@ -87,3 +87,26 @@ import Recording
         #expect(resumed.mouse == recording)
     }
 }
+
+@Test func missedReleaseEndsNormallyAndOnlyOnce() {
+    var state = ShortcutState()
+    let flags = Shortcut.standard.flags
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .down)
+    #expect(state.reconcile(flags: flags, keyDown: false) == nil)
+    #expect(state.reconcile(flags: [], keyDown: false) == .up)
+    #expect(state.handle(.flagsChanged, flags: [], key: 59).event == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .down)
+    #expect(state.handle(.keyDown, flags: flags, key: 49).event == .lock)
+    #expect(state.reconcile(flags: [], keyDown: false) == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .up)
+}
+
+@Test func holdThresholdUsesGestureTimeAndExemptsLockedTakes() {
+    let trace = Trace(start: 100)
+    #expect(TakeEnding(duration: trace.seconds(130_000_100), locked: false, cancelled: false) == .tooShort)
+    #expect(TakeEnding(duration: trace.seconds(300_000_099), locked: false, cancelled: false) == .tooShort)
+    #expect(TakeEnding(duration: trace.seconds(300_000_100), locked: false, cancelled: false) == .save)
+    #expect(TakeEnding(duration: trace.seconds(300_000_101), locked: false, cancelled: false) == .save)
+    #expect(TakeEnding(duration: 0.1, locked: true, cancelled: false) == .save)
+    #expect(TakeEnding(duration: 1, locked: false, cancelled: true) == .cancel)
+}

@@ -2,7 +2,7 @@ import Foundation
 import Shortcut
 
 enum Stage: String, CaseIterable {
-    case welcome, mic, refused, screen, reopen, keys, voice, apple, agents
+    case welcome, mic, refused, screen, reopen, direct, keys, voice, apple, agents
     case tryHold, trySay, tryStop, tryReplay
     case drawAsk, drawHeld, drawTracing, drawStop, drawReplay
     case bridge, juniperHold, juniperHeld, juniperCircle, juniperCircled, juniperStop, copied,
@@ -10,7 +10,8 @@ enum Stage: String, CaseIterable {
         done
     case handsHold, handsHeld, handsLocked, handsStop, handsStopped, login, ready
     static let steps: [[Self]] = [
-        [.welcome], [.mic, .refused], [.screen, .reopen], [.keys], [.voice, .apple], [.agents],
+        [.welcome], [.mic, .refused], [.screen, .reopen], [.direct], [.keys], [.voice, .apple],
+        [.agents],
         [.tryHold, .trySay, .tryStop, .tryReplay],
         [.drawAsk, .drawHeld, .drawTracing, .drawStop, .drawReplay],
         [
@@ -23,14 +24,16 @@ enum Stage: String, CaseIterable {
     var index: Int { Self.steps.firstIndex { $0.contains(self) }! }
     var sky: String {
         switch self {
+        case .direct: return "screen"
         case .tryReplay: return rawValue
         case .drawReplay: return Stage.juniperHold.rawValue
         case _ where practice: return Stage.juniperHold.rawValue
         default: return Self.steps[index][0].rawValue
         }
     }
+    var lesson: Bool { (Stage.tryHold.index...Stage.handsHold.index).contains(index) }
     var replay: Bool { self == .tryReplay || self == .drawReplay }
-    var practice: Bool { index == 8 && self != .bridge }
+    var practice: Bool { index == Stage.bridge.index && self != .bridge }
     var chat: Bool { [Self.copied, .pasted, .done].contains(self) }
     var waiting: Bool { [Self.tryHold, .drawAsk, .juniperHold, .handsHold].contains(self) }
 }
@@ -59,7 +62,8 @@ struct SetupFlow {
     }
     mutating func next() {
         switch stage {
-        case .welcome, .mic, .refused, .screen, .reopen, .keys, .voice, .apple, .agents, .tryReplay,
+        case .welcome, .mic, .refused, .screen, .reopen, .direct, .keys, .voice, .apple, .agents,
+            .tryReplay,
             .drawReplay, .done, .handsStopped, .login:
             stage = Stage.steps[stage.index + 1][0]
         case .bridge: stage = .juniperHold
@@ -147,8 +151,8 @@ struct SetupFlow {
     }
     mutating func resetLesson() {
         awaiting = nil
-        if (6...9).contains(stage.index) {
-            stage = stage.index == 8 ? .juniperHold : Stage.steps[stage.index][0]
+        if stage.lesson {
+            stage = stage.index == Stage.bridge.index ? .juniperHold : Stage.steps[stage.index][0]
         }
     }
     mutating func published() -> Stage? {
