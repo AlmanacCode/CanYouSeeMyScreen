@@ -1,12 +1,20 @@
 import Foundation
 import AVFoundation
 
-private enum File: String, CaseIterable {
+/// The one list of names inside a recording folder. Use these, never a literal.
+public enum RecordingFile: String, CaseIterable, Sendable {
+    case frames = "frames", cache = ".cache", finder = ".DS_Store"
+    case readme = "README.md", text = "transcript.txt"
     case movie = "recording.mp4", manifest = "manifest.json"
     case transcript = "transcript.json", events = "events.json"
 }
 
 public enum Library {
+    /// Top-level names every finished recording has, including older recordings.
+    public static let required = Set([RecordingFile.movie, .manifest, .events, .transcript].map(\.rawValue))
+    /// Every top-level name the app or cysms may create in a recording folder.
+    public static let known = Set(RecordingFile.allCases.map(\.rawValue))
+
     public static var root: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies/CanYouSeeMyScreen")
     }
@@ -33,7 +41,7 @@ public final class Writer: Sendable {
     }
 
     private let staging: URL
-    public var movie: URL { staging.appending(path: File.movie.rawValue) }
+    public var movie: URL { staging.appending(path: RecordingFile.movie.rawValue) }
 
     public init(root: URL = Library.root) throws {
         staging = root.appending(path: ".pending-\(UUID())", directoryHint: .isDirectory)
@@ -49,12 +57,20 @@ public final class Writer: Sendable {
         guard manager.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        func save(_ value: some Encodable, _ file: File) throws {
+        func save(_ value: some Encodable, _ file: RecordingFile) throws {
             try encoder.encode(value).write(to: staging.appending(path: file.rawValue), options: .atomic)
         }
         try save(recording.manifest, .manifest)
         try save(recording.transcript, .transcript)
-        try save(recording.events, .events)
+        var take = recording
+        take.events.pointer = recording.events.pointer.reduce(into: []) { points, point in
+            if let last = points.last, last.display == point.display, last.x == point.x,
+               last.y == point.y, last.width == point.width, last.height == point.height { return }
+            points.append(point)
+        }
+        try save(take.events, .events)
+        try take.writeText(in: staging)
+        try take.readme().write(to: staging.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd-HHmm"
@@ -77,7 +93,7 @@ public struct Reader {
         do {
             return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
                                                                options: .skipsHiddenFiles)
-                .filter { FileManager.default.fileExists(atPath: $0.appending(path: File.manifest.rawValue).path) }
+                .filter { FileManager.default.fileExists(atPath: $0.appending(path: RecordingFile.manifest.rawValue).path) }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
         } catch CocoaError.fileReadNoSuchFile { return [] }
     }
@@ -85,7 +101,7 @@ public struct Reader {
     public func read(_ folder: URL) throws -> Recording {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        func load<T: Decodable>(_ file: File) throws -> T {
+        func load<T: Decodable>(_ file: RecordingFile) throws -> T {
             try decoder.decode(T.self, from: Data(contentsOf: folder.appending(path: file.rawValue)))
         }
         return try Recording(manifest: load(.manifest), transcript: load(.transcript), events: load(.events))
@@ -107,12 +123,17 @@ extension Library {
                 let writer = try Writer(resuming: folder)
                 let files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
                 guard try files.allSatisfy({
-                    guard File(rawValue: $0.lastPathComponent) != nil else { return false }
+                    guard let file = RecordingFile(rawValue: $0.lastPathComponent),
+                          file != .frames, file != .cache else { return false }
                     let values = try $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     return values.isRegularFile == true && values.isSymbolicLink != true
                 }) else { continue }
                 if let url = try await writer.recover(files: Set(files.map(\.lastPathComponent))) {
                     recovered.append(url)
+                    Task.detached(priority: .utility) {
+                        do { try await Index.build(url) }
+                        catch { NSLog("Recovered recording index: %@", error.localizedDescription) }
+                    }
                 }
             } catch POSIXError.EAGAIN { continue }
             catch { failure = error }
@@ -124,7 +145,7 @@ extension Library {
 
 private extension Writer {
     func recover(files: Set<String>) async throws -> URL? {
-        guard files.contains(File.movie.rawValue) else {
+        guard files.contains(RecordingFile.movie.rawValue) else {
             try discard()
             return nil
         }
@@ -146,7 +167,7 @@ private extension Writer {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        func load<T: Decodable>(_ file: File) throws -> T? {
+        func load<T: Decodable>(_ file: RecordingFile) throws -> T? {
             guard files.contains(file.rawValue) else { return nil }
             let data = try Data(contentsOf: staging.appending(path: file.rawValue))
             do { return try decoder.decode(T.self, from: data) }
