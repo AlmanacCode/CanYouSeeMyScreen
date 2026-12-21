@@ -273,6 +273,10 @@ import Transcription
             transcribing = false
             _ = phase.accept(.published)
             indicator.show(.copied, notice: notice)
+            Task.detached(priority: .utility) {
+                do { try await Index.build(folder) }
+                catch { NSLog("Recording index: %@", error.localizedDescription) }
+            }
             if let notice { report?(notice) }
             report?("copied")
             copied = Task {
