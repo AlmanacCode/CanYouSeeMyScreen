@@ -123,8 +123,11 @@ def table(d, page):
         label(d, 1781, y + 7, "•••", 15, MUTED)
 
 
-def rules(d):
+def rules(d, page):
     title_area(d, 308, "Outbound rules", "Route shipment events to the systems that depend on them.")
+    if page.get("footer_code"):
+        label(d, 1445, 990, "Build", 11, MUTED, mono=True)
+        label(d, 1510, 990, page["footer_code"], 11, TEXT, mono=True)
     button(d, 1385, 228, 92, "Cancel")
     button(d, 1489, 228, 122, "Test delivery")
     button(d, 1622, 228, 114, "Save rule", True)
@@ -232,7 +235,7 @@ def render_page(page):
     if view == "table":
         table(draw, page)
     elif view == "buttons":
-        rules(draw)
+        rules(draw, page)
     elif view == "settings":
         settings(draw)
     elif view == "compare":

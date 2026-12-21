@@ -1,0 +1,31 @@
+{
+  "outboundRules": {
+    "actions": [
+      {"label": "Cancel", "height": 36},
+      {"label": "Test delivery", "height": 36},
+      {"label": "Save rule", "height": 36}
+    ]
+  },
+  "shipmentQueue": {
+    "columns": ["Shipment", "Recipient", "Warehouse", "Service", "Delivery status", "Created", "Updated", "Owner"],
+    "groupActions": ["Bulk archive", "CSV"],
+    "rowMenu": {
+      "anchor": "viewport",
+      "actions": ["Open shipment", "Copy tracking link", "Print packing slip"]
+    },
+    "retryBadge": {"enabled": false, "label": "Retry scheduled", "column": "Delivery status"},
+    "filters": ["All statuses", "In transit", "Delivered"],
+    "collapseNavigationDuringFilter": true
+  },
+  "exportSettings": [
+    {"label": "Send export receipts", "default": true},
+    {"label": "Include tracking links", "default": true},
+    {"label": "Use warehouse timezone", "default": false},
+    {"label": "Redact recipient notes", "default": false},
+    {"label": "Include audit reference", "default": true}
+  ],
+  "reconciliation": {
+    "postedLedger": {"netSettlementCents": 4871942},
+    "exportLedger": {"netSettlementCents": 4817942}
+  }
+}

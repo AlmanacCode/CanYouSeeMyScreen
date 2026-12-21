@@ -172,3 +172,22 @@ SCENARIOS = {
         scroll=[(0, 0), (10, 0), (17, 1030), (40, 1030)],
     ),
 }
+
+SCENARIOS["pointer-occlusion"] = fixture(
+    10, [page(0, "Outbound rules", "buttons", footer_code="F0-8B1rn-ZX9")],
+    [cue(4.2, "What's the exact build code right here?")],
+    [(0, 1440, 835), (2.9, 1480, 930), (4.0, 1541, 986),
+     (7.7, 1541, 986), (10, 1520, 940)],
+    [
+        ("What does the user want done?", "Read the exact build code F0-8B1rn-ZX9."),
+        ("What is the exact build code under the pointer?", "F0-8B1rn-ZX9."),
+        ("Where is the build code displayed?", "In the lower-right footer below the rule settings."),
+        ("Which page is open?", "Outbound rules."),
+    ],
+)
+
+# A stress repeat of the matched-value task with a 730 ms scroll.
+SCENARIOS["scrolling-fast"] = {
+    **SCENARIOS["scrolling-compare"],
+    "scroll": [(0, 0), (12.10, 0), (12.83, 1030), (40, 1030)],
+}

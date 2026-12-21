@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""cysms — inspect a screen recording
+
+Usage:
+  cysms show DIR [--grep TEXT]
+  cysms status DIR
+  cysms frame DIR SEC... [--box X,Y,W,H] [--focus] [--clean] [--compare]
+  cysms grid DIR START..END [--cols N] [--rows N]
+  cysms motion DIR START..END [--top N] [--strip]
+  cysms clip DIR START..END [--audio]
+  cysms words DIR
+  cysms audio DIR
+
+Times are seconds. Crops use native video pixels. Media commands print local
+paths. Open those paths with your image, audio or video reader. If a movie
+is still finalizing, use frames already listed in README.md and retry the
+needed extraction when status says ready.
+"""
+import json
+import os
+from pathlib import Path
+import sys
+
+
+def main():
+    if len(sys.argv) == 1 or "--help" in sys.argv:
+        print(__doc__)
+        return 0
+    if len(sys.argv) < 3:
+        print(usage_error(), file=sys.stderr)
+        return 2
+    verb = sys.argv[1]
+    if verb not in {"show", "status", "frame", "grid", "motion", "clip", "words", "audio"}:
+        print(f"Unknown command: {verb}", file=sys.stderr)
+        return 2
+    folder = Path(sys.argv[2]).expanduser().resolve()
+    if not folder.is_dir():
+        print(f"Recording folder does not exist: {folder}", file=sys.stderr)
+        return 1
+    ready = (folder / "recording.mp4").is_file()
+    if verb == "status":
+        print("ready" if ready else "finalizing")
+        return 0
+    if verb == "audio":
+        print((folder / "audio.wav").resolve(strict=True))
+        return 0
+    if verb == "words":
+        events = json.loads((folder / "events.json").read_text())
+        for word in events["words"]:
+            print(f'{word["start"]:.3f}\t{word["end"]:.3f}\t{word["word"]}')
+        return 0
+    if verb != "show" and not ready:
+        print("Movie is still finalizing. Use the listed frames or retry once it appears.", file=sys.stderr)
+        return 3
+    helper = Path(__file__).with_name("extract")
+    os.execv(str(helper), [str(helper), verb, str(folder), *sys.argv[3:]])
+
+
+def usage_error():
+    return "A recording folder is required. Run cysms --help."
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fieldwork operations</title>
+<style>
+  body {font: 16px system-ui; margin: 24px; color: #172336}
+  button, td, th {padding: 8px 16px}
+  button {margin: 4px}
+  nav {float: left; width: 240px; min-height: 400px; background: #17263a; color: white; padding: 12px}
+  nav.compact {width: 55px; overflow: hidden}
+  main {margin-left: 280px}
+  nav.compact + main {margin-left: 94px}
+  #menu {position: fixed; background: white; box-shadow: 0 4px 12px #0003; padding: 8px}
+</style>
+<nav>Fieldwork · Operations</nav>
+<main></main>
+<script type="module">
+const config = await fetch("console.json").then(response => response.json());
+const main = document.querySelector("main");
+main.innerHTML = "<h1>Outbound rules</h1>";
+for (const action of config.outboundRules.actions) {
+  const button = document.createElement("button");
+  button.textContent = action.label;
+  button.style.height = action.height + "px";
+  main.append(button);
+}
+const queue = config.shipmentQueue;
+main.insertAdjacentHTML("beforeend", "<h1>Shipment queue</h1>");
+const filter = document.createElement("select");
+filter.innerHTML = queue.filters.map(label => `<option>${label}</option>`).join("");
+filter.onchange = () => {
+  if (!queue.collapseNavigationDuringFilter) return;
+  document.querySelector("nav").classList.add("compact");
+  setTimeout(() => document.querySelector("nav").classList.remove("compact"), 300);
+};
+main.append(filter);
+for (const label of queue.groupActions) main.insertAdjacentHTML("beforeend", `<button>${label}</button>`);
+const table = document.createElement("table");
+const samples = {"Shipment": "SH-1046", "Recipient": "Fern Paper", "Warehouse": "West Depot",
+                 "Service": "Parcel", "Delivery status": "Processing", "Created": "Jan 29",
+                 "Updated": "10:15", "Owner": "Fulfillment"};
+table.innerHTML = "<tr>" + queue.columns.map(label => `<th>${label}</th>`).join("") + "<th></th></tr>";
+table.innerHTML += "<tr>" + queue.columns.map(label =>
+  `<td>${samples[label]}${queue.retryBadge.enabled && queue.retryBadge.column === label
+    ? " <small>" + queue.retryBadge.label + "</small>" : ""}</td>`).join("") + "<td><button id='actions'>⋯</button></td></tr>";
+main.append(table);
+document.querySelector("#actions").onclick = (event) => {
+  document.querySelector("#menu")?.remove();
+  const menu = document.createElement("div");
+  menu.id = "menu";
+  const anchor = event.currentTarget.getBoundingClientRect();
+  menu.style.left = (queue.rowMenu.anchor === "viewport" ? 523 : anchor.left) + "px";
+  menu.style.top = (queue.rowMenu.anchor === "viewport" ? 570 : anchor.bottom) + "px";
+  menu.innerHTML = queue.rowMenu.actions.map(label => `<div>${label}</div>`).join("");
+  document.body.append(menu);
+};
+document.onkeydown = event => { if (event.key === "Escape") document.querySelector("#menu")?.remove(); };
+main.insertAdjacentHTML("beforeend", "<h1>Export settings</h1>");
+for (const entry of config.exportSettings) {
+  const row = document.createElement("div");
+  const saved = localStorage.getItem(entry.label);
+  row.innerHTML = `<label>${entry.label} <input type="checkbox" ${(saved === null ? entry.default : saved === "true") ? "checked" : ""}></label>`;
+  row.querySelector("input").onchange = event => localStorage.setItem(entry.label, event.target.checked);
+  main.append(row);
+}
+main.insertAdjacentHTML("beforeend", "<h1>January reconciliation</h1>");
+const currency = (cents) => (cents / 100).toLocaleString("en-US", {style:"currency", currency:"USD"});
+for (const [section, total] of Object.entries(config.reconciliation)) {
+  main.insertAdjacentHTML("beforeend", `<h2>${section}</h2><p>Net settlement ${currency(total.netSettlementCents)}</p>`);
+}
+</script>

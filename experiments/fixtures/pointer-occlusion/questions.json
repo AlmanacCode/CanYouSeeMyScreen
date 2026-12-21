@@ -1,0 +1,22 @@
+[
+  {
+    "id": "overall",
+    "question": "What does the user want done?",
+    "answer": "Read the exact build code F0-8B1rn-ZX9."
+  },
+  {
+    "id": "q1",
+    "question": "What is the exact build code under the pointer?",
+    "answer": "F0-8B1rn-ZX9."
+  },
+  {
+    "id": "q2",
+    "question": "Where is the build code displayed?",
+    "answer": "In the lower-right footer below the rule settings."
+  },
+  {
+    "id": "q3",
+    "question": "Which page is open?",
+    "answer": "Outbound rules."
+  }
+]
