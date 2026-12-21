@@ -201,10 +201,18 @@ clipboard still held a three-minute-old paste.
 - **The agent's time to understand is a product metric.** Owner: "I don't want
   to wait 43 seconds for the agent to just be able to make sense of this" and
   "both time and tokens." Target: at most two tool steps from paste to a
-  correct answer with no skill installed. The folder shows an agent only what
-  it should open; the README is a complete brief; frames follow speech and
-  carry a caption; `cysms` has no verbs. Measurements and the definition of
+  correct answer with no skill installed. Measurements and the definition of
   "making sense": docs/research/agent-reading/efficiency.md.
+- **The folder, the notes and the command are NOT decided.** The coordinator
+  proposed a layout and a verbless `cysms` grammar from its own judgement and
+  the owner rejected the method: "Don't just make it on your own. Discuss,
+  think about it, look at the agents, and then based on that, based on what
+  they were trying to accomplish, figure it out." The design must be derived
+  from recorded agent behaviour (what each agent was trying to find out at
+  each step, what it reached for, what it lacked), across models, and
+  discussed with the owner before it is built or installed. What is in the
+  tree today is a candidate under test. The owner did ask for one thing
+  directly: a decently sized subtitle on the frames, with an on/off.
 - **Every practice recording is kept.** Setup no longer trashes an earlier
   practice take when a lesson is repeated; a recording is discarded only on
   the person's cancel or a slip.
