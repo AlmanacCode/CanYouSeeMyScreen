@@ -62,11 +62,17 @@ import Metal
     pipeline = try! device.makeRenderPipelineState(descriptor: desc)
   }
   public func clear() {
+    guard hasInk else { return }
     points.removeAll()
-    draw(CACurrentMediaTime(), nil)
+    layer.isHidden = true
+    layer.drawableSize = CGSize(width: 1, height: 1)
   }
   public func draw(_ now: Double, _ point: CGPoint?) {
     if let p = point {
+      if layer.isHidden {
+        layer.drawableSize = CGSize(width: layer.bounds.width * scale, height: layer.bounds.height * scale)
+        layer.isHidden = false
+      }
       let v = SIMD2<Float>(Float(p.x * scale), Float(layer.drawableSize.height - p.y * scale))
       if newStroke || points.last?.p != v {
         points.append(Sample(p: v, time: now, begins: newStroke || now - (points.last?.time ?? 0) > 0.15))
@@ -75,6 +81,11 @@ import Metal
     }
     while !points.isEmpty && now - points[min(1, points.count - 1)].time > 0.96 {
       points.removeFirst()
+    }
+    if points.isEmpty {
+      layer.isHidden = true
+      layer.drawableSize = CGSize(width: 1, height: 1)
+      return
     }
     guard let drawable = layer.nextDrawable(), let cmd = queue.makeCommandBuffer() else { return }
     let pass = MTLRenderPassDescriptor()

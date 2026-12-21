@@ -1,26 +1,35 @@
-# Take lifecycle at the owner-requested pause
+# Recording lifecycle
 
-## Done and verified
+## What happens at release
 
-- `swift build` and `scripts/test.sh` completed with zero warnings. All 21 tests passed. The new legacy test decodes an events file with a keys array and checks that encoding drops it. The existing publication test covers a locked staging directory, rename collisions and explicit discard.
-- B. Source inspection found no remaining keyboard field in the recording, trace, Archive or CLI. The monitor forwards pointer input only. Both keyboard taps check secure input before extracting keys. The posted-event harness no longer relies on recorded key data.
-- Before the pause, one baseline terminal capture took 302 ms from chord to first frame and 461 ms from release to publication. Load averages were 6.22, 6.21 and 6.65. There is no comparable after measurement.
-- A synthetic AVAssetWriter experiment wrote 180 changing solid frames at 320 × 240 and 30 fps with HEVC. Exiting without finish left the ordinary MP4 without a moov atom. ffprobe could read 5 of 6 seconds with a one-second movieFragmentInterval. Completed files were 14,323 bytes ordinary and 16,624 bytes fragmented. The extra 2,301 bytes on this tiny video do not estimate real screen overhead. Production still uses ordinary MP4. A hard kill before finalization can lose the entire take.
+The shortcut stops forwarding mouse input immediately. The pill stays in Finishing and the next shortcut cannot claim input. Capture seals the sample queue, stops the microphone and starts display shutdown independently of movie completion. An unresolved stream prevents another capture. A writer callback can settle only once and has an eight-second deadline. Normal quit allows twelve seconds for publication.
 
-## Implemented, verification incomplete
+Only cancellation calls discard in the take state machine. A stopped writer with readable video can publish its remaining duration. An unsettled writer stays in staging because it may still change the file. Sidecar or rename errors also leave staging intact. The alert offers Show in Finder. Launch recovery checks the staging lock and decodes a frame before publishing. The separate Recording module still removes empty or recognized invalid media during recovery.
 
-- A. Recording → sealing → durable movie → published folder. Explicit cancellation branches to discard during sealing. Stream shutdown and writer completion run independently, with one-shot deadlines. A stop timeout quarantines the stream until relaunch. Sidecar or rename failures leave staging in place. Interruption requests a normal stop with a manifest reason. Secure input seals immediately because the app can no longer reliably observe release. A display change currently gets the generic shortcut interruption reason. Quit waits up to 12 seconds. Microphone notifications mark the last audio time and leave video running.
-- Launch recovery checks UUID staging directories, an exclusive lock, regular files, positive duration, a video track and image decoding at zero. It publishes usable movies with an interruption reason and reconstructs missing metadata. Missing movies and recognized invalid media are removed. Other read failures leave staging intact. Recovery, writer timeout, concurrent access, OS interruption and mic unplug still need dedicated tests.
-- C. Publication prepares the item first. Repair requires the observed helper paste count, a single plain item and the bare dictation. It no longer matches arbitrary prepublication or old clipboard text. A failed system write after clearing can still lose the clipboard. A restore of the old clipboard can still replace the recording paste. The private-board regression and full live matrix remain open.
-- D. The filter checks helper PID and adopted UUID, expires on an observed successor, and waits up to eight seconds after collection for a late paste. Flow can clear its UUID before inserting. A 150 ms grace period leaked A in the first experiment. The current version also checks for a concealed item when the UUID is absent. That is weaker than a positive UUID match. Four forced-timeout attempts blocked the late paste before focus was lost. The adjacent A/B proof, ten timeout runs, 22-take run and seven branches remain incomplete. The adjacent harness starts B when A returns its result. Starting B on UUID clearance alone did not reliably start B.
-- E. The pill stays in finishing during publication. Shortcut admission runs before claiming input. Partial Apple results, lost speech chunks and mic loss propagate to optional transcript and manifest partial fields. Manifest also exposes interruption and audioEndedAt in seconds. Live UI, interruption playback, admission and partial-result checks remain open. No signed app verification in this pass.
+A lost microphone marks the last audio time. Dropped input or incomplete recognition marks a partial transcript. If Apple supplies the text after a Wispr failure, the pill and saved issue give the same reason. A successful fallback can finish the setup lesson.
 
-## Not started
+## Movie decision
 
-- Owner decision. Every Wispr-to-Apple fallback must visibly identify Apple and give the reason, including stopped, signed out, history unreadable, timeout or busy. Save the reason with the recording. The existing issue field retains failures, but the visible explanation is outstanding.
-- Owner decision. No additional warning about Wispr sending audio to its servers is requested. People using Wispr already opted into that service.
-- Dedicated lifecycle fault-injection tests and the remaining app-wide quiet-failure review are outstanding. Fragmented production writing has not been enabled.
+Production writes ordinary H.264 MP4. The test explicitly turns on one-second fragments for one synthetic writer. It copies the bytes before finish, recovers the copy from staging, opens both files with AVAssetReader and AVAssetImageGenerator and checks that the recovered frame index completes. This proves a recovery option for these video-only files. It does not prove compatibility in every player or with live microphone audio.
 
-## Changes outside assigned paths
+The [controlled container comparison](capture.md) measured 81, 72 and 103 ms to finish ordinary movies of 5, 60 and 300 seconds. Fragmentation took 87, 82 and 163 ms. With no evidence of equal release latency, keep ordinary MP4. A hard kill before finalization can still lose the take.
 
-- `Sources/App/Tray/WindowCheck.swift:51` removed only the `keys: [],` argument from the events initializer, as explicitly authorized. No other outside-path edits.
+## Clipboard and Wispr
+
+The release change count protects intervening copies. Publication prepares the new item and snapshots old representations before clearing. A failed write attempts rollback only while the cleared count is still ours. macOS provides no atomic compare-and-replace operation. Another writer can still race the check, and even rollback can fail.
+
+The keyboard monitor routes the helper's Command-V. A candidate requires the helper PID and the owned active UUID. If Flow has already cleared the UUID, it requires the exact formatted result from that UUID and a concealed clipboard item. A new Fn-only gesture retires the candidate synchronously. One attempted pair consumes it. A timeout can continue collecting evidence for the owned row. Elapsed time never authorizes suppression. Only an intercepted helper write can authorize repair. There is no text-based polling of later clipboard contents.
+
+Two guarantees remain unavailable. A restoration of the prior clipboard has no writer identity and can look identical to a fresh user copy. Leave it alone. The helper event itself carries no session ID. If the UUID has cleared before the row is readable, a new gesture intervenes or secure input prevents interception, a late insertion can escape. Identical concealed texts without an observed successor are also ambiguous. A per-session no-insertion interface would resolve this. See [the measured clipboard behavior](../quirks/wispr-clipboard-restore.md) and [session identity](../quirks/wispr-session-uuid.md).
+
+## Work off the critical path
+
+Apple preparation is cached by locale. Only Apple selection warms the microphone on Fn alone. Writer setup overlaps the screenshot. SQLite opens on a detached task and queries run on the history actor. A ready Wispr result returns immediately. The clipboard receives the published folder before the background task awaits Apple timings, aligns words, atomically rewrites the transcript and builds the index. Quitting during that task can leave an unindexed recording.
+
+The mouse tap is disabled at idle. Empty ink clears submit no GPU work. Clearing or fading the trail shrinks the drawable pool. The sample queue releases its buffered samples, preparing writer and movie. The stream output is detached after shutdown. Hardware and framework caches remain unmeasured. The earlier 28 to 260 MB increase cannot be attributed fully by reading code. Video bitrate scales with pixel count and frame rate, retaining 8 Mb/s for 1080p at 30 fps.
+
+## Verification
+
+The unit suite uses fake transcription engines, a private pasteboard, temporary directories, a missing callback and generated pixels. It exercises failure retention, cancellation, publication with interruption reasons, shortcut admission, clipboard races, fallback reasons, deferred timings and fragment recovery. OS notification delivery, actual memory, end-to-end speed and the notch are checked by reading only. No app launch, real input, screen capture, microphone capture or Wispr session was used.
+
+First live check when authorized: release a Wispr recording and immediately dictate normally into a scratch editor. Check the recording text never enters the editor and the next dictation does. Repeat with a late result. Then check a stopped-Wispr fallback, interruption playback and memory after two takes.

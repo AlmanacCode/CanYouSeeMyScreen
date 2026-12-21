@@ -23,7 +23,7 @@ import Transcription
         didSet { if transcribing != oldValue { onTranscribing?(transcribing) } }
     }
     var onTranscribing: ((Bool) -> Void)?
-    private var speech: Task<Transcript, Never>?
+    private var speech: Task<Dictation.Result, Never>?
     private var issue: String?
     private var dropped = false
     private var quitting = false
@@ -42,9 +42,11 @@ import Transcription
     }
 
     private func bindShortcut() {
+        shortcut.filterPaste = WisprFlow.filterPaste
+        shortcut.onFunctionDown = WisprFlow.nextGesture
         shortcut.canStart = { [weak self] in
             guard let self else { return false }
-            guard ready, !quitting, phase != .finishing, recorder.available else {
+            guard ready, !quitting, phase.acceptsRecording, recorder.available else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if phase == .finishing { indicator.show(.finishing) }
@@ -72,6 +74,10 @@ import Transcription
     func prepare() async throws {
         ready = false
         try await recorder.prepare(display: indicator.display, excluding: indicator.excluded)
+        Task {
+            do { try await Dictation.apple.prepare(locale: .current, vocabulary: []) }
+            catch { NSLog("Apple speech preparation: %@", error.localizedDescription) }
+        }
         ready = true
     }
 
@@ -110,7 +116,7 @@ import Transcription
             if phase == .idle || phase == .copied {
                 let now = DispatchTime.now().uptimeNanoseconds
                 firstFn = Date().addingTimeInterval(-Double(now - min(now, time)) / 1e9)
-                recorder.warm()
+                if Dictation.Choice.selected == .apple { recorder.warm() }
             }
             return
         }
@@ -138,7 +144,7 @@ import Transcription
             shortcut.stopRegion = indicator.stopRegion
         case .up, .cancel:
             transcribing = event == .up
-            if transcribing && flow != nil { paste = RecordingPaste(clipboard) }
+            if transcribing { paste = RecordingPaste(clipboard) }
             shortcut.stopRegion = nil
             recorder.seal()
             if event == .cancel { speech?.cancel() }
@@ -167,7 +173,7 @@ import Transcription
             let (stream, feed) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingOldest(256))
             audio = feed
             let generation = generation
-            speech = Task { [flow] in await Dictation.record(stream, flow: flow) }
+            speech = Task { [flow] in await Dictation.record(stream, primary: flow, local: Dictation.apple) }
             try await recorder.start(url: writer.movie, display: display, at: clock(trace.start)) {
                 [weak self] samples, offset in
                 let gap: Bool
@@ -195,7 +201,8 @@ import Transcription
     }
 
     private func fail(_ error: Error) {
-        interrupt(error.localizedDescription)
+        NSLog("Screen capture: %@", error.localizedDescription)
+        interrupt((error as? CaptureError)?.errorDescription ?? "Screen recording stopped unexpectedly.")
     }
 
     func interrupt(_ reason: String) {
@@ -209,7 +216,7 @@ import Transcription
 
     func terminate() async {
         quitting = true
-        interrupt("Application quit")
+        interrupt("The app quit during recording.")
         let deadline = ContinuousClock.now + .seconds(12)
         while phase == .finishing && .now < deadline {
             do { try await Task.sleep(for: .milliseconds(25)) }
@@ -221,6 +228,19 @@ import Transcription
         guard phase == .locked else { return }
         handle(.up)
         shortcut.interrupt()
+    }
+
+    private func published(notice: String?, savedOnly: Bool = false) {
+        transcribing = false
+        _ = phase.accept(.published)
+        indicator.show(.copied, notice: notice, savedOnly: savedOnly)
+        if let notice { report?(notice) }
+        if !savedOnly { report?("copied") }
+        copied = Task {
+            do { try await Task.sleep(for: .seconds(notice == nil ? 1.6 : 4)) }
+            catch { return }
+            if phase.accept(.reset) { indicator.show(.idle) }
+        }
     }
 
     private func end(_ time: UInt64, cancel: Bool) async {
@@ -236,20 +256,29 @@ import Transcription
             trace = Trace(start: 0)
         }
         var take = Take.recording
+        var notice: String?
         do {
             guard let pending else {
                 if cancel { throw CancellationError() }
                 throw CaptureError.notRecording
             }
-            var transcript = Transcript(text: "", words: [], issue: "Dictation did not start")
-            var notice: String?
+            var transcript = Transcript(text: "", words: [], issue: "Dictation did not start.")
+            var timings: Task<[Word], Never>?
             let folder = try await take.finish(cancel: cancel, stop: { discard in
-                try await recorder.stop(at: clock(time), discard: discard)
+                do { return try await recorder.stop(at: clock(time), discard: discard) }
+                catch {
+                    guard !discard else { throw error }
+                    return try await Take.playableRemainder(pending.movie, after: error)
+                }
             }, discard: pending.discard) { capture in
                 audio?.finish()
-                if let speech { transcript = await speech.value }
+                if let speech {
+                    let result = await speech.value
+                    transcript = result.transcript
+                    timings = result.timings
+                }
                 let settings = recorder.settings
-                var manifest = Manifest(date: date, duration: trace.seconds(time),
+                var manifest = Manifest(date: date, duration: capture.recoveredDuration ?? trace.seconds(time),
                                         width: settings.width, height: settings.height)
                 manifest.interruption = issue ?? capture.interruption
                 manifest.audioEndedAt = capture.audioEndedAt
@@ -259,45 +288,68 @@ import Transcription
                 manifest.partial = transcript.partial
                 if let reason = transcript.issue {
                     NSLog("Transcription: %@", reason)
-                    report?("transcription \(reason)")
+                    if transcript.engine == nil { report?("transcription \(reason)") }
                 }
-                if manifest.interruption != nil { notice = "Interrupted" }
+                if flow != nil && transcript.engine == "apple-local" {
+                    notice = transcript.issue
+                    if transcript.partial == true { notice = (notice ?? "") + " Some audio is missing." }
+                }
+                else if manifest.interruption != nil { notice = "Interrupted" }
                 else if transcript.partial == true { notice = "Partial" }
                 else if transcript.engine == nil { notice = "No speech" }
                 let data = Recording(manifest: manifest, transcript: transcript, events: trace.events)
                 return try await Task.detached { try pending.publish(data) }.value
             }
             guard let folder else { throw CancellationError() }
+            let result = Dictation.Result(transcript: transcript, timings: timings)
+            defer {
+                Task.detached(priority: .utility) {
+                    do {
+                        try await result.finalize(in: folder)
+                        try await Index.build(folder)
+                    } catch { NSLog("Recording timings or index: %@", error.localizedDescription) }
+                }
+            }
             try (paste ?? RecordingPaste(clipboard)).publish(Library.paste(transcript.text, folder: folder),
-                                                             dictation: transcript.text, attemptedAt: flow?.attemptedAt)
-            transcribing = false
-            _ = phase.accept(.published)
-            indicator.show(.copied, notice: notice)
-            Task.detached(priority: .utility) {
-                do { try await Index.build(folder) }
-                catch { NSLog("Recording index: %@", error.localizedDescription) }
-            }
-            if let notice { report?(notice) }
-            report?("copied")
-            copied = Task {
-                do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-                if phase.accept(.reset) { indicator.show(.idle) }
-            }
+                dictation: transcript.text, attemptedAt: flow?.attemptedAt, flow: flow)
+            published(notice: notice)
         } catch {
             speech?.cancel()
             audio?.finish()
             _ = await speech?.value
-            _ = phase.accept(.reset)
-            indicator.show(.idle)
+            if error is RecordingPaste.Failure {
+                published(notice: notice, savedOnly: true)
+            } else {
+                _ = phase.accept(.reset)
+                indicator.show(.idle)
+            }
             if cancel && error is CancellationError { report?("cancelled") }
             else if quitting { NSLog("Recording shutdown: %@", error.localizedDescription) }
-            else { show(error) }
+            else if let pending, FileManager.default.fileExists(atPath: pending.movie.path) {
+                show(error, retained: pending.movie)
+            } else { show(error) }
         }
     }
 
-    func show(_ error: Error) {
+    func show(_ error: Error, retained: URL? = nil) {
         if let report { report("error \(error)"); return }
         let alert = NSAlert()
+        if error is RecordingPaste.Failure {
+            alert.messageText = "Recording saved"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return
+        }
+        if let retained {
+            alert.messageText = "The unfinished video was kept"
+            alert.informativeText = "Free some disk space and reopen the app to retry recovery.\n\n" + retained.path
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Show in Finder")
+            if alert.runModal() == .alertSecondButtonReturn {
+                NSWorkspace.shared.activateFileViewerSelecting([retained])
+            }
+            return
+        }
         alert.messageText = "Couldn’t complete the recording"
         alert.informativeText = "\(error.localizedDescription) Check screen and microphone access and available disk space."
         alert.runModal()

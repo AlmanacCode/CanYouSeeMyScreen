@@ -157,6 +157,9 @@ public struct ShortcutState {
     private var dragging = false
     private var state: ShortcutState
     private let onEvent: @MainActor (ShortcutEvent, UInt64) -> Void
+    public var filterPaste: ((pid_t, Bool) -> Bool)?
+    public var onFunctionDown: (() -> Void)?
+    private var mouse: CFMachPort?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var timer: Timer?
@@ -165,7 +168,6 @@ public struct ShortcutState {
     private var sleeping = false
     private var sessionInactive = false
     private var paused: Bool { suspended || sleeping || sessionInactive }
-    private var reportedDisabled = false
 
     public init(
         shortcut: Shortcut = .standard, onEvent: @escaping @MainActor (ShortcutEvent, UInt64) -> Void
@@ -181,28 +183,19 @@ public struct ShortcutState {
     public func start() -> Bool {
         precondition(Thread.isMainThread)
         guard tap == nil else { return true }
-        let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .keyUp,
-            .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
-            .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp].reduce(0) {
-            $0 | (1 << $1.rawValue)
-        }
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: mask, callback: { _, type, event, context in
-                let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
-                let pointer = Unmanaged.passUnretained(event).toOpaque()
-                let swallow = MainActor.assumeIsolated {
-                    monitor.receive(type, Unmanaged<CGEvent>.fromOpaque(pointer).takeUnretainedValue())
-                }
-                return swallow ? nil : Unmanaged.passUnretained(event)
-            }, userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
-        guard let runLoopSource = CFMachPortCreateRunLoopSource(nil, port, 0) else {
-            CFMachPortInvalidate(port)
-            return false
-        }
+        guard let (port, runLoopSource) = install([.flagsChanged, .keyDown, .keyUp]) else { return false }
         tap = port
         source = runLoopSource
+        guard let (mouse, mouseSource) = install([
+            .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp
+        ]) else {
+            tearDown()
+            return false
+        }
+        self.mouse = mouse
+        CGEvent.tapEnable(tap: mouse, enable: false)
+        CFRunLoopAddSource(CFRunLoopGetMain(), mouseSource, .commonModes)
         _ = state.cancel()
         tick()
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
@@ -218,6 +211,26 @@ public struct ShortcutState {
             })
         }
         return true
+    }
+
+    private func install(_ types: [CGEventType]) -> (CFMachPort, CFRunLoopSource)? {
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: { _, type, event, context in
+                let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
+                let pointer = Unmanaged.passUnretained(event).toOpaque()
+                let swallow = MainActor.assumeIsolated {
+                    monitor.receive(type, Unmanaged<CGEvent>.fromOpaque(pointer).takeUnretainedValue())
+                }
+                return swallow ? nil : Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return nil }
+        guard let runLoopSource = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            CFMachPortInvalidate(port)
+            return nil
+        }
+        return (port, runLoopSource)
     }
 
     // The host can also bind its screen-lock/session lifecycle to these methods.
@@ -239,7 +252,6 @@ public struct ShortcutState {
         suspended = false
         sleeping = false
         sessionInactive = false
-        reportedDisabled = false
     }
 
 
@@ -250,6 +262,8 @@ public struct ShortcutState {
         observers.removeAll()
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
+        if let mouse { CFMachPortInvalidate(mouse) }
+        mouse = nil
         source = nil
         tap = nil
     }
@@ -267,18 +281,17 @@ public struct ShortcutState {
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            interrupt("Keyboard monitoring stopped")
-            reportedDisabled = type == .tapDisabledByUserInput
-            if type == .tapDisabledByTimeout, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            interrupt("Keyboard monitoring stopped.")
+            if let tap, !paused { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
-            interrupt("Secure input or session change")
+            interrupt("Secure input or a session change stopped recording.")
             return false
         }
 
         let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(type)
-        if !keyboard && (timer != nil || [.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)) {
+        if !keyboard && timer != nil {
             onInput?(Input(type: type, timestamp: event.timestamp, location: event.location,
                            button: Int(event.getIntegerValueField(.mouseEventButtonNumber))))
         }
@@ -288,6 +301,7 @@ public struct ShortcutState {
                 dragging = true
                 _ = state.cancel()
                 emit(.up, at: event.timestamp)
+                return true
             }
         }
         if dragging && [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(type) {
@@ -296,9 +310,13 @@ public struct ShortcutState {
         }
         guard keyboard else { return false }
         let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        if key == 9, type == .keyDown || type == .keyUp, event.flags.contains(.maskCommand),
+           let filterPaste, filterPaste(pid_t(truncatingIfNeeded: event.getIntegerValueField(.eventSourceUnixProcessID)),
+                                        type == .keyDown) { return true }
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if type == .flagsChanged && key == 63 &&
             event.flags.intersection(Shortcut.modifiers) == .maskSecondaryFn && timer == nil {
+            onFunctionDown?()
             onEvent(.warm, event.timestamp)
         }
         var next = state
@@ -309,12 +327,13 @@ public struct ShortcutState {
         return result.swallow
     }
 
-    public func interrupt(_ reason: String = "Shortcut interrupted") {
+    public func interrupt(_ reason: String = "The recording shortcut was interrupted.") {
         dragging = false
         guard state.cancel() != nil else { return }
         timer?.invalidate()
         timer = nil
         drawing = false
+        if let mouse { CGEvent.tapEnable(tap: mouse, enable: false) }
         if let onInterruption { onInterruption(reason) }
         else { onEvent(.up, DispatchTime.now().uptimeNanoseconds) }
     }
@@ -327,24 +346,35 @@ public struct ShortcutState {
     }
 
     private func tick() {
-        guard let tap, !reportedDisabled, !paused, !IsSecureEventInputEnabled(),
+        guard let tap, !paused, !IsSecureEventInputEnabled(),
               CGEvent.tapIsEnabled(tap: tap) else {
-            interrupt(sleeping ? "Sleep" : sessionInactive ? "Session inactive" : "Input monitoring unavailable")
+            if sleeping { interrupt("The Mac went to sleep.") }
+            else if sessionInactive { interrupt("The session ended.") }
+            else if IsSecureEventInputEnabled() { interrupt("Secure input stopped recording.") }
+            else { interrupt("Keyboard monitoring became unavailable.") }
             return
         }
         let flags = CGEventSource.flagsState(.combinedSessionState)
         let keyDown = state.shortcut.key.map { CGEventSource.keyState(.combinedSessionState, key: $0) } ?? false
         var next = state
         if next.reconcile(flags: flags, keyDown: keyDown) == .cancel {
-            interrupt("Shortcut release missed")
+            interrupt("The recording shortcut was released.")
         } else { state = next }
     }
 
     private func emit(_ event: ShortcutEvent?, at timestamp: UInt64 = DispatchTime.now().uptimeNanoseconds) {
         guard let event else { return }
         switch event {
-        case .down: drawing = true; reconcileWhileActive()
-        case .up, .cancel: timer?.invalidate(); timer = nil; drawing = false
+        case .down:
+            drawing = true
+            if let mouse { CGEvent.tapEnable(tap: mouse, enable: true) }
+            reconcileWhileActive()
+        case .up, .cancel:
+            timer?.invalidate()
+            timer = nil
+            drawing = false
+            dragging = false
+            if let mouse { CGEvent.tapEnable(tap: mouse, enable: false) }
         case .lock: drawing = false
         case .warm: break
         }

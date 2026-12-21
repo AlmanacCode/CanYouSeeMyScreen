@@ -1,3 +1,4 @@
+import Shortcut
 import AppKit
 import Transcription
 import Recording
@@ -15,6 +16,12 @@ import Speech
 
     static func run() async throws {
         let app = NSApplication.shared
+        let guardMonitor = ShortcutMonitor { _, _ in }
+        guardMonitor.canStart = { false }
+        guardMonitor.filterPaste = WisprFlow.filterPaste
+        guardMonitor.onFunctionDown = WisprFlow.nextGesture
+        guard guardMonitor.start() else { throw FlowFailure.noPasteGuard }
+        defer { guardMonitor.stop() }
         if CommandLine.arguments.contains("timing") { try await timing(); return }
         app.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 480,height: 180),styleMask: [.titled],backing: .buffered,defer: false)
@@ -124,7 +131,7 @@ import Speech
             let delay = -stop.timeIntervalSinceNow
             let paste = Library.paste(text,folder:URL.homeDirectory.appending(path:"Movies/CanYouSeeMyScreen/test-\(index)"))
             if index != 21 {
-                try publication.publish(paste, dictation: text, attemptedAt: engine.attemptedAt)
+                try publication.publish(paste, dictation: text, attemptedAt: engine.attemptedAt, flow: engine)
             }
             try await Task.sleep(for:.seconds(3))
             monitor.cancel()

@@ -16,7 +16,7 @@ import Coast
     ring.borderColor = paint.ring.cgColor
     ring.backgroundColor = paint.ringFill.cgColor
   }
-  public init(_ screen: NSScreen, flat: Bool, rows: [Recent]) {
+  public init(_ screen: NSScreen, flat: Bool) {
     self.screen = screen
     let geometry = NotchGeometry(screen, flat: flat)
     let anchor = geometry.anchor
@@ -25,7 +25,6 @@ import Coast
     pill = Pill(frame: CGRect(x: 0, y: 0, width: width, height: Coast.panelSize.height))
     panel.contentView = pill
     pill.mount(geometry)
-    pill.rows = rows
     ink = Overlay(screen.frame, above: 0)
     ink.contentView!.wantsLayer = true
     hud = Overlay(screen.frame, above: 0)

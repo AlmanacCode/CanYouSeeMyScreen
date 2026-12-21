@@ -9,8 +9,10 @@ import Shortcut
     #expect(phase.accept(.shortcut(.down)) == true)
     #expect(phase.accept(.shortcut(.up)) == true)
     #expect(!phase.accept(.started) == true)
+    #expect(!phase.acceptsRecording)
     #expect(!phase.accept(.shortcut(.down)) == true)
     #expect(phase.accept(.published) == true)
+    #expect(phase.acceptsRecording)
     #expect(phase.accept(.reset) == true)
     #expect(phase == .idle)
 }

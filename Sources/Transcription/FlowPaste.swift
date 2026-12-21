@@ -5,80 +5,76 @@ import AppKit
 @MainActor final class FlowPaste {
     private let pid: pid_t
     private var tail: CFMachPort?
-    private var tap: CFMachPort?
     private(set) var attemptedAt: Int?
-    var uuid: String?
-    private var expired = false
-    private var observer: Task<Void, Error>?
+    private static var pending: FlowPaste?
+    private static var gesture = 0
+    private let generation = FlowPaste.gesture
+    var currentGesture: Bool { generation == Self.gesture }
+    private static var swallowedDown: pid_t?
+    private var uuid: String?
+    private var text: String?
+    var onAttempt: ((Int, String) -> Void)?
+
+    init(pid: pid_t) { self.pid = pid }
 
     func follow(_ id: String) {
         uuid = id
-        observer = Task { [weak self] in
-            while let self, !Task.isCancelled && !attempted {
-                let active = try FlowPreferences.read().activeDictationSession
-                if let active, active.uuid != id {
-                    expired = true
-                    close()
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(80))
-            }
-        }
+        if currentGesture { Self.pending = self }
     }
-    var attempted: Bool { attemptedAt != nil }
 
-    private func claim() -> Bool {
-        guard !expired, !attempted, let uuid else { return false }
+    func formatted(_ value: String) { text = value }
+
+    static func successor() {
+        gesture += 1
+        pending = nil
+        swallowedDown = nil
+    }
+
+    static func matches(owned: String, active: String?, formatted: String?, concealed: String?) -> Bool {
+        if let active { return active == owned }
+        guard let formatted, !formatted.isEmpty else { return false }
+        return concealed == formatted
+    }
+
+    static func filter(_ source: pid_t, down: Bool) -> Bool {
+        if !down {
+            guard swallowedDown == source else { return false }
+            swallowedDown = nil
+            return true
+        }
+        guard let take = pending, source == take.pid, let uuid = take.uuid else { return false }
+        // Consume at most one down/up pair. A successor or an ambiguous
+        // helper request retires this candidate, even if the text repeats.
+        pending = nil
         do {
-            // Flow may clear the UUID before insertion. After that, require
-            // a concealed item and reject any observed successor session.
-            if let active = try FlowPreferences.read().activeDictationSession {
-                guard active.uuid == uuid else { return false }
-            } else {
-                guard NSPasteboard.general.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true
-                else { return false }
-            }
-            attemptedAt = NSPasteboard.general.changeCount
+            let active = try FlowPreferences.read().activeDictationSession?.uuid
+            let board = NSPasteboard.general
+            let count = board.changeCount
+            let concealed = board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
+                ? board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            guard matches(owned: uuid, active: active, formatted: take.text, concealed: concealed),
+                  board.changeCount == count else { return false }
+            swallowedDown = source
+            take.attemptedAt = count
+            if let concealed { take.onAttempt?(count, concealed) }
             return true
         } catch {
-            NSLog("Unable to verify Flow insertion: %@", String(describing: error))
+            NSLog("Unable to verify Flow insertion: %@", error.localizedDescription)
             return false
         }
     }
 
-    init(pid: pid_t) throws {
-        self.pid = pid
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue),
-            callback: { _, type, event, context in
-                let guardTap = Unmanaged<FlowPaste>.fromOpaque(context!).takeUnretainedValue()
-                guard !IsSecureEventInputEnabled() else { return Unmanaged.passUnretained(event) }
-                let source = event.getIntegerValueField(.eventSourceUnixProcessID)
-                let paste = event.getIntegerValueField(.keyboardEventKeycode) == 9 && event.flags.contains(.maskCommand)
-                let swallow = MainActor.assumeIsolated {
-                    if type == .tapDisabledByTimeout, let tap = guardTap.tap {
-                        CGEvent.tapEnable(tap: tap, enable: true)
-                    }
-                    if source == guardTap.pid && paste {
-                        return type == .keyUp ? guardTap.attempted : guardTap.claim()
-                    }
-                    return false
-                }
-                return swallow ? nil : Unmanaged.passUnretained(event)
-            }, userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { throw FlowFailure.noPasteGuard }
-        tap = port
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
-    }
+    var waiting: Bool { Self.pending === self }
+    var needsText: Bool { waiting && text == nil }
 
     func close() {
-        observer?.cancel()
-        observer = nil
-        if let tap { CFMachPortInvalidate(tap) }
+        if waiting { Self.pending = nil }
+        stopPosting()
+    }
+
+    func stopPosting() {
         if let tail { CFMachPortInvalidate(tail) }
         tail = nil
-        tap = nil
     }
 }
 
@@ -96,7 +92,10 @@ extension FlowPaste {
                     if event.getIntegerValueField(.eventSourceUserData) == FlowPaste.tag { return nil }
                     return Unmanaged.passUnretained(event)
                 }, userInfo: nil
-            ) else { return }
+            ) else {
+                NSLog("Could not protect the Wispr shortcut.")
+                return
+            }
             tail = port
             CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
         }
@@ -137,10 +136,10 @@ extension FlowPaste {
         }
     }
 
-    func restore(ifDictation text: String) async throws {
+    func restore(ifDictation text: String, attemptedAt: Int?) async throws {
         try await Task.sleep(for: .milliseconds(1250))
         let now = board.changeCount
-        guard now != count,
+        guard now != count, now == attemptedAt, board.pasteboardItems?.count == 1,
               board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) == text,
               board.changeCount == now else { return }
         board.clearContents()

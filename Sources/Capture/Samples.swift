@@ -7,6 +7,9 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
     let queue = DispatchQueue(label: "screen.samples", qos: .userInitiated)
     var inputClock: CMClock?
     var gate: CMTime?
+    var preparing: Result<Movie, Error>?
+    var audioGap = false
+    var disconnected = false
     var movie: Movie?
     var buffered: [CMSampleBuffer] = []
     var selected: ObjectIdentifier?
@@ -14,6 +17,9 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
 
     func reset() {
         gate = nil
+        preparing = nil
+        audioGap = false
+        disconnected = false
         buffered.removeAll()
         selected = nil
         failed = nil
@@ -25,18 +31,30 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
 
     private func send(_ sample: CMSampleBuffer, since gate: CMTime) {
         guard let clock = inputClock, let description = sample.formatDescription,
-              let format = CMAudioFormatDescriptionGetStreamBasicDescription(description) else { return }
+              let format = CMAudioFormatDescriptionGetStreamBasicDescription(description) else {
+            audioGap = true
+            return
+        }
         let pts = CMSyncConvertTime(sample.presentationTimeStamp, from: clock, to: CMClockGetHostTimeClock())
         let rate = format.pointee.mSampleRate
-        guard pts.isNumeric, rate > 0 else { return }
+        guard pts.isNumeric, rate > 0 else {
+            audioGap = true
+            return
+        }
         let offset = max(0, Int(ceil((gate - pts).seconds * rate)))
         guard offset < sample.numSamples else { return }
         var passing: CMSampleBuffer? = sample
         if offset > 0, CMSampleBufferCopySampleBufferForRange(
             allocator: nil, sampleBuffer: sample, sampleRange: CFRange(location: offset, length: sample.numSamples - offset),
             sampleBufferOut: &passing
-        ) != noErr { return }
-        guard let passing else { return }
+        ) != noErr {
+            audioGap = true
+            return
+        }
+        guard let passing else {
+            audioGap = true
+            return
+        }
         let duration = CMTime(value: 1, timescale: Int32(rate.rounded()))
         var timing = CMSampleTimingInfo(duration: duration,
                                         presentationTimeStamp: pts + CMTime(value: Int64(offset), timescale: duration.timescale),
@@ -44,16 +62,21 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
         var stamped: CMSampleBuffer?
         guard CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: passing, sampleTimingEntryCount: 1,
                                                    sampleTimingArray: &timing, sampleBufferOut: &stamped) == noErr,
-              let stamped else { return }
+              let stamped else {
+            audioGap = true
+            return
+        }
         if let movie { movie.microphone(stamped); reportFailure() }
         else if buffered.count < 64 { buffered.append(stamped) }
+        else { audioGap = true }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         let id = ObjectIdentifier(stream)
         queue.async {
             guard id == self.selected else { return }
-            self.failed?(error)
+            NSLog("Display stream: %@", error.localizedDescription)
+            self.failed?(CaptureError.streamStopped)
             self.failed = nil
         }
     }
@@ -75,6 +98,7 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
     @MainActor func close(at end: CMTime, discard: Bool) async throws -> CaptureResult {
         try await captureDeadline("finish movie") { pending in
             queue.async {
+                if self.audioGap { self.movie?.speechGap = true }
                 self.reset()
                 guard let movie = self.movie else {
                     pending.resolve(.failure(CaptureError.empty))
@@ -87,7 +111,10 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
                     return
                 }
                 do {
-                    let tick = CMTime(value: 1, timescale: Settings().fps)
+                    guard movie.writer.status == .writing else {
+                        throw movie.writer.error ?? CaptureError.writerFailed
+                    }
+                    let tick = CMTime(value: 1, timescale: movie.settings.fps)
                     if let last = movie.lastVideo, let image = movie.finalImage, end - last > tick + tick {
                         movie.frame(image, at: end - tick)
                     }
@@ -116,7 +143,8 @@ private final class FinalMovie: @unchecked Sendable {
         writer = movie.writer
         var info = CaptureResult()
         info.speechGap = movie.speechGap
-        info.interruption = movie.error?.localizedDescription
+        if movie.error != nil { info.interruption = "Screen recording stopped unexpectedly." }
+        else if movie.lostAudio || movie.lastAudioEnd == nil { info.interruption = "Microphone audio was interrupted." }
         if movie.lostAudio || movie.lastAudioEnd == nil {
             if let end = movie.lastAudioEnd, let origin = movie.origin {
                 info.audioEndedAt = max(0, (end - origin).seconds)
@@ -143,7 +171,10 @@ final class Microphone: @unchecked Sendable {
             let object: AnyObject = name == AVCaptureDevice.wasDisconnectedNotification ? device : session
             return center.addObserver(forName: name, object: object, queue: nil) { [weak sink] _ in
                 guard let sink else { return }
-                sink.queue.async { sink.movie?.lostAudio = true }
+                sink.queue.async {
+                    if sink.gate != nil { sink.disconnected = true }
+                    sink.movie?.lostAudio = true
+                }
             }
         }
     }

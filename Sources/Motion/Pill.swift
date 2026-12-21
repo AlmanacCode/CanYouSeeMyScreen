@@ -5,17 +5,6 @@ import Coast
 @MainActor var reduced: Bool {
   MotionSettings.reduce || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 }
-public struct Recent {
-  public let title, metadata: String
-  public let picture: NSImage
-  public let point: CGPoint
-  public init(_ title: String, _ metadata: String, _ picture: NSImage, _ point: CGPoint) {
-    self.title = title
-    self.metadata = metadata
-    self.picture = picture
-    self.point = point
-  }
-}
 public final class Overlay: NSPanel {
   public init(_ frame: CGRect, above: Int = 1) {
     super.init(
@@ -40,7 +29,7 @@ public final class Overlay: NSPanel {
   }
 }
 
-public enum Mode { case idle, recording, locked, finishing, copied, panel }
+public enum Mode { case idle, recording, locked, finishing, copied }
 public final class Pill: NSView {
   public override var isFlipped: Bool { true }
   public var paint = Paint() {
@@ -57,17 +46,16 @@ public final class Pill: NSView {
       }
     }
   }
+  public var savedOnly = false
   public var notice: String?
   public private(set) var mode = Mode.idle
   private var size = CGSize.zero, originSize = CGSize.zero, target = CGSize.zero
   private var since = 0.0, second = -1
-  public var liveTray = false
   public var presented: (@Sendable (Double) -> Void)?
   private let body = CAMetalLayer()
   private let queue = MTLCreateSystemDefaultDevice()!.makeCommandQueue()!
   private let dot = CALayer()
   private var bars = [CALayer]()
-  public var rows: [Recent] = []
   public var cut = CGSize.zero
   public var flat: Bool { cut.width == 0 }
   private var visibleMode = Mode.idle
@@ -123,9 +111,7 @@ public final class Pill: NSView {
     case .recording: target = CGSize(width: cut.width + 156, height: h)
     case .locked: target = CGSize(width: cut.width + 198, height: h)
     case .finishing, .copied: target = CGSize(width: width, height: cut.height + 72)
-    case .panel: target = CGSize(width: width, height: cut.height + 205)
     }
-    if liveTray { target = CGSize(width: width, height: cut.height + (flat ? 243 : 205)) }
     if next != .idle { visibleMode = next }
     fromDrop = flat && mode == .idle && !immediate && !reduced ? -target.height - 6 : 0
     drop = fromDrop
@@ -195,7 +181,7 @@ public final class Pill: NSView {
   // exposed a partial tray when a sublayer changed in the same transaction.
   public override var wantsUpdateLayer: Bool { true }
   public func warm() {
-    for state in [Mode.recording, .locked, .copied, .panel, .idle] {
+    for state in [Mode.recording, .locked, .copied, .idle] {
       change(state, immediate: true)
       _ = bitmap()
     }
@@ -286,7 +272,7 @@ public final class Pill: NSView {
     guard mode != .idle || moving else { return }
     let layout = mode == .idle ? originSize : target
     let x = bounds.midX - layout.width / 2
-    let y = cut.height + (liveTray && flat ? 38 : 0)
+    let y = cut.height
     func text(
       _ value: String, _ dx: Double, _ dy: Double, _ pt: Double = Coast.elapsedSize,
       _ color: NSColor = Paint.foreground
@@ -297,32 +283,7 @@ public final class Pill: NSView {
           .font: Coast.font(pt), .foregroundColor: color,
         ])
     }
-    func photo(_ i: Int, _ top: Double) {
-      let box = CGRect(x: x + 15, y: top, width: 67, height: 40)
-      NSGraphicsContext.saveGraphicsState()
-      NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).addClip()
-      guard rows.indices.contains(i) else {
-        NSGraphicsContext.restoreGraphicsState()
-        return
-      }
-      rows[i].picture.draw(
-        in: box, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-      let point = rows[i].point
-      let ring = NSBezierPath(
-        ovalIn: CGRect(
-          x: box.minX + (point.x - 27) * 67 / 640, y: top + (point.y - 27) * 40 / 384, width: 5.65,
-          height: 5.65))
-      paint.thumbnailFill.setFill()
-      ring.fill()
-      paint.ring.setStroke()
-      ring.lineWidth = 0.52
-      ring.stroke()
-      NSGraphicsContext.restoreGraphicsState()
-    }
-    if liveTray {
-      text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
-    }
-    switch liveTray ? Mode.panel : visibleMode {
+    switch visibleMode {
     case .recording, .locked:
       guard w >= cut.width + 50 else { return }
       let edge = bounds.midX - w / 2
@@ -346,32 +307,11 @@ public final class Pill: NSView {
         NSBezierPath(ovalIn: CGRect(x: x + 14, y: 15, width: 8, height: 8)).fill()
         text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
       }
-      photo(0, y + 15)
-      text(notice.map { "Copied · " + $0 } ?? "Copied", 95, y + 5, Coast.copiedSize)
-      text(rows.first?.title ?? "", 95, y + 25, Coast.elapsedSize, Paint.detail)
-      text(
-        "Screen recording · " + (rows.first?.metadata.components(separatedBy: " · ").last ?? ""),
-        95, y + 43, Coast.detailSize, Paint.detail)
-    case .panel:
-      for (i, recent) in rows.prefix(3).enumerated() {
-        let row = y + 8 + Double(i) * 51
-        photo(i, row)
-        text(recent.title, 93, row + 2)
-        text(recent.metadata, 93, row + 21, Coast.detailSize, Paint.metadata)
-      }
-      for (i, title) in ["Recordings", "Settings"].enumerated() {
-        let dx = 12 + Double(i) * (layout.width / 2 - 9)
-        Paint.action.setFill()
-        NSBezierPath(
-          roundedRect: CGRect(x: x + dx, y: y + 163, width: layout.width / 2 - 15, height: 31),
-          xRadius: 6, yRadius: 6
-        ).fill()
-        text(
-          title,
-          dx
-            + (layout.width / 2 - 15
-              - (title as NSString).size(withAttributes: [.font: Coast.font(Coast.elapsedSize)]).width) / 2,
-          y + 169)
+      text(savedOnly ? "Saved" : "Copied", 20, y + (notice == nil ? 24 : 10), Coast.copiedSize)
+      if let notice {
+        (notice as NSString).draw(
+          in: CGRect(x: x + 20, y: y + 31, width: layout.width - 40, height: 38),
+          withAttributes: [.font: Coast.font(Coast.detailSize), .foregroundColor: Paint.detail])
       }
     case .idle: break
     }

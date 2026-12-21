@@ -20,12 +20,12 @@ final class PendingCapture<Value>: @unchecked Sendable {
 }
 
 @MainActor func captureDeadline<Value>(
-    _ operation: String,
+    _ operation: String, timeout: DispatchTimeInterval = .seconds(8),
     launch: (PendingCapture<Value>) -> Void
 ) async throws -> Value {
     try await withCheckedThrowingContinuation { continuation in
         let pending = PendingCapture(continuation)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
             pending.resolve(.failure(CaptureError.captureTimeout(operation)))
         }
         launch(pending)

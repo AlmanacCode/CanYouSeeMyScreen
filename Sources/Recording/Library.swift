@@ -52,6 +52,9 @@ public final class Writer: Sendable {
 
     public func discard() throws { try FileManager.default.removeItem(at: staging) }
 
+    /// A movie that cannot be opened may still be repairable, so it goes to the Trash.
+    fileprivate func setAside() throws { try FileManager.default.trashItem(at: staging, resultingItemURL: nil) }
+
     public func publish(_ recording: Recording) throws -> URL {
         let manager = FileManager.default
         guard manager.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
@@ -156,13 +159,13 @@ private extension Writer {
             duration = try await asset.load(.duration)
             guard duration.isNumeric, duration.seconds > 0,
                   let track = try await asset.loadTracks(withMediaType: .video).first else {
-                try discard()
+                try setAside()
                 return nil
             }
             size = try await track.load(.naturalSize)
             _ = try await AVAssetImageGenerator(asset: asset).image(at: .zero)
         } catch let error as AVError where [.fileFormatNotRecognized, .fileFailedToParse, .invalidSourceMedia].contains(error.code) {
-            try discard()
+            try setAside()
             return nil
         }
         let decoder = JSONDecoder()

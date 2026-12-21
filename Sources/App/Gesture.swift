@@ -1,8 +1,10 @@
+import AVFoundation
 import Shortcut
 
 enum Phase: Equatable {
     case idle, provisional, recording, locked, finishing, copied
 
+    var acceptsRecording: Bool { self == .idle || self == .copied }
     var live: Bool { self == .provisional || self == .recording || self == .locked }
 
     enum Signal { case shortcut(ShortcutEvent), started, published, reset }
@@ -34,6 +36,22 @@ import Foundation
     case durable(CaptureResult)
     case published(URL)
     case discarded
+
+    // A failed writer can leave complete fragments. A timed-out writer
+    // may still mutate the file, so only launch recovery can claim it.
+    static func playableRemainder(_ movie: URL, after failure: Error) async throws -> CaptureResult {
+        if case CaptureError.captureTimeout = failure { throw failure }
+        guard FileManager.default.fileExists(atPath: movie.path) else { throw failure }
+        let asset = AVURLAsset(url: movie)
+        let duration = try await asset.load(.duration)
+        guard duration.isNumeric, duration.seconds > 0 else { throw failure }
+        _ = try await AVAssetImageGenerator(asset: asset).image(at: .zero)
+        var result = CaptureResult()
+        result.interruption = "Only part of the video could be saved."
+        result.recoveredDuration = duration.seconds
+        result.speechGap = true
+        return result
+    }
 
     mutating func finish(cancel: Bool, stop: (Bool) async throws -> CaptureResult,
                          discard: () throws -> Void,

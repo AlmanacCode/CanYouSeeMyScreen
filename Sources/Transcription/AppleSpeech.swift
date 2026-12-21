@@ -3,6 +3,7 @@ import Speech
 public actor AppleSpeech: TranscriptionEngine {
     public nonisolated let id = "apple-local"
     private var recognizer: SFSpeechRecognizer?
+    private var preparedLocale: Locale?
     private var vocabulary = [String]()
     public init() {}
 
@@ -16,10 +17,15 @@ public actor AppleSpeech: TranscriptionEngine {
 
     public func prepare(locale: Locale, vocabulary: [String]) throws {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else { throw TranscriptionError.permissionDenied }
+        if preparedLocale == locale, recognizer != nil {
+            self.vocabulary = vocabulary
+            return
+        }
         guard let engine = SFSpeechRecognizer(locale: locale), engine.supportsOnDeviceRecognition else {
             throw TranscriptionError.modelUnavailable
         }
         self.vocabulary = vocabulary
+        preparedLocale = locale
         recognizer = engine
     }
 
@@ -71,7 +77,10 @@ private final class Dictation: @unchecked Sendable {
         guard !chunk.samples.isEmpty,
               let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(chunk.samples.count)),
-              let channel = buffer.floatChannelData?.pointee else { return }
+              let channel = buffer.floatChannelData?.pointee else {
+            lock.withLock { failure = "audioBuffer" }
+            return
+        }
         lock.withLock { if offset == nil { offset = chunk.startTime } }
         buffer.frameLength = buffer.frameCapacity
         channel.update(from: chunk.samples, count: chunk.samples.count)

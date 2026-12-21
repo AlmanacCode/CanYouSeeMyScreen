@@ -1,7 +1,24 @@
 import Foundation
 import SQLite3
 
-enum FlowFailure: String, Error {
+public enum FlowFailure: String, LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .missing: "Wispr isn’t installed."
+        case .stopped: "Wispr isn’t running."
+        case .signedOut: "Wispr is signed out."
+        case .busy: "Wispr was already dictating."
+        case .timeout, .unconfirmed: "Wispr took too long."
+        case .historyUnavailable, .schemaUnavailable: "Wispr’s history couldn’t be read."
+        case .preferencesUnavailable: "Wispr’s settings couldn’t be read."
+        case .helperUnavailable: "Wispr’s helper isn’t running."
+        case .noPasteGuard: "Wispr’s paste couldn’t be blocked."
+        case .noSpeech: "Wispr heard no speech."
+        case .deliveryFailed: "Wispr didn’t respond."
+        case .interrupted: "Wispr was interrupted."
+        }
+    }
+
     case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable
     case busy, noPasteGuard, unconfirmed, historyUnavailable
     case interrupted, timeout, noSpeech, deliveryFailed
@@ -51,7 +68,14 @@ struct FlowPreferences: Decodable {
     }
 }
 
-@MainActor final class WisprHistory {
+actor WisprHistory {
+    private let connection: HistoryConnection
+
+    init() throws { connection = try HistoryConnection() }
+    func text(for id: String) throws -> String? { try connection.text(for: id) }
+}
+
+private final class HistoryConnection {
     private let db: OpaquePointer
     private let statement: OpaquePointer
 
@@ -73,14 +97,15 @@ struct FlowPreferences: Decodable {
         statement = prepared
     }
 
-    func close() {
+    deinit {
         sqlite3_finalize(statement)
         sqlite3_close(db)
     }
 
     func text(for id: String) throws -> String? {
         defer { sqlite3_reset(statement) }
-        sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        guard sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK
+        else { throw FlowFailure.historyUnavailable }
         switch sqlite3_step(statement) {
         case SQLITE_DONE, SQLITE_BUSY: return nil
         case SQLITE_ROW:

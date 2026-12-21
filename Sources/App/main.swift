@@ -109,12 +109,13 @@ enum Permissions {
     }
 
     @objc private func displaysChanged() {
-        coordinator.shortcut.interrupt()
+        coordinator.shortcut.interrupt("The display setup changed.")
         coordinator.indicator.mount()
         installed = false
         Task {
             while coordinator.phase.live || coordinator.phase == .finishing || preparing {
-                try? await Task.sleep(for: .milliseconds(100))
+                do { try await Task.sleep(for: .milliseconds(100)) }
+                catch { return }
             }
             refresh()
         }

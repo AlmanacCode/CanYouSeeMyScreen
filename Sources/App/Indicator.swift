@@ -49,7 +49,7 @@ extension NSScreen {
         reveal?.cancel()
         for s in surfaces { s.panel.orderOut(nil); s.ink.orderOut(nil); s.hud.orderOut(nil) }
         surfaces = NSScreen.screens.map { screen in
-            let s = Surface(screen, flat: false, rows: [])
+            let s = Surface(screen, flat: false)
             s.apply(Paint())
             s.pill.level = { [weak self] _ in self?.level ?? 0 }
             s.pill.warm()
@@ -102,7 +102,8 @@ extension NSScreen {
         onDisplay?(id)
     }
 
-    func show(_ next: Mode, notice: String? = nil) {
+    func show(_ next: Mode, notice: String? = nil, savedOnly: Bool = false) {
+        current.pill.savedOnly = savedOnly
         current.pill.notice = notice
         if next == .recording { began = CACurrentMediaTime(); level = 0 }
         mode = next

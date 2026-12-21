@@ -14,7 +14,9 @@ public struct Settings: Sendable, Equatable {
     public var width: Int { height * 16 / 9 }
     public var fps: Int32 { rate.rawValue }
     let codec = AVVideoCodecType.h264
-    let bitRate = 8_000_000
+    var bitRate: Int {
+        8_000_000 * width * height * Int(fps) / (1920 * 1080 * 30)
+    }
     public init(resolution: Resolution = .fullHD, rate: Rate = .normal, microphone: String? = nil) {
         self.resolution = resolution
         self.rate = rate
@@ -24,13 +26,13 @@ public struct Settings: Sendable, Equatable {
 }
 
 public enum CaptureError: Error {
-    case busy, notRecording, screenPermission, microphonePermission, displayMissing
+    case streamStopped, busy, notRecording, screenPermission, microphonePermission, displayMissing
     case captureTimeout(String)
     case empty, writerFailed, cannotAddInput, cannotReadAudio, unsupportedSettings
 }
 
 final class Movie {
-    private let settings: Settings
+    let settings: Settings
     let writer: AVAssetWriter
     let video: AVAssetWriterInput
     let audio: AVAssetWriterInput?
@@ -139,7 +141,10 @@ final class Movie {
             lastAudioEnd = pts + sample.duration
             do { try feedSpeech(buffer, at: (pts - origin).seconds) }
             catch { speechGap = true }
-        } catch { self.error = error }
+        } catch {
+            if writer.status == .failed { self.error = error }
+            else { lostAudio = true }
+        }
     }
 
     private func feedSpeech(_ source: AVAudioPCMBuffer, at time: Double) throws {
@@ -165,9 +170,8 @@ final class Movie {
         }
         if status == .error { throw conversionError ?? CaptureError.cannotReadAudio }
         if destination.frameLength > 0 {
-            if let samples = destination.floatChannelData?.pointee {
-                onAudio(Array(UnsafeBufferPointer(start: samples, count: Int(destination.frameLength))), time)
-            }
+            guard let samples = destination.floatChannelData?.pointee else { throw CaptureError.cannotReadAudio }
+            onAudio(Array(UnsafeBufferPointer(start: samples, count: Int(destination.frameLength))), time)
         }
     }
 
@@ -176,5 +180,23 @@ final class Movie {
         writer.endSession(atSourceTime: end)
         video.markAsFinished()
         audio?.markAsFinished()
+    }
+}
+
+extension CaptureError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .streamStopped: "Screen sharing stopped unexpectedly."
+        case .busy: "The last screen capture is still closing. If this continues, reopen the app."
+        case .notRecording, .empty: "No video frames were recorded."
+        case .screenPermission: "Allow screen recording in System Settings."
+        case .microphonePermission: "Check microphone access in System Settings."
+        case .displayMissing: "The display disconnected."
+        case .captureTimeout("finish movie"): "The video took too long to save. Reopen the app to recover it."
+        case .captureTimeout: "Screen capture took too long to respond."
+        case .writerFailed: "The video stopped saving. Check available disk space."
+        case .cannotAddInput, .unsupportedSettings: "Check the selected microphone and video settings."
+        case .cannotReadAudio: "The microphone stopped sending usable audio."
+        }
     }
 }

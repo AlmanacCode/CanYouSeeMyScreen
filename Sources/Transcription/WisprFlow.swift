@@ -7,6 +7,16 @@ import AppKit
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
     }
 
+    public static func filterPaste(_ pid: pid_t, down: Bool) -> Bool {
+        FlowPaste.filter(pid, down: down)
+    }
+
+    public static func nextGesture() { FlowPaste.successor() }
+
+    public func onInsertion(_ action: @escaping (Int, String) -> Void) {
+        current?.paste.onAttempt = action
+    }
+
     private let firstFn: Date?
     var resultDeadline: Duration = .seconds(4)
     public var attemptedAt: Int? { current?.attemptedAt }
@@ -33,12 +43,12 @@ import AppKit
         return (helper.processIdentifier, prefs.activeDictationSession)
     }
 
-    public func availability(locale: Locale) -> TranscriptionAvailability {
+    public func availability(locale: Locale) async -> TranscriptionAvailability {
         do {
             _ = try check()
-            try WisprHistory().close()
+            _ = try await Task.detached { try WisprHistory() }.value
             return .ready
-        } catch { return .unsupported(reason: "Wispr Flow: \(error)") }
+        } catch { return .unsupported(reason: error.localizedDescription) }
     }
 
     public func prepare(locale: Locale, vocabulary: [String]) {}
@@ -50,26 +60,23 @@ import AppKit
 
     public func start() async throws -> any TranscriptionSession {
         let (pid, active) = try check()
-        let history = try WisprHistory()
-        do {
-            let take = try FlowTake(history: history, pid: pid)
-            // Once dispatched, even a cancelled start must settle so we can stop its UUID.
-            try await Task { try await take.begin(active, firstFn: firstFn) }.value
-            take.resultDeadline = resultDeadline
-            current = take
-            if locked { take.lock() }
-            return take
-        } catch {
-            history.close()
-            throw error
-        }
+        let paste = FlowPaste(pid: pid)
+        let history = try await Task.detached { try WisprHistory() }.value
+        guard paste.currentGesture else { throw FlowFailure.interrupted }
+        let take = FlowTake(history: history, paste: paste)
+        // Let a dispatched start settle even if the owner has cancelled.
+        try await Task { try await take.begin(active, firstFn: firstFn) }.value
+        take.resultDeadline = resultDeadline
+        current = take
+        if locked { take.lock() }
+        return take
     }
 }
 
 @MainActor private final class FlowTake: TranscriptionSession {
     nonisolated let updates = AsyncStream<TranscriptUpdate> { $0.finish() }
     private let history: WisprHistory
-    private let paste: FlowPaste
+    let paste: FlowPaste
     var attemptedAt: Int? { paste.attemptedAt }
     private var uuid: String? {
         didSet { if let uuid { paste.follow(uuid) } }
@@ -78,17 +85,22 @@ import AppKit
     private var adopted = false
     private var ended = false
 
-    init(history: WisprHistory, pid: pid_t) throws {
+    init(history: WisprHistory, paste: FlowPaste) {
         self.history = history
-        paste = try FlowPaste(pid: pid)
+        self.paste = paste
     }
 
     private func send(_ action: String) async throws {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         let url = URL(string: "wispr-flow://\(action)-hands-free")!
-        let app = try await NSWorkspace.shared.open(url, configuration: config)
-        guard app.bundleIdentifier == WisprFlow.bundle else { throw FlowFailure.deliveryFailed }
+        do {
+            let app = try await NSWorkspace.shared.open(url, configuration: config)
+            guard app.bundleIdentifier == WisprFlow.bundle else { throw FlowFailure.deliveryFailed }
+        } catch {
+            NSLog("Wispr link: %@", error.localizedDescription)
+            throw FlowFailure.deliveryFailed
+        }
     }
 
     func begin(_ active: FlowPreferences.Session?, firstFn: Date?) async throws {
@@ -112,6 +124,7 @@ import AppKit
                     try await Task.sleep(for: .milliseconds(12))
                 }
             }
+            guard paste.currentGesture else { throw FlowFailure.interrupted }
             let start = Date().timeIntervalSince1970 * 1000
             try await send("start")
             let deadline = ContinuousClock.now + .seconds(2)
@@ -167,8 +180,9 @@ import AppKit
                 var stopped = false
                 while .now < start + .seconds(4) {
                     try await Task.sleep(for: .milliseconds(35))
-                    if let text = try history.text(for: uuid) {
-                        try await saved.restore(ifDictation: text)
+                    if let text = try await history.text(for: uuid) {
+                        paste.formatted(text)
+                        try await saved.restore(ifDictation: text, attemptedAt: paste.attemptedAt)
                         return
                     }
                     let session = try FlowPreferences.read().activeDictationSession
@@ -185,20 +199,33 @@ import AppKit
     }
 
     private func close() {
-        history.close()
-        guard !paste.attempted, let uuid else {
-            paste.close()
-            return
-        }
-        Task { [paste] in
-            defer { paste.close() }
-            let end = ContinuousClock.now + .seconds(8)
-            while .now < end && !paste.attempted {
-                let active = try FlowPreferences.read().activeDictationSession
-                if let active, active.uuid != uuid {
-                    return
+        paste.stopPosting()
+        guard paste.needsText, let uuid else { return }
+        // On timeout, keep looking for the owned row. The filter never
+        // treats the time since release as evidence of ownership.
+        Task { [paste, history] in
+            do {
+                let deadline = ContinuousClock.now + .seconds(30)
+                while paste.needsText && .now < deadline {
+                    let active = try FlowPreferences.read().activeDictationSession
+                    if let active, active.uuid != uuid {
+                        paste.close()
+                        return
+                    }
+                    if let text = try await history.text(for: uuid) {
+                        paste.formatted(text)
+                        return
+                    }
+                    if active == nil {
+                        paste.close()
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(12))
                 }
-                try await Task.sleep(for: .milliseconds(30))
+                if paste.needsText { paste.close() }
+            } catch {
+                paste.close()
+                NSLog("Wispr insertion: %@", error.localizedDescription)
             }
         }
     }
@@ -216,9 +243,8 @@ import AppKit
         if active != nil { try await send("stop") }
         let deadline = ContinuousClock.now + resultDeadline
         while .now < deadline {
-            if let text = try history.text(for: id) {
-                let settle = ContinuousClock.now + .milliseconds(100)
-                while !paste.attempted && .now < settle { try await Task.sleep(for: .milliseconds(3)) }
+            if let text = try await history.text(for: id) {
+                paste.formatted(text)
                 return Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
             }
             try await Task.sleep(for: .milliseconds(8))

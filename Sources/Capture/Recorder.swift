@@ -6,6 +6,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
 
 public struct CaptureResult: Sendable {
     public var interruption: String?
+    public var recoveredDuration: Double?
     public var audioEndedAt: Double?
     public var speechGap = false
     public init() {}
@@ -125,7 +126,11 @@ public struct CaptureResult: Sendable {
         warming = nil
         let sink = samples
         let selected = ObjectIdentifier(stream)
-        sink.queue.async { sink.gate = start }
+        let settings = settings
+        sink.queue.async {
+            sink.gate = start
+            sink.preparing = Result { try Movie(url: url, settings: settings, onAudio: audio) }
+        }
         microphone.start(sink)
         do {
             let snapshot: Snapshot = try await captureDeadline("first frame") { pending in
@@ -134,17 +139,19 @@ public struct CaptureResult: Sendable {
                     else { pending.resolve(.failure(error ?? CaptureError.empty)) }
                 }
             }
-            let settings = settings
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
                 sink.queue.async {
                     do {
-                        let movie = try Movie(url: url, settings: settings, onAudio: audio)
+                        guard let prepared = sink.preparing else { throw CaptureError.empty }
+                        sink.preparing = nil
+                        let movie = try prepared.get()
                         sink.movie = movie
                         sink.selected = selected
                         sink.failed = failed
                         movie.frame(snapshot.image, at: start)
                         for sample in sink.buffered { movie.microphone(sample) }
                         sink.buffered.removeAll()
+                        if sink.disconnected { movie.lostAudio = true }
                         if let error = movie.error { throw error }
                         done.resume()
                     } catch { done.resume(throwing: error) }
@@ -195,15 +202,24 @@ public struct CaptureResult: Sendable {
             stream = nil
         }
         microphone.stop()
-        async let close = samples.close(at: end, discard: discard)
-        var interruption: String?
-        do { try await stream?.deactivate() }
-        catch {
-            interruption = "Display stream stopped unexpectedly: " + error.localizedDescription
-            if case CaptureError.captureTimeout = error { unresolved = stream }
+        // Quarantine the stream until ScreenCaptureKit acknowledges shutdown.
+        // The writer owns publication and never waits for this callback.
+        if let stream {
+            unresolved = stream
+            Task {
+                do {
+                    try await stream.deactivate()
+                    unresolved = nil
+                    try stream.removeStreamOutput(samples, type: .screen)
+                } catch {
+                    NSLog("Display shutdown: %@", error.localizedDescription)
+                    // A failed stop has no proof that capture ended.
+                    if let streamError = error as? SCStreamError, streamError.code == .attemptToStopStreamState {
+                        unresolved = nil
+                    }
+                }
+            }
         }
-        var result = try await close
-        if let interruption { result.interruption = interruption }
-        return result
+        return try await samples.close(at: end, discard: discard)
     }
 }

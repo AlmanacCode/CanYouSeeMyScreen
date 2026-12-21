@@ -83,12 +83,14 @@ import Recording
                 print(mode,i,field.string.count,board.string(forType:.string)==seed,try active()==nil)
                 continue
             }
-            let history = try WisprHistory()
-            defer { history.close() }
+            let history = try await Task.detached { try WisprHistory() }.value
             var arrival: ContinuousClock.Instant?
             let timing = Task {
                 while !Task.isCancelled, let owned {
-                    if try history.text(for: owned) != nil { arrival = .now; return }
+                    if try await history.text(for: owned) != nil {
+                        arrival = .now
+                        return
+                    }
                     try await pause(2)
                 }
             }
@@ -97,7 +99,7 @@ import Recording
                 let result = try await take.finish()
                 let text = result.text.lowercased()
                 let value = Library.paste(result.text,folder: URL(fileURLWithPath:"/test-\(i)"))
-                try paste.publish(value,dictation: result.text, attemptedAt: engine.attemptedAt)
+                try paste.publish(value,dictation: result.text, attemptedAt: engine.attemptedAt, flow: engine)
                 let elapsed = stop.duration(to:.now)
                 let count = board.changeCount
                 var gap: Duration = .zero

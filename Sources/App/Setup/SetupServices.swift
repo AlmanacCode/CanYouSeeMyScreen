@@ -136,7 +136,7 @@ import Transcription
         if active { coordinator.shortcut.resume() } else { coordinator.shortcut.suspend() }
     }
     func finishBeforeQuit() async {
-        if coordinator.phase.live { coordinator.handle(.cancel) }
+        coordinator.interrupt("The app quit during recording.")
         coordinator.shortcut.suspend()
         let deadline = ContinuousClock.now + .seconds(5)
         while coordinator.phase == .finishing && ContinuousClock.now < deadline {
@@ -146,7 +146,7 @@ import Transcription
     }
     func stop() {
         if coordinator.shortcut !== original {
-            if coordinator.phase.live { coordinator.handle(.cancel) }
+            coordinator.interrupt("Setup closed during recording.")
             coordinator.shortcut.stop()
             coordinator.shortcut = original
         }
