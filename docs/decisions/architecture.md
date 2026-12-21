@@ -134,9 +134,9 @@ Source: [audit-correctness.md](../research/audit-correctness.md).
   while a hands-free recording runs never reach the trace or the folder. If
   agents later prove they need "the person pressed command S", it comes back
   as named shortcuts with a modifier held, never plain typing.
-- **The clipboard belongs to the person.** The app writes the paste once, at
-  the moment it is ready. It repairs the clipboard afterwards only when it can
-  prove the overwriting value came from Wispr Flow for this take.
+- **The clipboard belongs to the person.** Superseded on 2026-12-20 by "Paste
+  where the cursor is" below: the proof-based repair lost every race with
+  Wispr Flow in real use and left a stale paste on the clipboard.
 
 ## Decided by the owner (2026-12-21, on pausing)
 
@@ -151,3 +151,40 @@ Source: [audit-correctness.md](../research/audit-correctness.md).
   above that the Wispr choice in setup says audio goes to Wispr's servers, and
   it is no longer a release blocker. Not yet applied in the app: the Wispr row
   still carries that sentence.
+
+## Decided by the owner after his first real session (2026-12-20)
+
+Evidence: nine takes in his recordings folder and Wispr Flow's own history for
+the same minutes. Every take had zero strokes, two silent takes waited four
+seconds and blamed Wispr, Wispr's own paste leaked into his editor, and the
+clipboard still held a three-minute-old paste.
+
+- **Drawing is moving the pointer while the keys are held. No click.** Owner:
+  "The drawing that I want is not on click. I want it on hover, just movement
+  of the cursor. And same with the tutorial." The lesson drew on movement and
+  the real path drew only on click-drag, which is why nothing was ever drawn.
+  Clicks pass through to the app underneath; nothing is swallowed except a
+  click on the notch's stop control while locked.
+- **Either key first.** fn and control, in any order, any gap apart, start one
+  take. Owner: "I'm pressing Function and Control close by and it should still
+  count."
+- **Paste where the cursor is, by default.** When a take ends, the words and
+  the recording line are pasted into the app in front and are also on the
+  clipboard. Owner: "It's not just that it's automatically copied; it's also
+  automatically pasted." A setting turns pasting off (copy only).
+- **Work with Wispr Flow, do not fight it.** Wispr pastes the words itself, as
+  it always does; the app adds the recording line after it and leaves the
+  whole paste on the clipboard. The app no longer blocks Wispr's paste or
+  proves clipboard ownership. This replaces the swallow filter.
+- **A silent take is a normal take.** No speech is not an error, costs no
+  wait, and pastes just the recording line.
+- **A lesson never rejects what the person did.** The only gate is holding the
+  keys and letting go. Guides are suggestions, never tests. A lesson never
+  cancels a take.
+- **720p by default.** Owner: "By default, keep it at 720p." The earlier
+  small-text concern stands as a known cost: 1080p stays one click away.
+- **No modal alerts in the take path.** What happened is said in the notch, in
+  one plain sentence, and saved with the recording.
+- **One log.** Everything logs to the `dev.almanac.cysms` subsystem so a bad
+  session can be read afterwards:
+  `log show --predicate 'subsystem == "dev.almanac.cysms"' --last 1h`.
