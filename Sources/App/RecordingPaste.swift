@@ -1,7 +1,7 @@
 import AppKit
 
-/// Flow may put back the old item a second after our copy. Stop watching at
-/// the first change, even if that change is an unrelated copy by the person.
+/// Flow can write either the prior clipboard or its own bare dictation after
+/// Copied. Repair only those values. Any other copy ends the watch.
 @MainActor struct RecordingPaste {
     private let board: NSPasteboard
     private let original: String?
@@ -14,22 +14,32 @@ import AppKit
     }
 
     func publish(_ paste: String, wispr: Bool) throws {
+        let temporary = wispr ? board.string(forType: .string) : nil
         try write(paste)
-        guard wispr, original != nil || wasEmpty else { return }
-        let count = board.changeCount
+        guard wispr else { return }
+        var count = board.changeCount
         Task {
-            let end = ContinuousClock.now + .milliseconds(1800)
+            let end = ContinuousClock.now + .milliseconds(2200)
             while .now < end {
-                try await Task.sleep(for: .milliseconds(4))
+                try await Task.sleep(for: .milliseconds(3))
                 let current = board.changeCount
                 if current == count { continue }
-                let restored = wasEmpty ? board.pasteboardItems?.isEmpty == true
-                    : board.string(forType: .string) == original
-                if restored && board.changeCount == current {
-                    do { try write(paste) }
-                    catch { NSLog("Could not restore the recording paste.") }
+                // clearContents advances the count before the writer sets its item.
+                var text = board.string(forType: .string)
+                if text == nil {
+                    try await Task.sleep(for: .milliseconds(6))
+                    text = board.string(forType: .string)
                 }
-                return
+                guard board.changeCount == current else { return }
+                let restored = wasEmpty ? board.pasteboardItems?.isEmpty == true
+                    : original != nil && text == original
+                let bare = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let dictation = !bare.isEmpty && paste.hasPrefix(bare + "\nHere's my screen recording:\n")
+                guard restored || dictation || (temporary != nil && text == temporary) else { return }
+                do { try write(paste) }
+                catch { NSLog("Could not restore the recording paste."); return }
+                count = board.changeCount
+                if restored { return }
             }
         }
     }

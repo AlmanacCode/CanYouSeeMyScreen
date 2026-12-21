@@ -14,3 +14,19 @@ only gates publication. It never supplies text or identifies the take.
 **Unverified.** Other clipboard writers can also advance this global counter.
 A later delivery, another paste mechanism or a restarted helper could escape
 the guard. Check again before accepting another Flow version.
+
+**Measured fast path, supersedes the wait.** Give the test editor a Paste
+menu command. Otherwise it can stay empty even when no filter is installed.
+With the menu, 10/10 unfiltered controls pasted. On blocked takes Flow
+sometimes wrote its bare result again about a second later. Publishing on
+the companion's attempted paste and repairing only the expected prior or
+temporary value worked on 20/20 Fn-first holds at three seconds. The
+longest observed interruption was 5.7 ms. A writer may clear the board
+before setting its item, so retry an empty read once. Reproduce with
+`zsh Tests/Wispr/run.sh branch fnUp 10 170` and repeat for `ctrlUp`.
+
+**Measured cancellation.** Calling stop and discarding the result still
+changed the clipboard ten times out of ten. Dismissing the owned UUID with
+the configured Escape binding and retaining a snapshot for any raced
+result preserved it ten times out of ten. Reproduce with
+`zsh Tests/Wispr/run.sh branch cancel 10 170`.

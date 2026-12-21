@@ -2,8 +2,8 @@ import AppKit
 
 @MainActor public final class WisprFlow: TranscriptionEngine {
     public nonisolated let id = "wispr-flow"
-    static let bundle = "com.electron.wispr-flow"
-    public static var installed: Bool {
+    nonisolated static let bundle = "com.electron.wispr-flow"
+    public nonisolated static var installed: Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
     }
 
@@ -91,6 +91,20 @@ import AppKit
             return
         }
         do {
+            // The helper receives Fn before the application writes the session.
+            // Let that pending PTT start identify itself before sending a link.
+            if let firstFn {
+                while Date().timeIntervalSince(firstFn) < 0.35 {
+                    if let session = try FlowPreferences.read().activeDictationSession {
+                        guard session.startTimestamp >= floor(firstFn.timeIntervalSince1970 * 1000)
+                        else { throw FlowFailure.busy }
+                        uuid = session.uuid
+                        adopted = true
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(12))
+                }
+            }
             let start = Date().timeIntervalSince1970 * 1000
             try await send("start")
             let deadline = ContinuousClock.now + .seconds(2)
@@ -117,7 +131,9 @@ import AppKit
     func lock() {
         guard adopted, !ended else { return }
         do {
-            guard try FlowPreferences.read().activeDictationSession?.uuid == uuid else { return }
+            let prefs = try FlowPreferences.read()
+            guard prefs.activeDictationSession?.uuid == uuid,
+                  try prefs.bindings().contains(WisprBinding(keys: [49, 63], action: "popo")) else { return }
             paste.promote()
             adopted = false
         } catch { NSLog("Could not confirm the active Flow dictation.") }
@@ -126,8 +142,47 @@ import AppKit
     func append(_ chunk: AudioChunk) {}
 
     func cancel() async {
-        do { _ = try await finish() }
-        catch { NSLog("Wispr cancellation: %@", String(describing: error)) }
+        guard !ended, let uuid else { return }
+        ended = true
+        await Task {
+            defer { close() }
+            do {
+                let prefs = try FlowPreferences.read()
+                let active = prefs.activeDictationSession
+                guard active == nil || active?.uuid == uuid else { return }
+                let saved = CancelledPaste()
+                if active != nil, try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
+                    paste.dismiss()
+                }
+                // Release may already have put the take into processing.
+                // Keep the filter until dismissal settles or a result arrives.
+                let start = ContinuousClock.now
+                var stopped = false
+                while .now < start + .seconds(4) {
+                    try await Task.sleep(for: .milliseconds(35))
+                    if let text = try history.text(for: uuid) {
+                        try await saved.restore(ifDictation: text)
+                        return
+                    }
+                    let session = try FlowPreferences.read().activeDictationSession
+                    if let session, session.uuid != uuid { return }
+                    if session == nil && .now > start + .milliseconds(850) { return }
+                    if session != nil && !stopped && .now > start + .milliseconds(200) {
+                        try await send("stop")
+                        stopped = true
+                    }
+                }
+                NSLog("Flow cancellation timed out.")
+            } catch { NSLog("Wispr cancellation: %@", String(describing: error)) }
+        }.value
+    }
+
+    private func close() {
+        history.close()
+        Task { [paste] in
+            try await Task.sleep(for: .milliseconds(45))
+            paste.close()
+        }
     }
 
     func finish() async throws -> Transcript {
@@ -137,7 +192,7 @@ import AppKit
     }
 
     private func collect(_ id: String) async throws -> Transcript {
-        defer { history.close(); paste.close() }
+        defer { close() }
         let active = try FlowPreferences.read().activeDictationSession
         guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
         if active != nil { try await send("stop") }

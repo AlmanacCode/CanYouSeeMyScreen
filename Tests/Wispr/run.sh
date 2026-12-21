@@ -4,7 +4,7 @@ setopt extendedglob
 cd "${0:A:h}/../.."
 extra=()
 if [[ ${1:-} == integration ]]; then
-    swift build
+    for target in Transcription Recording Shortcut Capture Motion; do swift build --target $target; done
     extra=(-DINTEGRATION Tests/Wispr/Integration.swift Sources/App/{Coordinator,Gesture,Indicator,Trace}.swift .build/debug/{Capture,Coast,Motion}.build/*.swift.o)
 else
     for target in Transcription Recording Shortcut; do swift build --target $target; done

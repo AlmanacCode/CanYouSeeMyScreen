@@ -15,6 +15,7 @@ import Speech
 
     static func run() async throws {
         let app = NSApplication.shared
+        if CommandLine.arguments.contains("timing") { try await timing(); return }
         app.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 480,height: 180),styleMask: [.titled],backing: .buffered,defer: false)
         let field = NSTextView(frame: window.contentView!.bounds)
@@ -98,6 +99,7 @@ import Speech
                 while say.isRunning { try await Task.sleep(for:.milliseconds(50)) }
             } else { try await Task.sleep(for:.seconds(2)) }
             try await Task.sleep(for:.milliseconds(400))
+            let publication = RecordingPaste(board)
             let before = board.changeCount
             let stop = Date()
             var changes = [Double]()
@@ -121,10 +123,9 @@ import Speech
             let delay = -stop.timeIntervalSinceNow
             let paste = Library.paste(text,folder:URL.homeDirectory.appending(path:"Movies/CanYouSeeMyScreen/test-\(index)"))
             if index != 21 {
-                board.clearContents()
-                board.setString(paste,forType:.string)
+                try publication.publish(paste, wispr: !text.isEmpty)
             }
-            try await Task.sleep(for:.seconds(1))
+            try await Task.sleep(for:.seconds(3))
             monitor.cancel()
             let expected = Set(phrase.lowercased().split(whereSeparator:{!$0.isLetter}))
             let actual = Set(text.lowercased().split(whereSeparator:{!$0.isLetter}))

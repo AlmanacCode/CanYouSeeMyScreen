@@ -52,3 +52,16 @@ private struct Fixture: TranscriptionEngine {
     #expect(result.issue == "remote: start; local: prepare")
     #expect(result.text.isEmpty)
 }
+
+@Test @MainActor func alignmentPreservesWisprSpellingAndEstimatesMissingWords() {
+    let words = Dictation.align("Now move the blue icon here!", to: [
+        .init(text: "Move", start: 1, end: 2),
+        .init(text: "a", start: 2, end: 3),
+        .init(text: "icon", start: 4, end: 5)
+    ], duration: 6)
+    #expect(words.map(\.text) == ["Now", "move", "the", "blue", "icon", "here!"])
+    #expect(words.map(\.start) == [0, 1, 2, 3, 4, 5])
+    #expect(words.map(\.end) == [1, 2, 3, 4, 5, 6])
+    #expect(words.map(\.interpolated) == [true, false, true, true, false, true])
+    #expect(Dictation.align("no timing", to: [], duration: 3).isEmpty)
+}

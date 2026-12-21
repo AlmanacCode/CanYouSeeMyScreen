@@ -2,7 +2,8 @@ import Foundation
 import SQLite3
 
 enum FlowFailure: String, Error {
-    case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable, busy, noPasteGuard, unconfirmed, historyUnavailable
+    case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable
+    case busy, noPasteGuard, unconfirmed, historyUnavailable
     case interrupted, timeout, noSpeech, deliveryFailed
 }
 
@@ -12,22 +13,27 @@ struct FlowPreferences: Decodable {
         let startTimestamp: Double
     }
     struct User: Decodable {
+        let shortcuts: [String: String]?
         let email: String?
         let localDataPolicy: String?
     }
     let user: User?
     let activeDictationSession: Session?
 
+    private enum Keys: CodingKey { case user, activeDictationSession }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Keys.self)
+        user = try values.decode(User?.self, forKey: .user)
+        activeDictationSession = try values.decode(Session?.self, forKey: .activeDictationSession)
+    }
+
     static let folder = URL.homeDirectory.appending(path: "Library/Application Support/Wispr Flow")
     static func read() throws -> Self {
         struct Config: Decodable { let prefs: FlowPreferences }
         do {
             let data = try Data(contentsOf: folder.appending(path: "config.json"))
-            let result = try JSONDecoder().decode(Config.self, from: data).prefs
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let prefs = root["prefs"] as? [String: Any],
-                  prefs.keys.contains("activeDictationSession") else { throw FlowFailure.preferencesUnavailable }
-            return result
+            return try JSONDecoder().decode(Config.self, from: data).prefs
         } catch { throw FlowFailure.preferencesUnavailable }
     }
 }
