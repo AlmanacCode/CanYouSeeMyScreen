@@ -137,3 +137,17 @@ Source: [audit-correctness.md](../research/audit-correctness.md).
 - **The clipboard belongs to the person.** The app writes the paste once, at
   the moment it is ready. It repairs the clipboard afterwards only when it can
   prove the overwriting value came from Wispr Flow for this take.
+
+## Decided by the owner (2026-12-21, on pausing)
+
+- **A fallback from Wispr Flow is never silent.** When a take is transcribed by
+  Apple on-device because Wispr Flow returned nothing, the app says so every
+  time, with the reason (not running, signed out, history unreadable, timed
+  out, busy), and saves the reason with the recording. The point is that the
+  person knows and can fix it. Owner: "it should say that this is happening so
+  that we know and we can fix it."
+- **Wispr Flow's cloud transcription is not something the app warns about.**
+  People using Wispr Flow already signed up for it. This supersedes the line
+  above that the Wispr choice in setup says audio goes to Wispr's servers, and
+  it is no longer a release blocker. Not yet applied in the app: the Wispr row
+  still carries that sentence.
