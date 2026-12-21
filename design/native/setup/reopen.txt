@@ -1,0 +1,8 @@
+launch 0 ["Can you see my screen?", "Can you see my screen? Walk your agent through what’s on your screen. Everything stays on this Mac.", "Start", "Close"]
+Start 0
+before close ["Can you see my screen?", "Choose transcription Choose how to turn your voice into text.", "Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac.", "Apple Speech. Works offline on this Mac."]
+Close 0
+quit true
+launch 1 ["Can you see my screen?", "Choose transcription Choose how to turn your voice into text.", "Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac.", "Apple Speech. Works offline on this Mac."]
+Close 0
+quit true

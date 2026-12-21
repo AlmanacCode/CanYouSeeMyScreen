@@ -61,11 +61,14 @@ extension SetupView {
                 if item == .play { return playback[0] }
                 if item == .seek { return playback[1] }
             }
-            let child = AccessibleControl { [weak self] delta in
-                guard let self else { return }
-                action?(item, item == .seek ? min(1, max(0, playerPosition + delta * 0.05)) : 0)
-            }
+            let child =
+                accessibleControls[item]
+                ?? AccessibleControl { [weak self] delta in
+                    guard let self else { return }
+                    action?(item, item == .seek ? min(1, max(0, playerPosition + delta * 0.05)) : 0)
+                }
 
+            accessibleControls[item] = child
             child.setAccessibilityParent(self)
             child.setAccessibilityFrame(window.convertToScreen(convert(frame, to: nil)))
             child.setAccessibilityLabel(label(item))

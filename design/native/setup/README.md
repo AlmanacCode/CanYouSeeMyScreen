@@ -21,7 +21,7 @@ no grants. Its practice agent is Codex.
 The highest-error 400 × 140 pixel region from **each state over 3%** is
 shown at 2×, alongside absolute channel error multiplied by four.
 See [first eight](worst-1.png), [next eight](worst-2.png) and
-[last eight](worst-3.png). The gallery includes the whole replay region.
+[last seven](worst-3.png). The gallery includes the whole replay region.
 
 The two replay sheets intentionally use the recorded lesson clips, OS pointer,
 audio peaks and square buttons. Chrome shows an invented desktop, circular
@@ -29,11 +29,26 @@ control and simulated audio. The [terminal harness](takes.py) encodes native
 lesson frames with synthesized speech and a known pointer track. These files
 do not establish capture correctness or microphone timing.
 
-I would sign off the 3% comparison for microphone, refused, bridge, all
+I would sign off the 3% comparison for microphone, refused, tryStop, bridge, all
 five Juniper drawing steps, hands locked and hands stopped. The other
-24 states exceed it. They include differences in the coast silhouette,
+23 states exceed it. They include differences in the coast silhouette,
 key outlines, shadow softness, row detail, text metrics and player content.
 The crops do not support attributing all differences to subpixel text.
+
+## Shared player and keys
+
+[Both transports and all five key glyphs](transports.png) show paused on
+the left and playing on the right. The two player styles use the same
+recording. The Setup waveform kept its existing square control and the
+two replay PNGs were byte-identical after the change. All ten affected
+key states improved on both [error measures](key-comparison.md).
+
+[Live player input](transports.txt) covers Space, arrows and slider
+increments for both styles. A separate [accessibility client](player-ax.txt)
+read the controls, toggled play and incremented position on both players.
+It also [closed and reopened](reopen.txt) a debug app with a temporary
+preferences domain. Setup resumed at the transcription choice. The test
+ran through the Accessibility API without enabling VoiceOver.
 
 ## Frame sheets
 

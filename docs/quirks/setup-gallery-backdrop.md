@@ -8,5 +8,5 @@ site put 17.72% of pixels outside an eight-level RGB tolerance on Hold.
 Keep the shade and altitude separate in SkyFrame. Moving from the
 bridge to the practice site removes the shade while keeping the same
 altitude. With the native sky shader and pixel-aligned illustration,
-the same measurement is 2.38%. See the
+the same measurement is 2.36%. See the
 [table](../../design/native/setup/differences.md).

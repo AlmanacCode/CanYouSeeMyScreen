@@ -1,7 +1,7 @@
 import AppKit
 import Coast
 
-enum Action: Equatable {
+enum Action: Hashable {
     case advance, skip
     case voice(Bool)
     case agent(Int)
@@ -11,6 +11,8 @@ enum Action: Equatable {
 @MainActor final class SetupView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    // Remote accessibility clients retain identifiers across separate queries.
+    var accessibleControls: [Action: AccessibleControl] = [:]
     var flow = SetupFlow()
     var stage: Stage { flow.stage }
     var reduced = false

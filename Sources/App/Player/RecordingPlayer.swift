@@ -6,6 +6,11 @@ import Coast
 @MainActor final class RecordingPlayer: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    private lazy var play = AccessibleControl { [weak self] _ in self?.toggle() }
+    private lazy var position = AccessibleControl { [weak self] direction in
+        guard let self, let media else { return }
+        seek(progress + direction / media.duration)
+    }
     private let player = AVPlayer()
     private lazy var video = AVPlayerLayer(player: player)
     private let cursor = CALayer()
@@ -98,6 +103,7 @@ import Coast
         }
     }
     private func updateCursor() {
+        updateAccessibility()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -190,27 +196,26 @@ extension RecordingPlayer {
     }
     override func accessibilityChildren() -> [Any]? {
         guard let window else { return [] }
-        let play = AccessibleControl { [weak self] _ in self?.toggle() }
-        let position = AccessibleControl { [weak self] direction in
-            guard let self, let media else { return }
-            seek(progress + direction / media.duration)
-        }
         for (element, rect) in [(play, metrics.play(in: bounds)), (position, seekBounds)] {
             element.setAccessibilityParent(self)
             element.setAccessibilityFrame(window.convertToScreen(convert(rect, to: nil)))
         }
         play.setAccessibilityRole(.button)
-        play.setAccessibilityLabel(paused ? "Play" : "Pause")
-        play.setAccessibilityValue(paused ? "Paused" : "Playing")
         position.setAccessibilityRole(.slider)
         position.setAccessibilityLabel("Recording position")
-        let duration = media?.duration ?? 0
         position.setAccessibilityMinValue(0)
+        updateAccessibility()
+        return [play, position]
+    }
+    private func updateAccessibility() {
+        guard window != nil else { return }
+        play.setAccessibilityLabel(paused ? "Play" : "Pause")
+        play.setAccessibilityValue(paused ? "Paused" : "Playing")
+        let duration = media?.duration ?? 0
         position.setAccessibilityMaxValue(duration)
         position.setAccessibilityValue(progress * duration)
         position.setAccessibilityValueDescription(
             Self.clock(progress * duration) + " of " + Self.clock(duration))
-        return [play, position]
     }
 }
 extension RecordingPlayer { func muteForTest() { player.isMuted = true } }

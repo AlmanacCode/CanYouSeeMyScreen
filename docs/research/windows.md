@@ -27,7 +27,22 @@ the sample chat restart at the safe entry to that lesson. Setup never
 silently resumes capture. The close action requests cancellation and waits
 up to five seconds for the coordinator to finish.
 
-RecordingPlayer is shared by Setup and Recordings. Give its frame room for
+RecordingPlayer is shared by Setup and Recordings. Use
+`RecordingPlayer(frame: rect)` for the default waveform and
+`RecordingPlayer(frame: rect, transport: .plain)` for the detail sheet.
+The still renderer accepts `paused: true` for the play glyph.
+Chrome at 876 × 518 gives a 24.5-point transport with a 3.64-point track
+starting at 55.58 and ending 34.92 points from the right. The glyph path
+spans x 3.04 through 10.13 inside a larger hit target.
+[Comparison and input checks](../../design/native/setup/README.md#shared-player-and-keys)
+cover the two styles.
+
+Keep accessible controls alive between queries. A client gets an identifier
+first and asks for its role or presses it in a later call. Recreating
+elements on each query passed tests inside the app but left empty elements
+in the external accessibility tree.
+
+Give the player frame room for
 the movie and the transport, add it as a subview and call
 `try await player.open(folder: folder, autoplay: true)`. Call `stop()`
 on dismissal. RecordingMedia reads the published folder off the main
