@@ -29,8 +29,11 @@ import Transcription
     var onTranscribing: ((Bool) -> Void)?
     private var speech: Task<Dictation.Result, Never>?
     private var interruptions: [String] = []
-    private var pendingManifests = 0
-    var needsDrain: Bool { phase.live || phase == .finishing || pendingManifests > 0 }
+    private var dismissal: Task<Void, Never>?
+    private var release: Task<Void, Never>?
+    private var pendingWork = [UUID: Task<Void, Never>]()
+
+    var needsDrain: Bool { phase.live || phase == .finishing || !pendingWork.isEmpty || release != nil }
     private var dropped = false
     private var quitting = false
     private var switching: Task<Void, Never>?
@@ -47,11 +50,25 @@ import Transcription
         didSet { bindShortcut() }
     }
 
+    private func track(_ work: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        pendingWork[id] = Task {
+            await work()
+            pendingWork[id] = nil
+        }
+    }
+
     private func bindShortcut() {
         shortcut.filterPaste = WisprFlow.filterPaste
+        // Block a pending helper insertion before returning the user's key
+        // to the system. The queued event still owns the recording teardown.
+        shortcut.onCancel = { [weak self] in
+            self?.dismissal?.cancel()
+            self?.flow?.suppressPaste(slip: false)
+        }
         shortcut.onFunctionDown = { [weak self] in
-            // A locked take ends with another chord, still in the same session.
-            if self?.phase != .locked { WisprFlow.nextGesture() }
+            // Further Fn presses in a live take still concern its current session.
+            if self?.phase.live != true { WisprFlow.nextGesture() }
         }
         shortcut.canStart = { [weak self] in
             guard let self else { return false }
@@ -108,7 +125,7 @@ import Transcription
     private func input(_ input: ShortcutMonitor.Input) {
         guard phase.live else { return }
         indicator.follow(location: input.location)
-        trace.add(input, display: indicator.display, drawing: phase != .locked) { [indicator] point, begins in
+        trace.add(input, display: indicator.display) { [indicator] point, begins in
             let bounds = CGDisplayBounds(point.display)
             let location = CGPoint(x: bounds.minX + point.x,
                                    y: CGDisplayBounds(CGMainDisplayID()).height - bounds.minY - point.y)
@@ -118,6 +135,7 @@ import Transcription
 
     func handle(_ event: ShortcutEvent, at time: UInt64 = DispatchTime.now().uptimeNanoseconds) {
         if event == .down && (!ready || quitting || !recorder.available || !phase.acceptsRecording) {
+            shortcut.endGesture()
             unavailable()
             return
         }
@@ -135,6 +153,7 @@ import Transcription
         case .down:
             dropped = false
             copied?.cancel()
+            if firstFn == nil { WisprFlow.nextGesture() }
             flow = Dictation.Choice.selected == .wispr ? WisprFlow(firstFn: firstFn) : nil
             autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true
             log = TakeLog()
@@ -142,7 +161,9 @@ import Transcription
             flow?.autoPaste = autoPaste
             flow?.log = { [log] message in log.write("wispr", message) }
             if flow == nil {
-                WisprFlow.dismissPushToTalk(firstFn: firstFn) { [log] message in log.write("wispr", message) }
+                dismissal = WisprFlow.dismissPushToTalk(
+                    firstFn: firstFn, minimumHold: .seconds(TakeEnding.minimumHold)
+                ) { [log] message in log.write("wispr", message) }
             }
             firstFn = nil
             generation += 1
@@ -157,13 +178,21 @@ import Transcription
             let display = indicator.display
             operation = Task { await begin(display: display) }
         case .lock:
+            trace.lift()
             flow?.lock()
             indicator.show(.locked)
             shortcut.stopRegion = indicator.stopRegion
         case .up, .cancel:
             let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cancelled: event == .cancel)
             log.release = Date()
-            if ending != .save { flow?.suppressPaste(slip: ending == .tooShort) }
+            if ending != .save {
+                dismissal?.cancel()
+                flow?.suppressPaste(slip: ending == .tooShort)
+            }
+            if let dismissal {
+                track { await dismissal.value }
+                self.dismissal = nil
+            }
             transcribing = ending == .save
             if transcribing { paste = RecordingPaste(clipboard) }
             shortcut.stopRegion = nil
@@ -173,7 +202,8 @@ import Transcription
             pointer.stop()
             indicator.show(ending == .save ? .finishing : .idle)
             let start = operation
-            Task {
+            release = Task {
+                defer { release = nil }
                 await start?.value
                 await switching?.value
                 await end(time, ending: ending)
@@ -242,6 +272,10 @@ import Transcription
         while needsDrain && .now < deadline {
             do { try await Task.sleep(for: .milliseconds(25)) }
             catch { return }
+        }
+        if needsDrain {
+            release?.cancel()
+            for work in pendingWork.values { work.cancel() }
         }
     }
 
@@ -380,7 +414,9 @@ import Transcription
             audio?.finish()
             // The cancelled speech task owns its sessions. A new take must
             // not wait for a dismissed dictation to disappear from history.
-            if !cancel { _ = await speech?.value }
+            if let speech {
+                track { _ = await speech.value }
+            }
             let retained = pending?.movie
             log.folder = retained?.deletingLastPathComponent().lastPathComponent ?? "unsaved"
             clearTake()
@@ -403,24 +439,14 @@ import Transcription
 
     private func complete(folder: URL, identity: UInt64, result: Dictation.Result, late: String?,
                           shutdown: Task<String?, Never>?) {
-        pendingManifests += 1
-        let metadata = Task {
+        track {
             do {
                 try await Take.finishManifest(in: folder, identity: identity, late: late, shutdown: shutdown)
             } catch {
                 Logger(subsystem: "dev.almanac.cysms", category: "take").error("Interrupted recording metadata code=\((error as NSError).code, privacy: .public)")
             }
-            pendingManifests -= 1
-        }
-        Task.detached(priority: .utility) {
             do {
-                // The timing task can outlast the folder. Check after it settles.
-                _ = await result.timings?.value
-                guard try Take.directoryID(folder) == identity else { return }
-                try await result.finalize(in: folder)
-                await metadata.value
-                guard try Take.directoryID(folder) == identity else { return }
-                try await Index.build(folder)
+                try await result.finalize(in: folder, identity: identity)
             } catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Recording timings or index code=\((error as NSError).code, privacy: .public)") }
         }
     }

@@ -55,6 +55,38 @@ private func handler(_ session: Dictation) -> @Sendable (SFSpeechRecognitionResu
     }
 }
 
+// Keep recognition text and the last timed revision separately. A later
+// untimed callback must not erase the anchors needed to align Wispr.
+struct SpeechTimeline {
+    private(set) var words = [TranscriptWord]()
+    private var anchors = [TranscriptWord]()
+
+    mutating func receive(_ incoming: [TranscriptWord], offset: Double, final: Bool) -> TranscriptUpdate? {
+        guard let first = incoming.first else { return nil }
+        let prefix = anchors.prefix { $0.end <= first.start + offset }
+        let adjusted = incoming.map {
+            TranscriptWord(text: $0.text, start: $0.start + offset, end: $0.end + offset, confidence: $0.confidence)
+        }
+        words = Array(prefix) + adjusted
+        let timed = adjusted.filter { $0.end > $0.start }
+        if timed.count == adjusted.count || prefix.count + timed.count > anchors.count {
+            anchors = Array(prefix) + timed
+        }
+        return TranscriptUpdate(settled: final ? words : Array(prefix), tentative: final ? [] : adjusted)
+    }
+
+    var resolved: [TranscriptWord] {
+        guard !anchors.isEmpty, words.contains(where: { $0.start >= $0.end }) else { return words }
+        var result = words
+        for (i, match) in TranscriptWord.matches(words.map(\.text), to: anchors.map(\.text)) {
+            guard words[i].end <= words[i].start else { continue }
+            result[i].start = anchors[match].start
+            result[i].end = anchors[match].end
+        }
+        return result
+    }
+}
+
 /// Speech owns the callbacks. The session owns append/endAudio. The lock protects
 /// the timeline shared between them. No call into Speech runs under the lock.
 private final class Dictation: @unchecked Sendable {
@@ -67,7 +99,7 @@ private final class Dictation: @unchecked Sendable {
     private var finalized = false
     private var failure: String?
     private var offset: Double?
-    private var words = [TranscriptWord]()
+    private var timeline = SpeechTimeline()
     init(request: SFSpeechAudioBufferRecognitionRequest, locale: String) {
         self.request = request
         self.locale = locale
@@ -91,17 +123,8 @@ private final class Dictation: @unchecked Sendable {
         lock.withLock {
             finalized = final && failure == nil
             self.failure = failure ?? self.failure
-            if let first = incoming.first {
-                let base = offset ?? 0
-                // Apple revises an untimed partial with real timestamps.
-                // Only timed words can precede the first incoming segment.
-                let prefix = words.prefix { $0.end > $0.start && $0.end <= first.start + base }
-                let adjusted = incoming.map {
-                    TranscriptWord(text: $0.text, start: $0.start + base, end: $0.end + base, confidence: $0.confidence)
-                }
-                words = Array(prefix) + adjusted
-                changes.continuation.yield(.init(settled: final ? words : Array(prefix),
-                                                tentative: final ? [] : adjusted))
+            if let update = timeline.receive(incoming, offset: offset ?? 0, final: final) {
+                changes.continuation.yield(update)
             }
             if final { complete() }
         }
@@ -114,6 +137,7 @@ private final class Dictation: @unchecked Sendable {
 
     func result() throws -> Transcript {
         try lock.withLock {
+            let words = timeline.resolved
             if let failure, words.isEmpty { throw TranscriptionError.engineFailed(code: failure) }
             var result = Transcript(text: words.map(\.text).joined(separator: " "), words: words,
                        engine: "apple-local", locale: locale)
@@ -131,16 +155,26 @@ private actor LiveSession: TranscriptionSession {
         self.session = session
     }
     func append(_ chunk: AudioChunk) { session.append(chunk) }
-    func cancel() { session.task?.cancel(); session.task = nil; session.complete() }
+    func cancel() {
+        session.task?.cancel()
+        session.task = nil
+        session.complete()
+    }
     func finish() async throws -> Transcript {
         session.request.endAudio()
         let timeout = Task { [session] in
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            // The final callback can be the first one with nonzero durations.
+            // A Wispr take can already be published while this is pending.
+            do { try await Task.sleep(for: .seconds(4)) }
+            catch { return }
             session.complete()
         }
         for await _ in session.finished.stream {}
         timeout.cancel()
-        defer { session.task?.cancel(); session.task = nil }
+        defer {
+            session.task?.cancel()
+            session.task = nil
+        }
         return try session.result()
     }
 }

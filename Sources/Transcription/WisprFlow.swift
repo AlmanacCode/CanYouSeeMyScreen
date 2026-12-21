@@ -15,40 +15,53 @@ import AppKit
 
     // Fn may already have started push-to-talk before Control arrived.
     // Apple selection must never open a link or start a Wispr session.
-    public static func dismissPushToTalk(firstFn: Date?, log: @escaping (String) -> Void) {
+    public static func dismissPushToTalk(
+        firstFn: Date?, minimumHold: Duration, log: @escaping (String) -> Void
+    ) -> Task<Void, Never>? {
         guard let firstFn, let helper = NSRunningApplication.runningApplications(
-            withBundleIdentifier: bundle + ".accessibility-mac-app").first else { return }
+            withBundleIdentifier: bundle + ".accessibility-mac-app").first else { return nil }
         let paste = FlowPaste(pid: helper.processIdentifier, suppress: true)
-        Task {
-            defer { paste.close() }
+        return Task {
+            defer { paste.retire() }
             do {
                 repeat {
-                    guard paste.currentGesture else { return }
+                    guard !Task.isCancelled, paste.currentGesture else { return }
                     let prefs = try FlowPreferences.read()
                     if let active = prefs.activeDictationSession {
                         guard active.matches(firstFn) else { return }
                         paste.follow()
+                        // A slip releases Fn naturally. Never inject Escape
+                        // before the take has cleared its minimum hold.
+                        try await Task.sleep(for: minimumHold)
+                        guard paste.currentGesture,
+                              try FlowPreferences.read().activeDictationSession?.uuid == active.uuid else { return }
                         if try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
                             paste.dismiss()
                             log("dismissed Fn session \(active.uuid)")
                         }
-                        // Keep the tagged-key guard alive through delivery.
-                        try await Task.sleep(for: .seconds(2))
                         return
                     }
                     try await Task.sleep(for: .milliseconds(12))
                 } while Date().timeIntervalSince(firstFn) < 0.35
-            } catch { log("could not dismiss Fn session") }
+            } catch is CancellationError { return }
+            catch { log("could not dismiss Fn session") }
         }
     }
 
-    nonisolated static func endsOnRelease(adopted: Bool, slip: Bool) -> Bool {
-        // Only push-to-talk ends with Fn. A link-started session needs a stop.
-        adopted && slip
+    enum Cancellation: Equatable {
+        case observe, stop
     }
 
-    public var helperSeen: Bool { current?.paste.seen == true }
-    public var autoPaste = true
+    nonisolated static func cancellation(adopted: Bool, slip: Bool, owned: Bool) -> Cancellation {
+        guard owned, !(adopted && slip) else { return .observe }
+        return .stop
+    }
+
+    public var helperSeen: Bool { registration?.seen == true }
+    public var autoPaste = true {
+        didSet { registration?.suppress = !autoPaste }
+    }
+    private var registration: FlowPaste?
     public var log: (String) -> Void = { _ in }
     private var slip = false
     public func suppressPaste(slip: Bool) {
@@ -98,16 +111,27 @@ import AppKit
     public func start() async throws -> any TranscriptionSession {
         let (pid, active) = try check()
         let paste = FlowPaste(pid: pid, suppress: !autoPaste)
-        let history = try await Task.detached { try WisprHistory() }.value
+        registration = paste
+        paste.observed = { [log] in log("helper paste seen") }
+        if active != nil { paste.follow() }
+        let history: WisprHistory
+        do { history = try await Task.detached { try WisprHistory() }.value }
+        catch {
+            paste.retire()
+            throw error
+        }
         guard paste.currentGesture else { throw FlowFailure.interrupted }
         let take = FlowTake(history: history, paste: paste)
         take.slip = slip
         take.log = log
-        paste.observed = { [log] in log("helper paste seen") }
         current = take
-        try await take.begin(active, firstFn: firstFn)
+        do { try await take.begin(active, firstFn: firstFn) }
+        catch {
+            paste.retire()
+            throw error
+        }
         take.reportSession()
-        if locked { take.lock() }
+        if locked && !Task.isCancelled { take.lock() }
         return take
     }
 }
@@ -173,10 +197,12 @@ import AppKit
         guard paste.currentGesture else { throw FlowFailure.interrupted }
         // Once the link is dispatched, cancellation must wait for its UUID.
         try await Task {
+            guard paste.currentGesture else { throw FlowFailure.interrupted }
             let start = Date().timeIntervalSince1970 * 1000
             try await send("start")
             let deadline = ContinuousClock.now + .seconds(2)
             while .now < deadline {
+                guard paste.currentGesture else { throw FlowFailure.interrupted }
                 if let session = try FlowPreferences.read().activeDictationSession {
                     if session.startTimestamp < floor(start) {
                         guard session.matches(firstFn) else { throw FlowFailure.busy }
@@ -207,44 +233,19 @@ import AppKit
     func cancel() async {
         guard !ended, let uuid else { return }
         ended = true
+        paste.suppress = true
+        defer { paste.retire() }
+        // The user’s Escape already reaches Wispr. Never inject another.
+        // Give it time to close before requesting a stop for a still-owned session.
         await Task {
-            defer { paste.close() }
             do {
-                let prefs = try FlowPreferences.read()
-                let active = prefs.activeDictationSession
-                guard paste.currentGesture, active == nil || active?.uuid == uuid else { return }
-                paste.suppress = true
-                log("cancel \(uuid) active=\(active != nil)")
-                if WisprFlow.endsOnRelease(adopted: adopted, slip: slip) {
-                    // Fn release already ends push-to-talk. Sending Escape
-                    // here can also dismiss the next quick press.
-                    log("natural Fn release \(uuid)")
-                    try await Task.sleep(for: .seconds(2))
-                    return
+                if !slip { try await Task.sleep(for: .milliseconds(200)) }
+                let active = try FlowPreferences.read().activeDictationSession
+                let owned = paste.currentGesture && active?.uuid == uuid
+                if WisprFlow.cancellation(adopted: adopted, slip: slip, owned: owned) == .stop {
+                    log("cancel stop link \(uuid)")
+                    try await send("stop")
                 }
-                if active != nil, try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
-                    log("dismiss Escape \(uuid)")
-                    paste.dismiss()
-                }
-                // Release may already have put the take into processing.
-                // Keep the filter until dismissal settles or a result arrives.
-                let start = ContinuousClock.now
-                var stopped = false
-                while .now < start + .seconds(4) {
-                    try await Task.sleep(for: .milliseconds(35))
-                    guard paste.currentGesture else { return }
-                    if try await history.row(for: uuid)?.result != nil { return }
-                    let session = try FlowPreferences.read().activeDictationSession
-                    guard paste.currentGesture else { return }
-                    if let session, session.uuid != uuid { return }
-                    if session == nil && .now > start + .milliseconds(850) { return }
-                    if session != nil && !stopped && .now > start + .milliseconds(200) {
-                        log("cancel stop link \(uuid)")
-                        try await send("stop")
-                        stopped = true
-                    }
-                }
-                log("cancel timeout")
             } catch { log("cancel failed") }
         }.value
     }
@@ -252,13 +253,7 @@ import AppKit
     func finish() async throws -> Transcript {
         guard !ended, let uuid else { throw FlowFailure.interrupted }
         ended = true
-        defer {
-            Task { [paste] in
-                // The formatted row can precede the helper, including in copy-only mode.
-                try? await Task.sleep(for: .seconds(2))
-                paste.close()
-            }
-        }
+        defer { paste.retire() }
         return try await collect(uuid)
     }
 

@@ -57,7 +57,23 @@ public struct ShortcutState {
         return .cancel
     }
 
-    public mutating func reconcile(flags: CGEventFlags, keyDown: Bool) -> ShortcutEvent? {
+    public mutating func reset() {
+        self = ShortcutState(shortcut: shortcut)
+    }
+
+    public mutating func reconcile(
+        flags: CGEventFlags, keyDown: Bool, physicalFn: Bool? = nil
+    ) -> ShortcutEvent? {
+        var flags = flags
+        if let physicalFn, shortcut.flags.contains(.maskSecondaryFn) {
+            if physicalFn {
+                flags.insert(.maskSecondaryFn)
+            } else {
+                flags.remove(.maskSecondaryFn)
+                letterDown = keyDown
+                return releaseIfNeeded(flags)
+            }
+        }
         letterDown = keyDown
         if phase == .held || phase == .lockedHeld {
             // Session state can omit Fn for the entire chord. A missing bit
@@ -93,7 +109,8 @@ public struct ShortcutState {
         var swallow = false
         if type == .keyUp {
             swallow = consumed.remove(key) != nil
-            if key == shortcut.key { letterDown = false }
+            guard key == shortcut.key else { return (nil, swallow) }
+            letterDown = false
         } else if type == .keyDown {
             if repeated { return (nil, consumed.contains(key)) }
             consumed.remove(key)
@@ -103,6 +120,7 @@ public struct ShortcutState {
             return advance(flags, activation: type == .flagsChanged, swallow: swallow)
         }
         guard type == .keyDown else { return (nil, false) }
+        if key == 53 { return (cancel(), false) }
         if phase == .held {
             if key == 49 {
                 consumed.insert(key)
@@ -157,9 +175,11 @@ struct TapPolicy: Equatable {
         public let button: Int
     }
     public var canStart: @MainActor () -> Bool = { true }
+    public var onCancel: (@MainActor () -> Void)?
     public var onInterruption: (@MainActor (String) -> Void)?
     public var onInput: (@MainActor (Input) -> Void)?
-    private var drawing = false
+    private var locked = false
+    private var hardwareFn = false
     public var stopRegion: CGRect?
     private var stopTap: CFMachPort?
     private var functionHeld = false
@@ -318,7 +338,7 @@ struct TapPolicy: Equatable {
         }
         set(tap, enabled: policy.keyboard)
         set(mouse, enabled: policy.mouse)
-        set(stopTap, enabled: policy.mouse && !drawing)
+        set(stopTap, enabled: policy.mouse && locked)
     }
 
     private func stopClick(_ type: CGEventType, location: CGPoint, at time: UInt64) -> Bool {
@@ -327,7 +347,7 @@ struct TapPolicy: Equatable {
             rearm()
             return false
         }
-        guard !paused, timer != nil, !drawing, stopRegion?.contains(location) == true else { return false }
+        guard !paused, timer != nil, locked, stopRegion?.contains(location) == true else { return false }
         _ = state.cancel()
         emit(.up, at: time)
         return true
@@ -375,6 +395,11 @@ struct TapPolicy: Equatable {
             log.notice("chord rejected while unavailable")
             return false
         }
+        if result.event == .cancel { onCancel?() }
+        if result.event == .down {
+            hardwareFn = event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+                || CGEventSource.keyState(.hidSystemState, key: 63)
+        }
         state = next
         emit(result.event, at: event.timestamp)
         return result.swallow
@@ -382,10 +407,14 @@ struct TapPolicy: Equatable {
 
     // A stop already handled by the owner must not report a second interruption.
     @discardableResult public func endGesture() -> Bool {
-        guard state.cancel() != nil else { return false }
+        let active = state.cancel() != nil
+        state.reset()
+        functionHeld = false
+        hardwareFn = false
+        guard active else { return false }
         timer?.invalidate()
         timer = nil
-        drawing = false
+        locked = false
         rearm()
         return true
     }
@@ -416,8 +445,13 @@ struct TapPolicy: Equatable {
         }
         let flags = CGEventSource.flagsState(.combinedSessionState)
         let keyDown = state.shortcut.key.map { CGEventSource.keyState(.combinedSessionState, key: $0) } ?? false
-        let event = state.reconcile(flags: flags, keyDown: keyDown)
-        if !flags.contains(.maskSecondaryFn) && (event != nil || timer == nil) { functionHeld = false }
+        // A posted chord may never register as a physical Fn press.
+        let physicalFn = hardwareFn ? (CGEventSource.keyState(.hidSystemState, key: 63)
+            || CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)) : nil
+        let event = state.reconcile(flags: flags, keyDown: keyDown, physicalFn: physicalFn)
+        if physicalFn == false || (!flags.contains(.maskSecondaryFn) && (event != nil || timer == nil)) {
+            functionHeld = false
+        }
         emit(event, reconciled: true)
     }
 
@@ -426,20 +460,21 @@ struct TapPolicy: Equatable {
         switch event {
         case .down:
             log.notice("chord down")
-            drawing = true
+            locked = false
             reconcileWhileActive()
             rearm()
         case .up, .cancel:
+            hardwareFn = false
             if event == .cancel { log.notice("cancel non-modifier") }
             else if reconciled { log.notice("up after missed release") }
             else { log.notice("up") }
             timer?.invalidate()
             timer = nil
-            drawing = false
+            locked = false
             rearm()
         case .lock:
             log.notice("lock")
-            drawing = false
+            locked = true
             rearm()
         case .warm:
             log.notice("fn down at \(timestamp, privacy: .public)")

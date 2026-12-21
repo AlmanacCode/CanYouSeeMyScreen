@@ -5,6 +5,20 @@ import os
     private let pid: pid_t
     private var tail: CFMachPort?
     private static weak var pending: FlowPaste?
+    private var expiry: Task<Void, Never>?
+
+    func retire() {
+        guard currentGesture, Self.pending === self else {
+            close()
+            return
+        }
+        expiry?.cancel()
+        expiry = Task {
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            close()
+        }
+    }
     private static var gesture = 0
     private let generation = FlowPaste.gesture
     var currentGesture: Bool { generation == Self.gesture }
@@ -19,12 +33,12 @@ import os
     }
 
     func follow() {
-        if currentGesture { Self.pending = self }
+        if currentGesture && !seen { Self.pending = self }
     }
 
     static func successor() {
         gesture += 1
-        pending = nil
+        pending?.close()
     }
 
     static func filter(_ source: pid_t, down: Bool) -> Bool {
@@ -42,6 +56,8 @@ import os
     }
 
     func close() {
+        expiry?.cancel()
+        expiry = nil
         if Self.pending === self { Self.pending = nil }
         if let tail { CFMachPortInvalidate(tail) }
         tail = nil

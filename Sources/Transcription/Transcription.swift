@@ -16,6 +16,27 @@ public struct TranscriptWord: Sendable, Hashable, Codable {
     }
 }
 
+extension TranscriptWord {
+    /// Ordered matches preserve repeated words across partial revisions and formatting changes.
+    public static func matches(_ text: [String], to source: [String]) -> [(Int, Int)] {
+        func key(_ token: String) -> String {
+            token.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let tokens = text.map(key)
+        var inserted = Set<Int>()
+        var removed = Set<Int>()
+        for change in tokens.difference(from: source.map(key)) {
+            switch change {
+            case .insert(let i, _, _): inserted.insert(i)
+            case .remove(let i, _, _): removed.insert(i)
+            }
+        }
+        let kept = text.indices.filter { !inserted.contains($0) }
+        let anchors = source.indices.filter { !removed.contains($0) }
+        return zip(kept, anchors).filter { !tokens[$0.0].isEmpty }
+    }
+}
+
 /// What an engine reports while audio is still arriving.
 /// `settled` never changes again; `tentative` may be replaced by the next update.
 public struct TranscriptUpdate: Sendable, Equatable {

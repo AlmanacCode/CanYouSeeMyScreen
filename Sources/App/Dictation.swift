@@ -34,12 +34,19 @@ import Transcription
             return value
         }
 
-        func finalize(in folder: URL) async throws {
-            if let timings {
+        func finalize(in folder: URL, identity: UInt64,
+                      build: @Sendable (URL) async throws -> Void = Index.build) async throws {
+            let aligned = await timings?.value
+            try Task.checkCancellation()
+            guard try Take.directoryID(folder) == identity else { return }
+            if let aligned, aligned.contains(where: { $0.interpolated == false }) {
                 var final = transcript
-                final.words = await timings.value
-                try JSONEncoder().encode(final).write(to: folder.appending(path: RecordingFile.transcript.rawValue), options: .atomic)
+                final.words = aligned
+                let file = folder.appending(path: RecordingFile.transcript.rawValue)
+                try JSONEncoder().encode(final).write(to: file, options: .atomic)
             }
+            guard try Take.directoryID(folder) == identity else { return }
+            try await build(folder)
         }
     }
 
@@ -61,9 +68,9 @@ import Transcription
         guard primary != nil else { return await apple.finish() }
         let backup = Task { await apple.finish() }
         var result = await flow.finish()
-        if let failure = result.failure {
+        if result.failure != nil || result.transcript.text.isEmpty {
             var fallback = await backup.value
-            if fallback.failure != .permission && fallback.failure != .unavailable {
+            if let failure = result.failure, fallback.failure != .permission && fallback.failure != .unavailable {
                 fallback.failure = failure
             }
             return fallback
@@ -121,18 +128,8 @@ import Transcription
 
 extension Dictation {
     nonisolated static func align(_ text: String, to source: [Word], duration: Double) -> [Word] {
-        let source = source.filter { $0.end > $0.start }
+        let source = source.filter { $0.end > $0.start && $0.interpolated != true }
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        func key(_ token: String) -> String { token.lowercased().filter { $0.isLetter || $0.isNumber } }
-        let diff = tokens.map(key).difference(from: source.map { key($0.text) })
-        var inserted = Set<Int>(), removed = Set<Int>()
-        for change in diff {
-            switch change {
-            case .insert(let i, _, _): inserted.insert(i)
-            case .remove(let i, _, _): removed.insert(i)
-            }
-        }
-        var anchors = source.indices.filter { !removed.contains($0) }.makeIterator()
         var result = [Word]()
         func fill(until index: Int, end: Double) {
             let start = result.last?.end ?? 0
@@ -148,8 +145,7 @@ extension Dictation {
                 cursor = next
             }
         }
-        for i in tokens.indices where !inserted.contains(i) {
-            guard let match = anchors.next() else { break }
+        for (i, match) in TranscriptWord.matches(tokens, to: source.map(\.text)) {
             let word = source[match]
             fill(until: i, end: word.start)
             result.append(Word(text: tokens[i], start: word.start, end: word.end, interpolated: false))

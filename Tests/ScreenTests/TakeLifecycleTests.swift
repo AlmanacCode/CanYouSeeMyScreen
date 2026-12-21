@@ -162,12 +162,11 @@ private func fixture(_ reason: String?) -> Recording {
         reader.cancelReading()
     }
     #expect(try await Library.recover(root: root).isEmpty)
-    let readme = folder.appending(path: RecordingFile.readme.rawValue)
     let deadline = ContinuousClock.now + .seconds(8)
-    while try !String(contentsOf: readme, encoding: .utf8).contains("index ready"), .now < deadline {
+    while !Index.isComplete(folder), .now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    #expect(try String(contentsOf: readme, encoding: .utf8).contains("index ready"))
+    #expect(Index.isComplete(folder))
 }
 
 @Test @MainActor func streamFailuresReleaseAdmissionAndKeepLateManifestReasons() async throws {
@@ -207,7 +206,13 @@ private func fixture(_ reason: String?) -> Recording {
         #expect(FlowPaste.filter(17, down: false) == suppress)
         #expect(!FlowPaste.filter(17, down: true))
         take.follow()
+        #expect(!FlowPaste.filter(17, down: true))
+        let cancelled = FlowPaste(pid: 17, suppress: true)
+        cancelled.follow()
+        cancelled.retire()
         WisprFlow.nextGesture()
+        #expect(!cancelled.currentGesture)
+        cancelled.follow()
         #expect(!FlowPaste.filter(17, down: true))
     }
 }
@@ -292,12 +297,10 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(!session.matches(fn.addingTimeInterval(1)))
 }
 
-@Test func naturalFnReleaseOnlyForAnAdoptedSlip() {
-    let slip = TakeEnding(duration: 0.04, locked: false, cancelled: false)
-    let cancel = TakeEnding(duration: 0.04, locked: false, cancelled: true)
-    #expect(slip == .tooShort)
-    #expect(cancel == .cancel)
-    #expect(WisprFlow.endsOnRelease(adopted: true, slip: slip == .tooShort))
-    #expect(!WisprFlow.endsOnRelease(adopted: true, slip: cancel == .tooShort))
-    #expect(!WisprFlow.endsOnRelease(adopted: false, slip: true))
+@Test func cancellationStopsOnlyOwnedLinksOnSlips() {
+    #expect(WisprFlow.cancellation(adopted: true, slip: true, owned: true) == .observe)
+    #expect(WisprFlow.cancellation(adopted: false, slip: true, owned: true) == .stop)
+    for slip in [true, false] {
+        #expect(WisprFlow.cancellation(adopted: false, slip: slip, owned: false) == .observe)
+    }
 }

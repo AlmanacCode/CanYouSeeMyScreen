@@ -1,7 +1,8 @@
+import struct Recording.Word
 import enum Recording.RecordingFile
 import Foundation
 import Testing
-import Transcription
+@testable import Transcription
 @testable import App
 
 private struct Fixture: TranscriptionEngine {
@@ -123,9 +124,45 @@ private struct Fixture: TranscriptionEngine {
         primary: Fixture(id: "wispr-flow"), local: Fixture(id: "apple-local", gate: gate.stream))
     watchdog.cancel()
     #expect(result.transcript.text == "0 chunks")
+    let file = folder.appending(path: RecordingFile.transcript.rawValue)
+    var initial = result.transcript
+    initial.words = Dictation.align(initial.text, to: [], duration: 66)
+    try JSONEncoder().encode(initial).write(to: file, options: .atomic)
+    let builds = AsyncStream.makeStream(of: URL.self)
     gate.continuation.finish()
-    try await result.finalize(in: folder)
-    let data = try Data(contentsOf: folder.appending(path: RecordingFile.transcript.rawValue))
-    let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    #expect((json["words"] as? [Any])?.count == 2)
+    try await result.finalize(in: folder, identity: Take.directoryID(folder)) { path in
+        let data = try Data(contentsOf: path.appending(path: RecordingFile.transcript.rawValue))
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let words = try #require(json["words"] as? [[String: Any]])
+        #expect(words.map { $0["interpolated"] as? Bool } == [true, false])
+        #expect(words.map { $0["start"] as? Double } == [0, 1])
+        #expect(words.map { $0["end"] as? Double } == [1, 2])
+        builds.continuation.yield(path)
+    }
+    builds.continuation.finish()
+    var iterator = builds.stream.makeAsyncIterator()
+    #expect(await iterator.next() == folder)
+}
+
+@Test func untimedAppleRevisionKeepsEarlierWordTimes() {
+    var timeline = SpeechTimeline()
+    _ = timeline.receive([.init(text: "Move", start: 1, end: 2),
+                          .init(text: "here", start: 3, end: 4)], offset: 60, final: false)
+    _ = timeline.receive([.init(text: "move", start: 0, end: 0),
+                          .init(text: "it", start: 0, end: 0),
+                          .init(text: "here!", start: 0, end: 0)], offset: 60, final: true)
+    #expect(timeline.resolved.map(\.start) == [61, 60, 63])
+    #expect(timeline.resolved.map(\.end) == [62, 60, 64])
+}
+
+@Test func longWisprTranscriptOnlyEstimatesUnmatchedWords() {
+    let tokens = (0..<190).map { "word\($0)" }
+    let source = tokens.enumerated().compactMap { index, word -> Word? in
+        if index < 175 && index.isMultiple(of: 5) { return nil }
+        let time = Double(index) / 3
+        return .init(text: word, start: time, end: time + 0.2)
+    }
+    let words = Dictation.align(tokens.joined(separator: " "), to: source, duration: 66)
+    #expect(words.filter { $0.interpolated == true }.count == 35)
+    #expect(words.filter { $0.interpolated == false }.map(\.start) == source.map(\.start))
 }
