@@ -29,9 +29,12 @@ extension Desk {
                         ][match.action] ?? "a Wispr Flow shortcut"
                     shortcutNote =
                         "Wispr Flow uses these keys for " + action + ". Both will fire. Choose another shortcut."
-                } else if !bindings.contains(where: { $0.keys == keys }), !(chord.flags == Shortcut.standard.flags && chord.key == nil), bindings.contains(where: {
-                    $0.active && !$0.keys.isEmpty && $0.keys.isSubset(of: modifiers) && $0.keys != keys
-                }) {
+                } else if !bindings.contains(where: { $0.keys == keys }),
+                    !(chord.flags == Shortcut.standard.flags && chord.key == nil),
+                    bindings.contains(where: {
+                        $0.active && !$0.keys.isEmpty && $0.keys.isSubset(of: modifiers) && $0.keys != keys
+                    })
+                {
                     shortcutNote = "Wispr Flow starts on part of this shortcut. Recording can use that dictation."
                 } else {
                     shortcutNote = ""

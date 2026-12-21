@@ -58,12 +58,31 @@ import Transcription
                 return nil
             }
             if event.window === tray.panel {
-                if event.type == .keyDown && event.keyCode == 53 {tray.close();return nil}
-                if tray.content.handleKey(event){return nil}
-            } else if event.window === window && !view.binding && view.handleKey(event){return nil}
+                if event.type == .keyDown && event.keyCode == 53 {
+                    tray.close()
+                    return nil
+                }
+                if tray.content.handleKey(event) { return nil }
+            } else if event.window === window && !view.binding && view.handleKey(event) {
+                return nil
+            }
             if event.type == .leftMouseDown {
                 if event.window !== tray.panel && event.window !== ui.menuWindow { outside() }
             } else if view.binding {
+                if event.type == .keyDown
+                    && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                {
+                    if event.keyCode == 48, let cancel = view.targets.firstIndex(where: { $0.label == "Cancel" }) {
+                        view.focus(cancel)
+                        return nil
+                    }
+                    if [36, 49, 76].contains(event.keyCode), let index = view.focused,
+                        view.targets.indices.contains(index), view.targets[index].label == "Cancel"
+                    {
+                        view.cancelBinding()
+                        return nil
+                    }
+                }
                 view.capture(event)
                 return nil
             } else if event.type == .keyDown && event.keyCode == 53 {
@@ -107,6 +126,7 @@ import Transcription
         view.needsDisplay = true
     }
     @objc func activated() {
+        view.checkShortcut()
         permission = checkPermission()
         refresh()
         Task {

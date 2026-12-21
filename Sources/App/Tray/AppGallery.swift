@@ -71,14 +71,17 @@ extension AppWindows {
         view.navigate(.general)
         view.binding = true
         try shot("rebind", view)
-        let before=windows.prefs.shortcut
+        let before = windows.prefs.shortcut
         try view.exerciseRejection()
-        try shot("rejected",view)
+        try shot("rejected", view)
         try view.exerciseEscape()
-        guard before.flags==windows.prefs.shortcut.flags,before.key==windows.prefs.shortcut.key else {throw CocoaError(.featureUnsupported)}
+        guard before.flags == windows.prefs.shortcut.flags, before.key == windows.prefs.shortcut.key else {
+            throw CocoaError(.featureUnsupported)
+        }
         view.navigate(.library)
         view.detail = clips[0]
         try shot("player", view)
+        tray.cut.width = 184
         tray.progress = 1
         tray.visibility = 1
         tray.frame.size = tray.size
@@ -86,10 +89,11 @@ extension AppWindows {
         for i in 0...4 {
             let t = Double(i) / 4
             tray.progress = Coast.ease(t)
-            tray.visibility = TrayView.reveal(t, opening: true)
+            tray.slide = Layout.traySlide(t * Coast.expand)
+            tray.visibility = TrayView.reveal(t)
             try shot("open-\(i)", tray)
             tray.progress = 1 - Coast.ease(t)
-            tray.visibility = 1 - TrayView.reveal(t, opening: false)
+            tray.visibility = 0
             try shot("close-\(i)", tray)
             view.navigate(.library)
             view.detail = clips[0]
@@ -110,6 +114,7 @@ extension AppWindows {
         }
         tray.progress = 1
         tray.visibility = 1
+        tray.slide = 1
         tray.issue = .screen
         tray.frame.size = tray.size
         try shot("lost", tray)
@@ -139,19 +144,22 @@ private final class MenuFixture: NSView {
     }
 }
 
-
 extension Desk {
-    private func shortcutEvent(_ type:NSEvent.EventType,_ code:UInt16, _ flags:NSEvent.ModifierFlags) throws {
-        guard let event=NSEvent.keyEvent(with:type,location:.zero,modifierFlags:flags,timestamp:0,windowNumber:0,context:nil,characters:"s",charactersIgnoringModifiers:"s",isARepeat:false,keyCode:code) else {throw CocoaError(.featureUnsupported)}
+    private func shortcutEvent(_ type: NSEvent.EventType, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
+        guard
+            let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: code)
+        else { throw CocoaError(.featureUnsupported) }
         capture(event)
     }
     func exerciseRejection() throws {
-        try shortcutEvent(.keyDown,1,.option)
-        try shortcutEvent(.keyUp,1,.option)
-        guard binding,bindingHint != nil else {throw CocoaError(.featureUnsupported)}
+        try shortcutEvent(.keyDown, 1, .option)
+        try shortcutEvent(.keyUp, 1, .option)
+        guard binding, bindingHint != nil else { throw CocoaError(.featureUnsupported) }
     }
     func exerciseEscape() throws {
-        try shortcutEvent(.keyDown,53,[])
-        guard !binding,bindingHint==nil else {throw CocoaError(.featureUnsupported)}
+        try shortcutEvent(.keyDown, 53, [])
+        guard !binding, bindingHint == nil else { throw CocoaError(.featureUnsupported) }
     }
 }

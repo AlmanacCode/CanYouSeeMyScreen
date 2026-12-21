@@ -6,7 +6,7 @@ extension Desk {
     func cancelBinding() {
         guard binding else { return }
         binding = false
-        bindingHint=nil
+        bindingHint = nil
         flags = []
         key = nil
         owner.coordinator.shortcut.resume()
@@ -17,13 +17,17 @@ extension Desk {
             cancelBinding()
             return
         }
+        // The key that opened the recorder or moved focus to Cancel can still be up next.
+        if event.type == .keyUp && key == nil { return }
         let current = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)).intersection(Shortcut.modifiers)
         if event.type == .keyUp || (event.type == .flagsChanged && !flags.isSubset(of: current)) {
             guard let next = Shortcut(flags: flags, key: key),
                 flags.rawValue.nonzeroBitCount + (key == nil ? 0 : 1) <= 3
             else {
                 bindingHint = "Hold two keys like Control and Option. You can add a letter or number."
-                NSAccessibility.post(element:self, notification:.announcementRequested,userInfo:[.announcement:bindingHint!, .priority:NSAccessibilityPriorityLevel.high.rawValue])
+                NSAccessibility.post(
+                    element: self, notification: .announcementRequested,
+                    userInfo: [.announcement: bindingHint!, .priority: NSAccessibilityPriorityLevel.high.rawValue])
                 flags = []
                 key = nil
                 return
@@ -32,7 +36,7 @@ extension Desk {
             owner.replaceShortcut(next, start: true)
             return
         }
-        if !current.isEmpty {bindingHint=nil}
+        if !current.isEmpty { bindingHint = nil }
         flags = current
         if event.type == .keyDown {
             key = event.keyCode
@@ -71,7 +75,7 @@ extension Desk {
                 Canvas.icon(
                     "checkmark", .init(x: r.midX - 11, y: r.midY - 11, width: 22, height: 22), Paint.heldText)
             }
-            hit(r,value.0 + (color==i ? ", selected":"")) { [unowned self] in
+            hit(r, value.0 + (color == i ? ", selected" : "")) { [unowned self] in
                 color = i
                 owner.prefs.ink = i
                 owner.coordinator.indicator.repaint()

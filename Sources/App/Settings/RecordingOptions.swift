@@ -26,7 +26,9 @@ extension Desk {
         let name =
             devices.first { $0.0 == mic }?.1 ?? (mic == nil ? "System default" : "Unplugged · System default")
         let mr = CGRect(x: 615, y: 147, width: 201, height: 33)
-        button((owner.fixture ? "System default" : String(name.prefix(25))) + "  ⌄", mr) { [unowned self] in
+        button(
+            (owner.fixture ? "System default" : String(name.prefix(25))) + "  ⌄", mr, spoken: "Microphone, " + name
+        ) { [unowned self] in
             popup(["System default"] + devices.map { $0.1 }, mr) { [unowned self] i in
                 owner.prefs.microphone = i == 0 ? nil : devices[i - 1].0
                 owner.applyCapture()
@@ -34,7 +36,10 @@ extension Desk {
         }
         Canvas.label("Transcription", 272, 226)
         let vr = CGRect(x: 689, y: 209, width: 127, height: 33)
-        button((owner.fixture || owner.prefs.voice == .wispr ? "Wispr Flow" : "Apple Speech") + "  ⌄", vr) {
+        button(
+            (owner.fixture || owner.prefs.voice == .wispr ? "Wispr Flow" : "Apple Speech") + "  ⌄", vr,
+            spoken: "Transcription, " + (owner.prefs.voice == .wispr ? "Wispr Flow" : "Apple Speech")
+        ) {
             [unowned self] in
             popup(["Wispr Flow", "Apple Speech"], vr) { [unowned self] i in
                 if i == 0 && !owner.wispr {
@@ -105,7 +110,7 @@ extension Desk {
             if owner.installed.contains(i) {
                 let r = CGRect(x: x + 240, y: y + 22, width: 33, height: 20)
                 Canvas.toggle(owner.fixture, r)
-                hit(r,"Connect "+name) { [unowned self] in
+                hit(r, "Connect " + name) { [unowned self] in
                     Task {
                         do { try await owner.services.connect([i]) } catch {
                             notice =

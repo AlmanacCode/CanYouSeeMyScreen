@@ -8,17 +8,26 @@ final class Desk: ActionCanvas {
     enum Page: Int, CaseIterable { case general, recording, drawing, connections, storage, library }
     weak var owner: AppWindows!
     var page = Page.library
-    var notice = "" { didSet { needsDisplay = true } }
+    var notice = "" {
+        didSet {
+            needsDisplay = true
+            if !notice.isEmpty && notice != oldValue {
+                NSAccessibility.post(
+                    element: self, notification: .announcementRequested,
+                    userInfo: [.announcement: notice, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
     var shortcutRead: Task<Void, Never>?
     var shortcutNote = "" { didSet { needsDisplay = true } }
-    var bindingHint:String? {didSet{needsDisplay=true}}
+    var bindingHint: String? { didSet { needsDisplay = true } }
     var binding = false
     var flags = CGEventFlags()
     var key: UInt16?
     var chosen = Set<URL>()
     var selecting = false, largest = false
     var offset = 0.0, limit = 0.0
-    static let renderer = CIContext(options: [.workingColorSpace:NSNull()])
+    static let renderer = CIContext(options: [.workingColorSpace: NSNull()])
     var blur: NSImage?
     var detail: Clip?
     var confirmation = [Clip]()
@@ -31,9 +40,11 @@ final class Desk: ActionCanvas {
     var began = 0.0, progress = 1.0, duration = 0.0
     var points = [CGPoint]()
     var arranged = [(Clip, CGRect, String?)]()
-    override func handleKey(_ event:NSEvent) -> Bool {
-        if event.type == .keyDown, [123,124].contains(event.keyCode), let focused, targets.indices.contains(focused), targets[focused].keyboardOnly, let player {
-            player.keyDown(with:event)
+    override func handleKey(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown, [123, 124].contains(event.keyCode), let focused,
+            targets.indices.contains(focused), targets[focused].keyboardOnly, let player
+        {
+            player.keyDown(with: event)
             return true
         }
         return super.handleKey(event)
@@ -45,9 +56,12 @@ final class Desk: ActionCanvas {
         targets.last { $0.0.contains(p) }?.1()
         needsDisplay = true
     }
-    func button(_ title: String, _ r: CGRect, _ color: NSColor = Paint.label, _ f: @escaping () -> Void) {
+    func button(
+        _ title: String, _ r: CGRect, _ color: NSColor = Paint.label, spoken: String? = nil,
+        _ f: @escaping () -> Void
+    ) {
         Canvas.cap(title, r, color)
-        hit(r,title,f)
+        hit(r, spoken ?? title, f)
     }
     func navigate(_ next: Page) {
         dismiss()
@@ -65,7 +79,7 @@ final class Desk: ActionCanvas {
         reload()
     }
     func dismiss() {
-        focused=nil
+        focused = nil
         cancelBinding()
         confirmation = []
         playback?.cancel()
@@ -78,25 +92,29 @@ final class Desk: ActionCanvas {
     }
     override func advance(backward: Bool) {
         // Keep only the visible tile targets. Scroll the next keyboard destination into view.
-        if let focused, targets.indices.contains(focused), let url=targets[focused].clip,
-           let i=arranged.firstIndex(where:{$0.0.url == url}) {
-            let next=i+(backward ? -1 : 1)
+        if let focused, targets.indices.contains(focused), let url = targets[focused].clip,
+            let i = arranged.firstIndex(where: { $0.0.url == url })
+        {
+            let next = i + (backward ? -1 : 1)
             if arranged.indices.contains(next) {
-                let (clip,rect,_)=arranged[next]
-                let top=selecting ? 85.0 : 49
-                if rect.minY-offset < top || rect.maxY+24-offset > bounds.maxY {
-                    offset=min(limit,max(0,rect.minY-top-35))
-                    needsDisplay=true
+                let (clip, rect, _) = arranged[next]
+                let top = selecting ? 85.0 : 49
+                if rect.minY - offset < top || rect.maxY + 24 - offset > bounds.maxY {
+                    offset = min(limit, max(0, rect.minY - top - 35))
+                    needsDisplay = true
                     displayIfNeeded()
                 }
-                if let index=targets.firstIndex(where:{$0.clip==clip.url}) {focus(index);return}
+                if let index = targets.firstIndex(where: { $0.clip == clip.url }) {
+                    focus(index)
+                    return
+                }
             }
         }
-        super.advance(backward:backward)
+        super.advance(backward: backward)
     }
     override func scrollWheel(with event: NSEvent) {
         guard page == .library, detail == nil, confirmation.isEmpty else { return }
-        focused=nil
+        focused = nil
         offset = min(limit, max(0, offset - event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16)))
         needsDisplay = true
     }
@@ -131,7 +149,9 @@ final class Desk: ActionCanvas {
                 Canvas.box(.init(x: 16 + Double(i) * 19, y: 17, width: 12, height: 12), 6, c)
             }
         }
-        if let detail { Canvas.group(confirmation.isEmpty ? Coast.ease(min(1,progress*0.3/0.22)) : 1) {sheet(detail)} }
+        if let detail {
+            Canvas.group(confirmation.isEmpty ? Layout.ease(min(1, progress * 0.3 / 0.22)) : 1) { sheet(detail) }
+        }
         if !confirmation.isEmpty { confirm() }
         ring()
         if !notice.isEmpty { Canvas.cap(notice, .init(x: 128, y: 470, width: 620, height: 36)) }

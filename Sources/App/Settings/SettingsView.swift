@@ -14,14 +14,14 @@ extension Desk {
             let r = CGRect(x: x + 2.5 + Double(i) * w, y: y + 2.5, width: w, height: 27)
             Canvas.cap(
                 name, r, i == active ? .white : Paint.secondary, fill: i == active ? Paint.settings : .clear)
-            hit(r,name + (i == active ? ", selected":"")) { select(i) }
+            hit(r, name + (i == active ? ", selected" : "")) { select(i) }
         }
     }
     func settings() {
         Canvas.box(.init(x: 0, y: 0, width: 213, height: 518), 0, Paint.sidebar)
         Canvas.box(.init(x: 212, y: 0, width: 1, height: 518), 0, Paint.divider)
         let names = ["General", "Recording", "Drawing", "Agents", "Storage", "Recordings"]
-        let icons:[Canvas.AppIcon]=[.general,.recording,.drawing,.agents,.storage,.back]
+        let icons: [Canvas.AppIcon] = [.general, .recording, .drawing, .agents, .storage, .back]
         (owner.logo ?? NSApp.applicationIconImage!).draw(in: .init(x: 23, y: 56, width: 36, height: 36))
         Canvas.label("Settings", 67, 74, 18.1, 660)
         for (i, name) in names.enumerated() {
@@ -30,10 +30,11 @@ extension Desk {
             let selected = i == page.rawValue
             if selected { Canvas.box(r, 7, Paint.control) }
             Canvas.appIcon(
-                icons[i], in: .init(x: 25, y: y + 11, width: 18, height: 18), color: selected ? Paint.accent : Paint.secondary
+                icons[i], in: .init(x: 25, y: y + 11, width: 18, height: 18),
+                color: selected ? Paint.accent : Paint.secondary
             )
             Canvas.label(name, 54, y + 20, 14.9, selected ? 610 : 520, selected ? .white : Paint.instruction)
-            hit(r,name + (selected ? ", selected":"")) { [unowned self] in navigate(Page(rawValue: i)!) }
+            hit(r, name + (selected ? ", selected" : "")) { [unowned self] in navigate(Page(rawValue: i)!) }
         }
         Canvas.group {
             Canvas.label(names[page.rawValue], 255, 59, 26.88, 660)
@@ -54,10 +55,10 @@ extension Desk {
         Canvas.groupCard(.init(x: 255, y: y, width: 578, height: h))
         Canvas.box(.init(x: 272, y: split, width: 544, height: 1), 0, Paint.divider)
     }
-    func toggle(_ title:String, _ on: Bool, _ y: Double, _ action: @escaping () -> Void) {
+    func toggle(_ title: String, _ on: Bool, _ y: Double, _ action: @escaping () -> Void) {
         let r = CGRect(x: 781, y: y, width: 35, height: 21)
         Canvas.toggle(on, r)
-        hit(r,title + (on ? ", on":", off"),action)
+        hit(r, title + (on ? ", on" : ", off"), action)
     }
     func general() {
         Canvas.label("Recording shortcut", 255, 112, 14.88, 590)

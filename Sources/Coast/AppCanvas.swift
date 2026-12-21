@@ -1,6 +1,7 @@
 import AppKit
 
 extension Paint {
+    public static let folderPath = rgb(0x8e8e94), folderNote = rgb(0x8d9096)
     public static let selection = rgb(0x2f7df6)
     public static let window = rgb(0x1a1a1c), sidebar = rgb(0x202022), card = rgb(0x262628),
         control = rgb(0x39393d), secondary = rgb(0xb2b2ba), label = rgb(0xf2f2f3), destructive = rgb(0xff8680),
@@ -50,7 +51,7 @@ extension Coast {
 }
 
 extension Canvas {
-    public enum AppIcon:String,CaseIterable {
+    public enum AppIcon: String, CaseIterable {
         case general = "M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4h4v4H9zm5 6h4v4h-4zM7 16h4v4H7z"
         case recording = "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"
         case drawing = "m4 15 12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10-10 5 5M4 15l5 5"
@@ -60,21 +61,28 @@ extension Canvas {
         case drive = "M3 13l2-8h14l2 8M5 13h14q2 0 2 2v3q0 2-2 2H5q-2 0-2-2v-3q0-2 2-2M16 16.5h1"
         case close = "M5 5l14 14M19 5L5 19"
     }
-    private static let appPaths = Dictionary(uniqueKeysWithValues: AppIcon.allCases.map { icon in
-        let svg = """
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-        <path d="\(icon.rawValue)" stroke="white" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        """
-        return (icon, NSImage(data: Data(svg.utf8))!)
-    })
+    private static let appPaths = Dictionary(
+        uniqueKeysWithValues: AppIcon.allCases.map { icon in
+            let svg = """
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+                <path d="\(icon.rawValue)" stroke="white" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                """
+            return (icon, NSImage(data: Data(svg.utf8))!)
+        })
     public static func appIcon(_ icon: AppIcon, in rect: CGRect, color: NSColor = Paint.secondary) {
         group {
-            context.beginTransparencyLayer(auxiliaryInfo:nil)
-            appPaths[icon]?.draw(in:rect,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            appPaths[icon]?.draw(
+                in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             color.setFill()
-            rect.fill(using:.sourceIn)
+            rect.fill(using: .sourceIn)
             context.endTransparencyLayer()
         }
     }
+}
+
+extension Layout {
+    public static func sheetScale(_ t: Double) -> Double { 0.95 + 0.05 * timing(t, 0.2, 1.2, 0.3, 1) }
+    public static func traySlide(_ t: Double) -> Double { timing((t - 0.06) / 0.32, 0.2, 0.9, 0.3, 1) }
 }

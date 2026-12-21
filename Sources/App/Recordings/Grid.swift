@@ -72,9 +72,9 @@ extension Desk {
     }
     func library() {
         Canvas.label("Recordings", 86, 24, 16, 660)
-        let gear = CGRect(x:832,y:11,width:28,height:27)
-        Canvas.cap("",gear)
-        hit(gear,"Settings") { [unowned self] in owner.open(.general) }
+        let gear = CGRect(x: 832, y: 11, width: 28, height: 27)
+        Canvas.cap("", gear)
+        hit(gear, "Settings") { [unowned self] in owner.open(.general) }
         Canvas.icon("gearshape", .init(x: 838, y: 16, width: 16, height: 16), Paint.label)
         Canvas.box(.init(x: 0, y: 48, width: 876, height: 1), 0, Paint.divider)
         if owner.clips.isEmpty {
@@ -94,9 +94,10 @@ extension Desk {
             offset = 0
             reload()
         }
-        button("    " + usage, .init(x: 662, y: 11, width: 92, height: 27)) { [unowned self] in navigate(.storage)
+        button("    " + usage, .init(x: 662, y: 11, width: 92, height: 27), spoken: "Storage, " + usage) {
+            [unowned self] in navigate(.storage)
         }
-        Canvas.appIcon(.drive,in: .init(x: 673, y: 17, width: 14, height: 14))
+        Canvas.appIcon(.drive, in: .init(x: 673, y: 17, width: 14, height: 14))
         button(selecting ? "Done" : "Select", .init(x: 763, y: 11, width: 59, height: 27)) { [unowned self] in
             choosing(!selecting)
         }
@@ -132,8 +133,12 @@ extension Desk {
                         .init(x: r.minX + 7, y: r.minY + 7, width: 22, height: 22), .white,
                         fill: chosen.contains(clip.url) ? Paint.selection : Paint.panelShadow)
                 }
-                hit(r.intersection(CGRect(x: 0, y: top, width: 876, height: 518 - top)), (selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play ")+clip.day+" "+clip.time+", "+clip.length+", "+String(clip.text.prefix(100)),clip:clip.url) { [unowned self] in
-                    guard owner.retention.moving != clip.url else {return}
+                hit(
+                    r.intersection(CGRect(x: 0, y: top, width: 876, height: 518 - top)),
+                    (selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play ") + clip.day + " "
+                        + clip.time + ", " + clip.length + ", " + String(clip.text.prefix(100)), clip: clip.url
+                ) { [unowned self] in
+                    guard owner.retention.moving != clip.url else { return }
                     if selecting {
                         if !chosen.insert(clip.url).inserted { chosen.remove(clip.url) }
                     } else {

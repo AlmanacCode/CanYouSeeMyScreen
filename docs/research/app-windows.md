@@ -4,9 +4,9 @@
 
 ## Verified locally
 
-- Swift 6 built without warnings. The test suite includes a swap of a listed folder for a symbolic link, attempts to delete the root and a sibling, 500 synthetic folders published by Recording.Writer, a defaults round trip and a simulated live → finishing → copied transition. All 18 tests passed. The final 500-folder run took 130 ms for metadata on this machine. It included zero-byte movies. The check demonstrates independence from video decoding.
-- The dev bundle passed codesign --verify --deep --strict. The signed dev app ran twice via Launch Services with a two-second synthetic silent movie. The check opened and closed the real tray four times per launch, visited the five settings panels and Recordings, started the shared player muted, then stopped it. The tray display link was nil after closing. Initial AppKit submission took 14.63 and 9.20 ms. Six warm submissions took 2.96, 3.67, 3.00, 2.31, 2.68 and 2.94 ms. This measures through displayIfNeeded and CATransaction.flush. Physical display time remains unknown.
-- The first check invoked the hit targets for Dock, resolution, frame rate, retention and sort. It supplied a missing microphone and control + option directly to an isolated preferences suite. The recorder received 720p, 60 fps and default input. The second process read back all six persisted fields and removed the suite. Both launches read Rose and Apple through argument overrides. Those two overrides do not prove persistence. The checks bypass physical clicks and do not install a keyboard tap.
+- Swift 6 built without warnings. The test suite includes a swap of a listed folder for a symbolic link, attempts to delete the root and a sibling, 500 synthetic folders published by Recording.Writer, a defaults round trip and a simulated live → finishing → copied transition. All 20 tests passed, including enabled, disabled, missing and malformed Lens flags. The retention test moved one expired fixture to Finder Trash and read it there. It kept the recent, playing and selected fixtures. The final 500-folder run took 130 ms for metadata on this machine. It included zero-byte movies. The check demonstrates independence from video decoding.
+- The dev bundle passed codesign --verify --deep --strict. The signed dev app ran three times via Launch Services with a two-second synthetic silent movie. The check opened and closed the real tray four times per launch, visited the five settings panels and Recordings, started the shared player muted, then stopped it. The tray display link was nil after closing. First submissions took 19.94, 14.48 and 60.47 ms. The nine warm submissions ranged from 3.61 to 9.48 ms. One first submission exceeded 50 ms. This measures through displayIfNeeded and CATransaction.flush. Physical display time remains unknown.
+- The settings check used Space and Return on the focused targets for Dock, resolution, frame rate, retention and sort. It supplied a missing microphone and control + option directly to an isolated preferences suite. The recorder received 720p, 60 fps and default input. A fresh process read back all six persisted fields and removed the suite. All three launches read Rose and Apple through argument overrides. Those two overrides do not prove persistence. The checks bypass physical clicks and do not install a keyboard tap.
 - Chrome exercised the prototype with the local Playwright harness. The scored pictures compare full frames. Native state has real OS window controls, whereas the offscreen captures use drawn lights. Agent switches in the gallery are illustrative only.
 
 ## Reproduce the window check
@@ -53,9 +53,23 @@ Verified by reading the diff. All other implementation lives under App/Tray, App
 | 123–129 | Change the session input in a configuration transaction and restore the old input on rejection. |
 | 134 | Add the audio output just once. |
 
+### Additional changes in the second pass
+
+| File and lines | Change |
+|---|---|
+| Transcription/WisprBinding.swift 6, 8–12 | Expose an active flag and initialize it for each binding. |
+| 17–18 | Document the explicit-disable rule. |
+| 35–36 | Only a Lens binding with command mode explicitly off is inactive. |
+| Transcription/WisprHistory.swift 19, 21 | Add the optional command-mode switch and its coding key. |
+| 23–27 | Decode existing shortcut, account and local-policy fields without changing their types. |
+| 28–30 | Treat a switch of the wrong type as unknown. Preserve the other fields. |
+| Tests/ScreenTests/WisprBindingTests.swift 21 onward | Exercise Lens on, off, absent and unreadable alongside push-to-talk. |
+
+General ignores a disabled match and suppresses the partial-chord message for fn + control. The app checks again on activation. The gallery’s conflict example assumes Lens is enabled. The shared player and key artwork are supplied by their owners. No additional Coordinator or Setup changes were required.
+
 ## Limits and open checks
 
 - The signed status command reported missing Accessibility and Screen Recording. Microphone and Speech were unrequested. No live recording, chord-to-first-frame comparison, hardware hot unplug, permission repair, actual shortcut conflict, Space lock or indicator test took place. No permission was granted. The signed check did not register login, invoke Finder, change the personal clipboard, or delete personal recordings.
-- The shared player has waveform controls. Chrome has a plain progress bar. Blur, thumbnail rounding, date typography, navigation icons, player motion, the permission pill and the menu background differ. The requested black recording backing differs intentionally. The native single and batch delete confirmations have no complete interactive counterpart in the prototype. Delete all uses the prototype inline confirmation. The shortcut module requires two modifiers even with a letter, so Option-S is unavailable.
+- Pixel differences above eight levels in any channel were 4.13% for the player, 4.11% for the permission pill, 4.22% for the tray and 4.89% for the library. See the sheet notes for the remaining shadow, progress fraction, menu and motion differences. Other visible differences include thumbnail borders, font rasterization, simulated window controls, and the native confirmation for single or selected recordings. The prototype only demonstrates the complete delete-all confirmation. Option-S is rejected inline. Escape leaves the old chord unchanged.
 - The agent installer is empty. Available agents call the same setup service and report that connection is unavailable. Storage uses the fixed Movies folder. Retention runs on refresh. Deletion rechecks identity and contents and uses Finder Trash. A folder with extra files is left alone.
-- Warm submission, offscreen sheets and a simulated recording lifecycle do not qualify real frame pacing, accessibility navigation, a restart at login or capture performance. The view uses custom hit regions. A full keyboard and VoiceOver pass is still needed.
+- The window check traverses labeled actions in the tray, permission repair, every settings section, list, selection, confirmation and detail. It validates accessibility labels against the keyboard actions, checks the shared player exposes two controls and traverses 15 tiles in both directions. Arrow keys seek. The test invokes AppKit handlers directly. Physical key delivery, VoiceOver speech, system menu traversal, login restart, live capture and display pacing remain unverified.

@@ -82,13 +82,16 @@ import Testing
     for age in [0, 8, 9, 10] {
         let writer = try Writer(root: root)
         try Data().write(to: writer.movie)
-        _ = try writer.publish(.init(
-            manifest: .init(date: .now.addingTimeInterval(-86400 * Double(age)), duration: 1, width: 1, height: 1),
-            transcript: .init(text: String(age), words: []),
-            events: .init(pointer: [], clicks: [], keys: [], strokes: [])))
+        _ = try writer.publish(
+            .init(
+                manifest: .init(
+                    date: .now.addingTimeInterval(-86400 * Double(age)), duration: 1, width: 1, height: 1),
+                transcript: .init(text: String(age), words: []),
+                events: .init(pointer: [], clicks: [], keys: [], strokes: [])))
     }
     let clips = try await archive.list().clips
-    let playing = clips[1].url, selected = clips[2].url
+    let playing = clips[1].url
+    let selected = clips[2].url
     let kept = try await retention.expire(clips, days: 0, in: archive) { [] }
     #expect(kept.isEmpty)
     let moved = try await retention.expire(clips, days: 7, in: archive) { [playing, selected] }
