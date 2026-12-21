@@ -339,7 +339,7 @@ import Transcription
                      late: late.isEmpty ? nil : late.joined(separator: " "), shutdown: recorder.shutdown)
             clearTake()
             let copiedToBoard = clipboardFailure == nil
-            let outcome = TakeReport.published(folder: folder, copied: copiedToBoard, transcript: transcript)
+            let outcome = TakeReport.saved(.init(folder: folder, text: transcript.text, copied: copiedToBoard))
             published(outcome, notice: notice, copiedToBoard: copiedToBoard)
             if let clipboardFailure, report == nil, !quitting { show(clipboardFailure) }
         } catch {
@@ -396,7 +396,7 @@ import Transcription
 
     func show(_ error: Error, retained: URL? = nil) {
         if let report {
-            report(.failed)
+            report(.failed(error.localizedDescription))
             return
         }
         let alert = NSAlert()

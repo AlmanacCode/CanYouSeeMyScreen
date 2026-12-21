@@ -29,18 +29,22 @@ import Capture
 import Recording
 import Foundation
 
+/// How one take ended, for whoever is watching (the setup lessons).
 enum TakeReport: Equatable {
-    case saved(folder: URL, copied: Bool)
-    case noSpeech(folder: URL, copied: Bool, reason: String)
+    struct Saved: Equatable {
+        let folder: URL
+        /// What was heard. Empty for a silent take, which is a normal result.
+        let text: String
+        /// The paste reached the app in front.
+        var pasted = false
+        /// The paste is on the clipboard.
+        let copied: Bool
+    }
+    case saved(Saved)
     case tooShort
     case cancelled
-    case failed
-
-    static func published(folder: URL, copied: Bool, transcript: Transcript) -> Self {
-        guard transcript.text.isEmpty else { return .saved(folder: folder, copied: copied) }
-        return .noSpeech(folder: folder, copied: copied,
-                         reason: transcript.issue ?? Dictation.Failure.noSpeech.message(usedApple: false))
-    }
+    /// One plain sentence for the person.
+    case failed(String)
 }
 
 enum TakeEnding {

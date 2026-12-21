@@ -101,8 +101,8 @@ private func fixture(_ reason: String?) -> Recording {
 }
 
 @Test func smallerSettingsLowerVideoBudget() {
-    #expect(Settings().bitRate == 8_000_000)
-    #expect(Settings(resolution: .hd).bitRate < Settings().bitRate)
+    #expect(Settings(resolution: .fullHD).bitRate == 8_000_000)
+    #expect(Settings().bitRate < Settings(resolution: .fullHD).bitRate)
     #expect(Settings(rate: .low).bitRate < Settings().bitRate)
 }
 

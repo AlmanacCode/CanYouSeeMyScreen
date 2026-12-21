@@ -17,7 +17,7 @@ public struct Settings: Sendable, Equatable {
     var bitRate: Int {
         8_000_000 * width * height * Int(fps) / (1920 * 1080 * 30)
     }
-    public init(resolution: Resolution = .fullHD, rate: Rate = .normal, microphone: String? = nil) {
+    public init(resolution: Resolution = .hd, rate: Rate = .normal, microphone: String? = nil) {
         self.resolution = resolution
         self.rate = rate
         self.microphone = microphone

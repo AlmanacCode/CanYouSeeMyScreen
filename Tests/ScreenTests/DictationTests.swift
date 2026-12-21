@@ -55,14 +55,11 @@ private struct Fixture: TranscriptionEngine {
 }
 
 @Test @MainActor func missingAudioOverridesBothEnginesAndPermission() async {
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let result = await Dictation.record(AsyncStream { $0.finish() },
         primary: Fixture(id: "wispr-flow", unavailable: .timeout),
         local: Fixture(id: "apple-local", appleFailure: .permissionDenied))
     let missing = result.resolved(audioEndedAt: 0)
     #expect(missing.issue == "No audio was recorded — check your microphone.")
-    #expect(TakeReport.published(folder: folder, copied: false, transcript: missing)
-        == .noSpeech(folder: folder, copied: false, reason: "No audio was recorded — check your microphone."))
     #expect(result.resolved(audioEndedAt: nil).issue == "Allow Speech Recognition in System Settings.")
 }
 
@@ -105,9 +102,6 @@ private struct Fixture: TranscriptionEngine {
         let transcript = result.resolved(audioEndedAt: nil)
         #expect(transcript.issue == failure.guidance(usedApple: true))
         #expect(transcript.engine == "apple-local")
-        let folder = URL.temporaryDirectory
-        #expect(TakeReport.published(folder: folder, copied: true, transcript: transcript)
-            == .saved(folder: folder, copied: true))
     }
 }
 

@@ -51,7 +51,9 @@ extension SetupController {
     }
     func report(_ message: TakeReport) {
         switch message {
-        case .saved(let folder, let copied):
+        case .saved(let take):
+            let folder = take.folder
+            let copied = take.copied
             guard let next = view.flow.savedLesson(copied: copied) else {
                 failed()
                 return
@@ -73,8 +75,6 @@ extension SetupController {
             }
         case .tooShort:
             failed("That was too short. Hold fn and control, then speak.")
-        case .noSpeech:
-            failed("Hold fn and control and speak while you record.")
         case .failed:
             failed()
         case .cancelled:

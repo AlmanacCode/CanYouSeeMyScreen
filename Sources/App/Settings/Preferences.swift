@@ -34,9 +34,15 @@ import Shortcut
         set { defaults.set(newValue, forKey: "fps") }
     }
     var height: Int {
-        get { defaults.integer(forKey: "height") == 720 ? 720 : 1080 }
+        get { defaults.integer(forKey: "height") == 1080 ? 1080 : 720 }
         set { defaults.set(newValue, forKey: "height") }
     }
+    /// Paste where the cursor is when a recording ends. The paste is copied either way.
+    var autoPaste: Bool {
+        get { defaults.object(forKey: Self.autoPasteKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.autoPasteKey) }
+    }
+    static let autoPasteKey = "autoPaste"
     var microphone: String? {
         get { defaults.string(forKey: "microphone") }
         set { defaults.set(newValue, forKey: "microphone") }
@@ -71,7 +77,7 @@ import Shortcut
 extension Preferences {
     var capture: Capture.Settings {
         .init(
-            resolution: .init(rawValue: height) ?? .fullHD, rate: .init(rawValue: Int32(fps)) ?? .normal,
+            resolution: .init(rawValue: height) ?? .hd, rate: .init(rawValue: Int32(fps)) ?? .normal,
             microphone: microphone)
     }
 }
