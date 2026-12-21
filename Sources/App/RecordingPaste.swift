@@ -199,8 +199,8 @@ import os
         log.write("paste", "paste posted chars=\(insertion.count)")
         let deadline = ContinuousClock.now + .milliseconds(350)
         while .now < deadline {
-            if let value = Self.attribute(element, kAXValueAttribute), value != before,
-               value.contains(insertion.trimmingCharacters(in: .newlines)) { return true }
+            // Editors reformat pasted text, so any change after the key counts.
+            if let value = Self.attribute(element, kAXValueAttribute), value != before { return true }
             do { try await Task.sleep(for: .milliseconds(8)) } catch { return false }
         }
         return false

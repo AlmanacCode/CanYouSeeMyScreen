@@ -100,18 +100,6 @@ actor Archive {
             url: url, date: manifest.date, duration: manifest.duration, text: transcript.text,
             bytes: bytes, identity: identity, note: note)
     }
-    // A setup window owns its archive. Never infer practice takes from names or dates.
-    private var practices = [Int: Clip]()
-
-    @discardableResult
-    func keepPractice(_ folder: URL, lesson: Int) async throws -> URL? {
-        let clip = try read(folder)
-        guard let previous = practices.updateValue(clip, forKey: lesson),
-            previous.url != clip.url
-        else { return nil }
-        return try await delete(previous)
-    }
-
     func list() throws -> (clips: [Clip], failed: Int) {
         var clips = [Clip]()
         var failed = 0

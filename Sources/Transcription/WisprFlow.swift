@@ -262,6 +262,11 @@ import AppKit
         return try await collect(uuid)
     }
 
+    /// How long History may lag Wispr's own paste before the take falls
+    /// back to Apple. The row normally lands within about 35 ms of the paste;
+    /// a tighter bound sends healthy takes to the fallback.
+    static let historyAfterPaste: Duration = .milliseconds(400)
+
     private func collect(_ id: String) async throws -> Transcript {
         let active = try FlowPreferences.read().activeDictationSession
         guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
@@ -273,7 +278,7 @@ import AppKit
             if paste.seen {
                 // The helper has already delivered words. Bound how long a
                 // lagging History commit can hold up the recording line.
-                deadline = min(deadline, .now + .milliseconds(100))
+                deadline = min(deadline, .now + Self.historyAfterPaste)
             }
             if let row = try await history.row(for: id) {
                 if row.status != lastStatus {

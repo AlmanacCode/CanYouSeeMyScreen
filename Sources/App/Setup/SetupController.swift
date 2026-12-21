@@ -23,7 +23,6 @@ import Shortcut
     var nextProbe = ContinuousClock.now
     var interrupted: Stage?
     var measuring = false
-    let archive = Archive()
     var recording = false
     var stage: Stage { view.stage }
     init(_ services: any SetupServices, finished: @escaping () -> Void) {

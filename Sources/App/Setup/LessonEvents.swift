@@ -61,7 +61,6 @@ extension SetupController {
         }
         logStep(original, stage, "report stop")
         let next = result.next
-        let lesson = stage.index
         requesting = true
         Task {
             var notice: String?
@@ -85,11 +84,6 @@ extension SetupController {
                         move(.manual, reason: "report without paste")
                     }
                 }
-            }
-            do {
-                try await archive.keepPractice(take.folder, lesson: lesson)
-            } catch {
-                setupLog.error("Could not clean up a previous practice recording")
             }
         }
     }

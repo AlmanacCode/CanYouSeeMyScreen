@@ -187,31 +187,3 @@ private let exampleFolder = URL(filePath: "/tmp/2026-12-20-0941")
     }
 }
 
-@Test func onlyReplacedPracticeMovesToTrash() async throws {
-    let manager = FileManager.default
-    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { do { try manager.removeItem(at: root) } catch { Issue.record(error) } }
-    let archive = Archive(root: root)
-    func take(_ text: String) throws -> URL {
-        let writer = try Writer(root: root)
-        try Data().write(to: writer.movie)
-        return try writer.publish(.init(
-            manifest: .init(date: .now, duration: 1, width: 1, height: 1),
-            transcript: .init(text: text, words: []),
-            events: .init(pointer: [], clicks: [], strokes: [])))
-    }
-    let marker = UUID().uuidString
-    let first = try take(marker)
-    let agent = try take("agent")
-    let second = try take("second")
-    _ = try take("unrelated")
-    try await archive.keepPractice(first, lesson: Stage.drawAsk.index)
-    try await archive.keepPractice(agent, lesson: Stage.juniperHold.index)
-    let replaced = try await archive.keepPractice(second, lesson: Stage.drawAsk.index)
-    let destination = try #require(replaced)
-    let moved = try Reader().read(destination)
-    #expect(moved.transcript.text == marker)
-    if moved.transcript.text == marker { try manager.removeItem(at: destination) }
-    let remaining = try await archive.list().clips.map(\.text).sorted()
-    #expect(remaining == ["agent", "second", "unrelated"])
-}
