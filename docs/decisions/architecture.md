@@ -120,3 +120,20 @@ Here's my screen recording:
 - **Video size and bitrate.** Decided by the small-text reading test.
 - **Frame pacing.** Unproven; re-measure on a quiet Mac in the real app.
 - **A real `fn` key.** Every shortcut test so far used simulated presses.
+
+## Decided after the correctness audit (2026-12-21)
+
+Source: [audit-correctness.md](../research/audit-correctness.md).
+
+- **A take is discarded only when the person cancels it.** Every other ending
+  (a save error, a stream error, sleep, a display change, quitting, a lost
+  microphone) keeps whatever movie exists and says what happened. A finished
+  movie is a durable checkpoint: nothing after it may delete it.
+- **No keyboard events are stored in a recording.** The shortcut module reports
+  gestures (down, lock, up, cancel) and pointer events only. Key codes typed
+  while a hands-free recording runs never reach the trace or the folder. If
+  agents later prove they need "the person pressed command S", it comes back
+  as named shortcuts with a modifier held, never plain typing.
+- **The clipboard belongs to the person.** The app writes the paste once, at
+  the moment it is ready. It repairs the clipboard afterwards only when it can
+  prove the overwriting value came from Wispr Flow for this take.
