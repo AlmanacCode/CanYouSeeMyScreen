@@ -188,3 +188,25 @@ clipboard still held a three-minute-old paste.
 - **One log.** Everything logs to the `dev.almanac.cysms` subsystem so a bad
   session can be read afterwards:
   `log show --predicate 'subsystem == "dev.almanac.cysms"' --last 1h`.
+
+## After the owner's second session (2026-12-20, evening)
+
+- **Escape ends a take.** Owner: "I pressed Escape over here and that stopped
+  Wispr Flow but that should also stop our thing as well." Escape during a
+  held or locked take is the person's explicit cancel: discarded, nothing
+  pasted. We listen only; Escape still reaches Wispr and the app underneath.
+- **The trail draws in lock mode too.** Owner: "In the lock mode I'm not
+  getting that trail." One rule: while recording, moving the pointer draws.
+  This is the coordinator's reading of an observation, not an explicit ask.
+- **The agent's time to understand is a product metric.** Owner: "I don't want
+  to wait 43 seconds for the agent to just be able to make sense of this" and
+  "both time and tokens." Target: at most two tool steps from paste to a
+  correct answer with no skill installed. The folder shows an agent only what
+  it should open; the README is a complete brief; frames follow speech and
+  carry a caption; `cysms` has no verbs. Measurements and the definition of
+  "making sense": docs/research/agent-reading/efficiency.md.
+- **Every practice recording is kept.** Setup no longer trashes an earlier
+  practice take when a lesson is repeated; a recording is discarded only on
+  the person's cancel or a slip.
+- **Antigravity is a second install location of the Gemini agent**, not a
+  ninth agent. The setup screen stays at eight.
