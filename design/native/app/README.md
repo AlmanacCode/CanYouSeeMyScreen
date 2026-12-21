@@ -1,5 +1,9 @@
 # App windows
 
+[Current native Settings](settings.jpg) shows automatic paste on and off, 720p, and the shortcut states. Rebuild with the [lesson sheets](../setup/README.md).
+
+## Historical prototype comparisons
+
 Chrome on the left and Swift on the right. Open a sheet at full size to see both 2× renders. The [pixel report](differences.md) uses the PNGs before JPEG compression.
 
 | Area | Pairs |

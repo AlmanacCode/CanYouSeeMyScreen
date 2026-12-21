@@ -311,7 +311,7 @@ import Transcription
     func copy(_ clip: Clip) {
         guard available(clip) else { return }
         do {
-            try RecordingPaste(.general).publish(Library.paste(clip.text, folder: clip.url), wispr: false)
+            try RecordingPaste(.general).publish(Library.paste(clip.text, folder: clip.url))
             if tray.panel.isVisible {
                 tray.close()
                 coordinator.indicator.show(.copied)

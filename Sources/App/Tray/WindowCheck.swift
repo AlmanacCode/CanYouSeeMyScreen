@@ -96,7 +96,7 @@ extension AppWindows {
             }
             switch page {
             case .general:
-                try click(792, 415)
+                try click(792, 432)
                 guard NSApp.activationPolicy() == .regular else { throw CocoaError(.featureUnsupported) }
                 NSApp.setActivationPolicy(.accessory)
                 prefs.shortcut = Shortcut(flags: [.maskControl, .maskAlternate])!

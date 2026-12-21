@@ -62,7 +62,7 @@ extension SetupTiming {
             }
             view.focus = nil
             invoked = nil
-            if stage == .copied {
+            if stage == .manual {
                 _ = view.performKeyEquivalent(with: key(9, .command))
             } else {
                 view.keyDown(with: key(36))
@@ -82,9 +82,9 @@ extension SetupTiming {
         print("active", NSApp.isActive, "key", window.isKeyWindow)
         var probe = SetupFlow()
         probe.stage = .tryHold
-        let monitor = ShortcutMonitor { event, time in
-            probe.shortcut(event, at: Double(time) / 1e9)
-            _ = setup.shortcut(event, time)
+        let monitor = ShortcutMonitor { event, _ in
+            probe.shortcut(event)
+            _ = setup.shortcut(event)
             print("tap", event, "model", probe.stage.rawValue, "window", setup.stage.rawValue)
         }
         if AXIsProcessTrusted() && monitor.start() {

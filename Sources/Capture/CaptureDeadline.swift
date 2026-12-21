@@ -1,3 +1,4 @@
+import os
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
@@ -54,7 +55,7 @@ private struct Catalog: @unchecked Sendable { let content: SCShareableContent }
                     // The system started the stream after our request had expired.
                     Task { @MainActor in
                         do { try await self.deactivate() }
-                        catch { NSLog("Late stream shutdown failed: %@", error.localizedDescription) }
+                        catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Late stream shutdown failed code=\((error as NSError).code, privacy: .public)") }
                     }
                 }
             }

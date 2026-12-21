@@ -3,7 +3,9 @@ import Coast
 
 @MainActor enum AccessGallery {
     static let states: [String: Stage] = [
-        "micAllowed": .mic, "screenAllowed": .screen, "directAllowed": .direct,
+        "fnFirst": .tryHold, "controlFirst": .tryHold, "words": .receiving,
+        "silent": .tryReplay, "cancelled": .drawAsk, "failure": .drawAsk,
+        "copyOnly": .ready, "silentChat": .pasted, "micAllowed": .mic, "screenAllowed": .screen, "directAllowed": .direct,
         "keysAllowed": .keys, "directRetry": .direct, "lessonRetry": .tryHold,
         "guideMissing": .screen, "guideFound": .screen, "guideMic": .refused, "guideKeys": .keys,
     ]
@@ -27,7 +29,20 @@ import Coast
             view.allowed.insert(permission)
         }
         if name == "directRetry" { view.notice = SetupController.directRetry }
-        if name == "lessonRetry" { view.notice = SetupController.lessonRetry }
+        if name == "lessonRetry" { view.notice = SetupFlow.retry }
+        if name == "copyOnly" { view.autoPaste = false }
+        if name == "failure" { view.notice = "Check microphone access." }
+        if name == "cancelled" { view.notice = "Recording cancelled." }
+        if name == "silentChat" {
+            view.flow.draft = String(view.flow.preview.drop(while: { !$0.isNewline }))
+        }
+        if name == "fnFirst" { view.flow.keys = .maskSecondaryFn }
+        if name == "controlFirst" { view.flow.keys = .maskControl }
+        if name == "words" { view.flow.draft = "Make this button bigger." }
+        if name == "silent" {
+            view.flow.transcript = ""
+            try? view.loadPreview(.tryReplay)
+        }
         return view.snapshot()
     }
 }

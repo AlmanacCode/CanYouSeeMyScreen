@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import Recording
+@testable import Recording
 import Testing
 @testable import App
 @testable import Capture
@@ -84,19 +84,19 @@ private func fixture(_ reason: String?) -> Recording {
     board.clearContents()
     #expect(board.setString("before", forType: .string))
     let failure = RecordingPaste(board) { _ in false }
-    #expect(throws: RecordingPaste.Failure.self) { try failure.publish("lost") }
+    #expect(throws: TakeFailure.self) { try failure.publish("lost") }
     #expect(board.string(forType: .string) == "before")
     let publication = RecordingPaste(board)
     board.clearContents()
     #expect(board.setString("new", forType: .string))
-    #expect(throws: RecordingPaste.Failure.self) { try publication.publish("late") }
+    #expect(throws: TakeFailure.self) { try publication.publish("late") }
     #expect(board.string(forType: .string) == "new")
     let race = RecordingPaste(board) { _ in
         board.clearContents()
         board.setString("newest", forType: .string)
         return false
     }
-    #expect(throws: RecordingPaste.Failure.self) { try race.publish("lost") }
+    #expect(throws: TakeFailure.self) { try race.publish("lost") }
     #expect(board.string(forType: .string) == "newest")
 }
 
@@ -196,56 +196,108 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(recorder.available)
 }
 
-@Test func savingWithoutCopyStillCompletesPractice() {
-    for next in [Stage.tryReplay, .drawReplay, .handsStopped, .copied] {
-        for copied in [false, true] {
-            var flow = SetupFlow()
-            flow.awaiting = next
-            #expect(flow.savedLesson(copied: copied) == (next == .copied && !copied ? .pasted : next))
-            #expect(flow.awaiting == nil)
-            #expect(flow.savedLesson(copied: copied) == nil)
+
+@Test @MainActor func onlyCopyModeSuppressesTheMatchingHelper() {
+    for suppress in [true, false] {
+        let take = FlowPaste(pid: 17, suppress: suppress)
+        take.follow()
+        #expect(!FlowPaste.filter(18, down: true))
+        #expect(FlowPaste.filter(17, down: true) == suppress)
+        #expect(take.seen)
+        #expect(FlowPaste.filter(17, down: false) == suppress)
+        #expect(!FlowPaste.filter(17, down: true))
+        take.follow()
+        WisprFlow.nextGesture()
+        #expect(!FlowPaste.filter(17, down: true))
+    }
+}
+
+@Test func silenceIsTerminalAndRawSpeechWaitsForFormatting() {
+    #expect(FlowRow(status: "raw_transcript", formatted: nil, raw: "").result == "")
+    #expect(FlowRow(status: "no_audio", formatted: nil, raw: nil).result == "")
+    #expect(FlowRow(status: "raw_transcript", formatted: nil, raw: "words").result == nil)
+    #expect(FlowRow(status: "formatted", formatted: " Hello. ", raw: "hello").result == "Hello.")
+    #expect(FlowRow(status: "processing", formatted: "", raw: "").result == nil)
+}
+
+@Test @MainActor func completeClipboardAndOnlyMissingTextAtCursor() {
+    let folder = URL(filePath: "/tmp/take")
+    let suffix = Library.paste("", folder: folder)
+    for auto in [false, true] {
+        for wispr in [false, true] {
+            let plan = RecordingPaste.Plan(text: "Hello", folder: folder, wisprInserted: wispr, autoPaste: auto)
+            #expect(plan.clipboard == "Hello" + suffix)
+            #expect(plan.insertion == (auto ? (wispr ? suffix : plan.clipboard) : nil))
+            let silent = RecordingPaste.Plan(text: "", folder: folder, wisprInserted: wispr, autoPaste: auto)
+            #expect(silent.clipboard == String(suffix.dropFirst()))
+            #expect(silent.insertion == (auto ? silent.clipboard : nil))
         }
     }
 }
 
-// Both tests drive the same process-wide helper key pair.
-@Suite(.serialized) struct PasteOwnershipTests {
-    @Test @MainActor func pasteRequiresOwnedUUIDOrExactConcealedResult() {
-        #expect(FlowPaste.matches(owned: "A", active: "A", formatted: nil, concealed: nil))
-        #expect(!FlowPaste.matches(owned: "A", active: "B", formatted: "same", concealed: "same"))
-        #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: nil, concealed: "other"))
-        #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "other"))
-        #expect(FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "result"))
-        let take = FlowPaste(pid: 42)
-        take.follow("A")
-        WisprFlow.nextGesture()
-        #expect(!take.waiting)
-        #expect(!WisprFlow.filterPaste(42, down: true))
-    }
+@Test @MainActor func unavailableTakeReportsOnce() {
+    let coordinator = Coordinator()
+    var reports = [TakeReport]()
+    coordinator.report = { reports.append($0) }
+    coordinator.handle(.down)
+    coordinator.handle(.up)
+    #expect(reports == [.failed(TakeFailure.access.localizedDescription)])
+}
 
-    @Test @MainActor func cachedHelperDecisionDefersClipboardWork() async throws {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let item = NSPasteboardItem()
-        #expect(item.setString("owned", forType: .string))
-        #expect(item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")))
-        board.clearContents()
-        #expect(board.writeObjects([item]))
-        let take = FlowPaste(pid: 17, board: board)
-        take.follow("owned-id")
-        take.formatted("owned")
-        take.refresh(nil)
-        var callback: String?
-        take.onAttempt = { _, text in callback = text }
-        #expect(!FlowPaste.filter(18, down: true))
-        #expect(FlowPaste.filter(17, down: true))
-        #expect(callback == nil)
-        #expect(take.attemptedAt == nil)
-        #expect(FlowPaste.filter(17, down: false))
-        #expect(!FlowPaste.filter(17, down: true))
-        let end = ContinuousClock.now + .seconds(1)
-        while callback == nil && .now < end { await Task.yield() }
-        #expect(callback == "owned")
-        #expect(take.attemptedAt == board.changeCount)
+@Test @MainActor func wisprAdaptsOnlyTheInitialAndTrailingSpace() {
+    let history = "Make the button purple"
+    #expect(RecordingPaste.matchesDictation(history, history: history))
+    #expect(RecordingPaste.matchesDictation("make the button purple ", history: history))
+    #expect(!RecordingPaste.matchesDictation("Make the Button purple", history: history))
+    #expect(!RecordingPaste.matchesDictation("Make the button purple.", history: history))
+    #expect(!RecordingPaste.matchesDictation("make the button red", history: history))
+    #expect(!RecordingPaste.matchesDictation("", history: ""))
+    #expect(!RecordingPaste.matchesDictation(nil, history: ""))
+}
+
+@Test @MainActor func restoreTemporaryClipboardValuesButKeepNewCopies() {
+    let plan = RecordingPaste.Plan(text: "Hello", folder: URL(filePath: "/tmp/test"),
+                                   wisprInserted: true, autoPaste: true)
+    func repair(_ value: String?) -> Bool {
+        RecordingPaste.shouldRestore(value, empty: false, previous: "old", text: "Hello", plan: plan)
     }
+    #expect(repair("old"))
+    #expect(repair(plan.insertion))
+    #expect(repair("hello "))
+    #expect(!repair(plan.clipboard))
+    #expect(!repair("unrelated"))
+    #expect(!repair(nil))
+}
+
+@Test func timelineLabelsEstimatedSentencesAndKeepsTimedWords() {
+    var take = fixture(nil)
+    take.transcript.text = "Go. Further. Stop."
+    take.transcript.words = Dictation.align(take.transcript.text, to: [
+        .init(text: "Go.", start: 0.1, end: 0.1),
+        .init(text: "Further.", start: 0.1, end: 0.1),
+        .init(text: "Stop.", start: 11, end: 12)
+    ], duration: 12)
+    let readme = take.readme()
+    #expect(readme.contains("0.00s · speech (estimated) · Go."))
+    #expect(readme.contains("3.00s · speech (estimated) · Further."))
+    #expect(readme.contains("11.00s · speech · Stop."))
+}
+
+@Test func sessionMatchesOnlyTheFnPressThatStartedIt() {
+    let fn = Date(timeIntervalSince1970: 123)
+    let session = FlowPreferences.Session(uuid: "A", startTimestamp: 123_170)
+    #expect(session.matches(fn))
+    #expect(!session.matches(nil))
+    #expect(!session.matches(fn.addingTimeInterval(-5)))
+    #expect(!session.matches(fn.addingTimeInterval(1)))
+}
+
+@Test func naturalFnReleaseOnlyForAnAdoptedSlip() {
+    let slip = TakeEnding(duration: 0.04, locked: false, cancelled: false)
+    let cancel = TakeEnding(duration: 0.04, locked: false, cancelled: true)
+    #expect(slip == .tooShort)
+    #expect(cancel == .cancel)
+    #expect(WisprFlow.endsOnRelease(adopted: true, slip: slip == .tooShort))
+    #expect(!WisprFlow.endsOnRelease(adopted: true, slip: cancel == .tooShort))
+    #expect(!WisprFlow.endsOnRelease(adopted: false, slip: true))
 }

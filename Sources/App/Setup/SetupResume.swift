@@ -4,9 +4,9 @@ import Coast
 extension Stage {
     var checkpoint: Stage {
         switch self {
-        case .trySay, .tryStop, .tryReplay: return .tryHold
-        case .drawHeld, .drawTracing, .drawStop, .drawReplay: return .drawAsk
-        case .juniperHeld, .juniperCircle, .juniperCircled, .juniperStop, .copied, .pasted:
+        case .trySay, .tryReplay: return .tryHold
+        case .drawHeld, .drawReplay: return .drawAsk
+        case .juniperHeld, .receiving, .manual, .pasted:
             return .juniperHold
         case .handsHeld, .handsLocked, .handsStop: return .handsHold
         case .reopen: return .screen
@@ -34,7 +34,7 @@ extension SetupController {
     func startLessons() async throws {
         guard services.keys else { throw CocoaError(.fileReadNoPermission) }
         try await services.start(
-            { [weak self] e, t in self?.shortcut(e, t) },
+            { [weak self] event in self?.shortcut(event) ?? false },
             pointer: { [weak self] p in
                 guard let self else { return }
                 point(view.convert(flight.window.convertPoint(fromScreen: p), from: nil))

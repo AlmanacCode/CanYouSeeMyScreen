@@ -20,32 +20,17 @@ import Transcription
 
     static let apple = AppleSpeech()
 
-    enum Failure: Sendable, Equatable {
-        case noAudio, permission, unavailable, noSpeech
-        case wispr(FlowFailure)
-
-        func message(usedApple: Bool) -> String {
-            switch self {
-            case .noAudio: return "No audio was recorded — check your microphone."
-            case .permission: return "Allow Speech Recognition in System Settings."
-            case .unavailable: return "Apple dictation is unavailable — check your language settings."
-            case .noSpeech: return "Apple returned no text — try speaking closer to the microphone."
-            case .wispr(let failure): return failure.guidance(usedApple: usedApple)
-            }
-        }
-    }
-
     struct Result: Sendable {
         var transcript: Transcript
         var timings: Task<[Word], Never>?
-        var failure: Failure?
+        var failure: TakeFailure?
 
         // Only the movie writer knows whether audio reached the recording.
         // An empty speech stream can also mean conversion failed.
         func resolved(audioEndedAt: Double?) -> Transcript {
             var value = transcript
-            let problem: Failure? = audioEndedAt == 0 ? .noAudio : failure
-            value.issue = problem?.message(usedApple: value.engine == Choice.apple.rawValue)
+            let problem: TakeFailure? = audioEndedAt == 0 ? .noAudio : failure
+            value.issue = problem?.message(usedApple: value.engine == Choice.apple.rawValue && !value.text.isEmpty)
             return value
         }
 
@@ -112,20 +97,21 @@ import Transcription
                 guard let session else { throw TranscriptionError.modelUnavailable }
                 let result = try await session.finish()
                 guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    let empty: Failure = id == Choice.wispr.rawValue ? .wispr(.noSpeech) : .noSpeech
-                    return Result(transcript: .init(text: "", words: []), failure: empty)
+                    return Result(transcript: .init(text: "", words: [], engine: result.engine))
                 }
                 let words = result.words.map { Word(text: $0.text, start: $0.start, end: $0.end) }
                 var transcript = Transcript(text: result.text, words: words, engine: result.engine)
                 transcript.partial = result.partial
                 return Result(transcript: transcript)
             } catch {
-                let problem: Failure
+                let problem: TakeFailure
                 switch error {
                 case let flow as FlowFailure: problem = .wispr(flow)
+                case TranscriptionError.engineFailed(code: "1110"):
+                    return Result(transcript: .init(text: "", words: [], engine: id))
                 case TranscriptionError.permissionDenied: problem = .permission
                 case TranscriptionError.modelUnavailable: problem = .unavailable
-                default: problem = id == Choice.wispr.rawValue ? .wispr(.deliveryFailed) : .noSpeech
+                default: problem = id == Choice.wispr.rawValue ? .wispr(.deliveryFailed) : .recognition
                 }
                 return Result(transcript: .init(text: "", words: []), failure: problem)
             }
@@ -135,7 +121,7 @@ import Transcription
 
 extension Dictation {
     nonisolated static func align(_ text: String, to source: [Word], duration: Double) -> [Word] {
-        guard !source.isEmpty else { return [] }
+        let source = source.filter { $0.end > $0.start }
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         func key(_ token: String) -> String { token.lowercased().filter { $0.isLetter || $0.isNumber } }
         let diff = tokens.map(key).difference(from: source.map { key($0.text) })
@@ -152,10 +138,14 @@ extension Dictation {
             let start = result.last?.end ?? 0
             let count = index - result.count
             guard count > 0 else { return }
-            let step = max(0, end - start) / Double(count)
-            for offset in 0..<count {
-                result.append(Word(text: tokens[result.count], start: start + Double(offset) * step,
-                                   end: start + Double(offset + 1) * step, interpolated: true))
+            let missing = tokens[result.count..<index]
+            let units = missing.reduce(0) { $0 + $1.count }
+            let step = max(0, end - start) / Double(units)
+            var cursor = start
+            for token in missing {
+                let next = cursor + step * Double(token.count)
+                result.append(Word(text: token, start: cursor, end: next, interpolated: true))
+                cursor = next
             }
         }
         for i in tokens.indices where !inserted.contains(i) {

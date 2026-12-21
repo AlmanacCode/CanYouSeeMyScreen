@@ -2,41 +2,31 @@ import AppKit
 import Coast
 
 extension SetupView {
-    var light: Double { reduced ? 1 : Layout.ease(elapsed / Layout.keys) }
     func tryLesson() {
         Canvas.card(Layout.tryCard)
-        Canvas.keyboard(y: Layout.deckY, held: stage != .tryHold, paint: paint, light: light)
-        let title =
-            stage == .tryHold
-            ? "Hold fn and control"
-            : stage == .trySay || stage == .tryReplay
-                ? "Say “Can you see my screen?”" : "Let go to stop recording"
-        if stage == .trySay || stage == .tryReplay {
-            Canvas.speech(title, Layout.tryTitle, 310.2, elapsed)
+        Canvas.keyboard(y: Layout.deckY, keys: flow.keys, paint: paint)
+        if stage == .tryHold {
+            spokenText("Hold fn and control", Layout.tryTitle, 400, 310.2)
         } else {
-            spokenText(title, Layout.tryTitle, 400, 310.2)
+            Canvas.speech("Say “Can you see my screen?”", Layout.tryTitle, 310.2, elapsed)
         }
-        if stage != .tryStop {
-            spokenText(
-                stage == .tryHold
-                    ? "They’re at the bottom left of your keyboard." : "Keep holding both keys.",
-                Layout.lessonBody, 400, 346.4, Paint.instruction)
-        }
+        spokenText(
+            stage == .tryHold ? "They’re at the bottom left of your keyboard." : stopCue,
+            Layout.lessonBody, 400, 346.4, Paint.instruction)
     }
+
+    var stopCue: String {
+        flow.locked ? "Press fn and control to stop." : "Let go when you’re done."
+    }
+
     func drawLesson() {
         let ask = stage == .drawAsk
         let dy = ask ? Layout.keyboardInset : 0
         Canvas.card(Layout.drawCard.insetBy(dx: 0, dy: dy))
-        spokenText("Draw while you record", Layout.drawTitle, 400, 128.8 + dy)
-        spokenText(
-            ask
-                ? "Hold fn and control"
-                : stage == .drawStop || stage == .drawReplay
-                    ? "Let go to stop recording." : "Trace the dotted line.", Layout.drawCue, 400,
-            185.85 + dy
-        )
+        spokenText("Move the pointer to draw", Layout.drawTitle, 400, 128.8 + dy)
+        spokenText(ask ? "Hold fn and control" : stopCue, Layout.drawCue, 400, 185.85 + dy)
         if ask {
-            Canvas.keyboard(y: Layout.lessonDeckY, held: false, paint: paint, light: 1)
+            Canvas.keyboard(y: Layout.lessonDeckY, keys: flow.keys, paint: paint)
         } else {
             Canvas.image("drawHeld0", Layout.pad)
             Canvas.trace(flow.ink, paint: paint)
@@ -57,7 +47,12 @@ extension SetupView {
         let metrics = RecordingPlayer.Transport.waveform.metrics
         targets.append((.play, metrics.play(in: playerFrame)))
         targets.append((.seek, metrics.seek(in: playerFrame)))
-        if !drawing { spokenText("“Can you see my screen?”", Layout.reviewLine, 400, 375) }
+        if !drawing {
+            let text = flow.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = text.isEmpty ? "No speech detected." : "“" + text + "”"
+            instructions.append(line)
+            Canvas.notice(line, in: .init(x: 222, y: 360, width: 356, height: 30), style: Layout.reviewLine)
+        }
         button("Next", drawing ? 396.4 : 416.5, height: Layout.reviewButtonHeight, arrow: true)
     }
     func hands() {
@@ -67,7 +62,7 @@ extension SetupView {
         case .handsLocked: spokenText("Let go. It keeps recording.", .hands, 400, 268.6)
         case .handsStop:
             spokenText("You’re still recording. Press", .hands, 305, 268.6)
-            Canvas.chord(422.5, 242.1, Layout.handsKey)
+            Canvas.chord(422.5, 242.1, Layout.handsKey, paint: paint, keys: flow.keys)
             spokenText("to stop.", .hands, 571, 268.6)
         case .handsStopped:
             spokenText("Recording stopped.", .hands, 400, 268.6)
@@ -75,92 +70,97 @@ extension SetupView {
         default:
             spokenText("Hold", .hands, 216, 268.6)
             Canvas.chord(
-                241.8, 242.1, Layout.handsKey, state: stage == .handsHeld ? .held : .resting,
+                241.8, 242.1, Layout.handsKey, state: .resting,
                 paint: paint,
-                light: light)
+                keys: flow.keys)
             spokenText("and tap", .hands, 392, 268.6)
             Canvas.key("space", in: Layout.space)
         }
     }
     func practice() {
         let t = reduced ? 10 : elapsed
-        let handoff = stage == .copied ? Layout.curve(t / Layout.arrive) : stage.chat ? 1 : 0
+        let handoff = stage.chat ? Layout.curve(t / Layout.arrive) : 0
         let grow = stage == .done ? Layout.curve(t / Layout.grow, growing: true) : 0
-        Canvas.site(handoff, grow)
-        if [.juniperHeld, .juniperCircle, .juniperCircled].contains(stage) {
-            let alpha =
-                stage == .juniperCircled
-                ? max(0, min(1, 1 - (t - Layout.guideDelay) / Layout.guideFade)) : 1
-            Canvas.group(alpha) {
-                Canvas.ring(flow.sectors, paint: paint, time: t, reduced: reduced)
-            }
+        Canvas.site(stage == .done ? 1 : handoff, grow)
+        if stage == .juniperHeld {
+            Canvas.group(flow.ink.isEmpty ? 1 : 0.35) { Canvas.ring(paint) }
+            Canvas.trace(flow.ink, paint: paint)
         }
         if stage.chat {
-            Canvas.group {
-                Canvas.context.translateBy(x: 0, y: (1 - handoff) * Layout.chatLift)
+            Canvas.group(stage == .done ? 1 : handoff) {
+                if stage != .done {
+                    Canvas.context.translateBy(x: 0, y: (1 - handoff) * Layout.chatLift)
+                }
                 composer()
             }
         }
-        Canvas.group {
-            if stage != .juniperCircle {
-                Canvas.context.translateBy(
-                    x: 0, y: Layout.cueLift * (1 - Layout.curve(t / Layout.cue)))
-            }
-            switch stage {
-            case .juniperHold:
-                spokenText("Hold", .guide, 266, 95)
-                Canvas.chord(295.2, 71, Layout.key, state: .guide)
-                spokenText("to start recording", .guide, 480, 95)
-            case .juniperHeld, .juniperCircle:
-                spokenText("Circle the Subscribe button", .guide, 400, 96)
-            case .juniperCircled:
-                Canvas.speech("Say “Make this button bigger”", .guide, 96, elapsed)
-            case .juniperStop: spokenText("Let go to stop recording", .guide, 400, 96)
-            case .copied, .pasted:
-                let paste = stage == .copied
-                spokenText("Press", .guide, paste ? 296 : 312, 85)
-                if paste {
-                    Canvas.key("command", in: Layout.command, state: .guide)
-                    Canvas.key("V", in: Layout.v, state: .guide)
-                } else {
-                    Canvas.key("return", in: Layout.enter, state: .guide)
-                }
-                spokenText(paste ? "to paste" : "to send", .guide, paste ? 490 : 477, 85)
-
-            case .done: if t >= Layout.next { button("Next", 62, arrow: true) }
-            default: break
-            }
+        switch stage {
+        case .juniperHold:
+            spokenText("Hold", .guide, 266, 95)
+            Canvas.chord(295.2, 71, Layout.key, state: .guide, paint: paint, keys: flow.keys)
+            spokenText("to start recording", .guide, 480, 95)
+        case .juniperHeld:
+            spokenText("Say “Make this button bigger.”", .guide, 400, 79)
+            spokenText(stopCue, Layout.message, 400, 107, Paint.instruction)
+        case .receiving:
+            spokenText("Finishing recording…", .guide, 400, 85)
+        case .manual:
+            spokenText("Press Command-V to paste", .guide, 400, 85)
+        case .pasted:
+            spokenText("Press", .guide, 312, 85)
+            Canvas.key("return", in: Layout.enter, state: .guide)
+            spokenText("to send", .guide, 477, 85)
+        case .done:
+            if t >= Layout.next { button("Next", 62, arrow: true) }
+        default: break
         }
     }
+
     func composer() {
         Canvas.group {
             Canvas.context.setShadow(
                 offset: CGSize(width: 0, height: -12.5), blur: 31.25,
                 color: Paint.panelShadow.cgColor)
-            Canvas.box(
-                Layout.composer(empty: stage == .copied, reply: stage == .done), Layout.chatRadius,
-                Paint.button, Paint.keyBorder)
+            Canvas.box(Layout.composer(reply: stage == .done), Layout.chatRadius,
+                       Paint.button, Paint.keyBorder)
         }
         Canvas.image("agents\(flow.agent)", Layout.chatLogo)
         spokenText(agentName, Layout.label, 235.8, 367.8, left: true)
         if stage == .done {
-            spokenText(
-                "I made the Subscribe button bigger.", Layout.message, 206, 397.5, left: true)
+            spokenText("I made the Subscribe button bigger.", Layout.message, 206, 397.5, left: true)
             return
         }
-        var r = Layout.chatBox
-        if stage == .copied { r.size.height = Layout.emptyHeight }
+        let r = Layout.chatBox
         Canvas.box(r, Coast.corner, Paint.composer, Paint.keyBorder)
-        targets.append((.advance, r))
-        if stage == .pasted {
-            for (i, line) in Layout.example.split(separator: "\n").enumerated() {
-                spokenText(
-                    String(line), i == 2 ? Layout.path : Layout.message, 216.3,
-                    401.7 + Layout.chatLine * Double(i), i == 2 ? Paint.path : .white, left: true)
-            }
+        let text = stage == .manual ? flow.preview : flow.draft
+        if stage == .pasted { targets.append((.advance, Layout.enter)) }
+        if text.isEmpty {
+            Canvas.box(.init(x: 216, y: 393, width: 1.5, height: 18), 0, .white)
+            return
         }
-        if reduced || elapsed.truncatingRemainder(dividingBy: Layout.blink) < Layout.blink / 2 {
-            Canvas.box(Layout.caret(empty: stage == .copied), 0, .white)
+        instructions.append(text)
+        let lines = text.split(whereSeparator: \.isNewline)
+        let rows = lines.count > 3 ? [lines.first!] + Array(lines.suffix(2)) : Array(lines)
+        Canvas.group(stage == .manual ? 0.55 : 1) {
+            for (i, line) in rows.enumerated() {
+                let path = line.hasPrefix("~/")
+                let style = path ? Layout.path : Layout.message
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = path ? .byTruncatingMiddle : .byTruncatingTail
+                let rect = CGRect(x: 216, y: 392 + Layout.chatLine * Double(i), width: r.width - 20, height: 20)
+                let delay = Double(i - firstNewLine) * 0.055
+                let reveal = revealingPaste && i >= firstNewLine
+                    ? Layout.curve((elapsed - insertedAt - delay) / 0.2) : 1
+                Canvas.group(reveal) {
+                    (String(line) as NSString).draw(
+                        in: rect.offsetBy(dx: 0, dy: 5 * (1 - reveal)),
+                        withAttributes: [
+                            .font: Coast.font(style.size, 400),
+                            .foregroundColor: path ? Paint.path : NSColor.white,
+                            .paragraphStyle: paragraph,
+                        ])
+                }
+            }
         }
     }
 }

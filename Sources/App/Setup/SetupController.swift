@@ -23,6 +23,7 @@ import Shortcut
     var nextProbe = ContinuousClock.now
     var interrupted: Stage?
     var measuring = false
+    let archive = Archive()
     var recording = false
     var stage: Stage { view.stage }
     init(_ services: any SetupServices, finished: @escaping () -> Void) {
@@ -42,6 +43,7 @@ import Shortcut
         view.reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         self.measuring = measuring
         view.hasChoice = services.wispr
+        view.autoPaste = Preferences().autoPaste
         if !measuring {
             restore()
             let currentGrants = grants
@@ -53,6 +55,7 @@ import Shortcut
             pollPermission()
             watchPermissions()
         }
+        logStep(.welcome, stage, "event resume")
         window.title = "Can you see my screen?"
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.group)
@@ -110,9 +113,10 @@ import Shortcut
         if stage.waiting { services.listen(true) }
         pollPermission()
     }
-    func move(_ next: Stage) {
+    func move(_ next: Stage, reason: String = "button") {
         guard stage != next else { return }
         let from = stage
+        logStep(from, next, reason)
         if from.lesson && !next.lesson { services.stop() }
         if from.permission != nil { stopGuide() }
         if next.permission != nil { view.allowed = grants }
@@ -123,7 +127,8 @@ import Shortcut
         view.showingSkill = false
         view.focus = nil
         flight.window.makeFirstResponder(view)
-        entered = CACurrentMediaTime()
+        let continuingChat = from.chat && next.chat && next != .done
+        if !continuingChat { entered = CACurrentMediaTime() }
         if view.reduced {
             view.lastSky = nil
             view.rise = 1
@@ -135,7 +140,7 @@ import Shortcut
         } else {
             view.flow.stage = next
             if from.replay { replay.update(view) }
-            view.elapsed = 0
+            if !continuingChat { view.elapsed = 0 }
         }
         view.needsDisplay = true
     }
@@ -156,7 +161,7 @@ import Shortcut
             if !CGEventSource.flagsState(.combinedSessionState).contains([
                 .maskControl, .maskSecondaryFn,
             ]) {
-                move(.handsStop)
+                move(.handsStop, reason: "event keys released")
             }
         default: break
         }
@@ -194,7 +199,7 @@ import Shortcut
             render(now)
             let animating =
                 swap != nil || view.rise < 1 || recording
-                || (!view.reduced && (view.elapsed < 2 || stage == .copied || stage == .pasted))
+                || view.revealingPaste || (!view.reduced && view.elapsed < 2)
             let rate: Float =
                 animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
             if link?.preferredFrameRateRange.preferred != rate {
@@ -223,16 +228,14 @@ import Shortcut
             check()
         }
         if stage.replay { replay.update(view) }
-        if recording {
-            var flow = view.flow
-            flow.tick(now)
-            if flow.stage != stage { move(flow.stage) }
+        if stage.waiting || recording {
+            if view.flow.updateKeys(CGEventSource.flagsState(.combinedSessionState)) {
+                view.needsDisplay = true
+            }
         }
         view.elapsed = now - entered
         if !view.reduced
-            && ((view.elapsed < 2 && (stage.practice || stage == .ready || recording))
-                || stage == .copied
-                || stage == .pasted || stage == .juniperHeld)
+            && (view.revealingPaste || (view.elapsed < 2 && (stage.practice || stage == .ready || recording)))
         {
             view.needsDisplay = true
         }

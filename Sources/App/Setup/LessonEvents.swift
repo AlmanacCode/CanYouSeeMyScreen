@@ -1,97 +1,96 @@
 import AppKit
 import Coast
 import Shortcut
+import os
 
-extension SetupFlow {
-    mutating func savedLesson(copied: Bool) -> Stage? {
-        guard let next = published() else { return nil }
-        // The composer is simulated. Never ask for a paste of unrelated data.
-        return next == .copied && !copied ? .pasted : next
-    }
+let setupLog = Logger(subsystem: "dev.almanac.cysms", category: "setup")
+
+func logStep(_ from: Stage, _ to: Stage, _ reason: String) {
+    guard from != to else { return }
+    setupLog.notice("\(from.rawValue, privacy: .public) → \(to.rawValue, privacy: .public) (\(reason, privacy: .public))")
 }
 
 extension SetupController {
-    func shortcut(_ e: ShortcutEvent, _ time: UInt64) -> ShortcutEvent? {
+    func shortcut(_ event: ShortcutEvent) -> Bool {
         guard swap == nil, (stage.waiting && flight.window.isKeyWindow) || recording else {
-            return nil
-        }
-        if e == .lock && stage != .handsHeld {
-            recording = false
-            view.flow.resetLesson()
-            view.needsDisplay = true
-            return .cancel
+            return false
         }
         let before = stage
-        view.flow.shortcut(e, at: Double(time) / 1e9)
-        if e == .down {
+        view.flow.shortcut(event)
+        if event == .down {
             recording = true
+            view.insertedAt = -1
             view.notice = nil
         }
-        if e == .up || e == .cancel { recording = false }
+        if event == .up || event == .cancel { recording = false }
         if before != stage {
+            logStep(before, stage, "event " + String(describing: event))
             entered = CACurrentMediaTime()
-            view.needsDisplay = true
         }
-        if view.flow.awaiting != nil {
+        if view.flow.awaiting != nil && stage != .receiving {
             view.notice = "Finishing recording…"
-            view.needsDisplay = true
         }
-        if e == .up && view.flow.awaiting == nil { return .cancel }
-        return e
+        view.needsDisplay = true
+        return true
     }
+
     func point(_ p: CGPoint) {
-        guard recording, view.flow.awaiting == nil else { return }
-        let r = stage.practice ? Layout.lasso : Layout.pad
-        let old = stage
-        view.flow.point(
-            .init(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height),
-            at: CACurrentMediaTime())
-        if old != stage && stage != .juniperCircle { entered = CACurrentMediaTime() }
+        guard recording else { return }
+        view.flow.point(p)
         view.needsDisplay = true
     }
+
     func report(_ message: TakeReport) {
-        switch message {
-        case .saved(let take):
-            let folder = take.folder
-            let copied = take.copied
-            guard let next = view.flow.savedLesson(copied: copied) else {
-                failed()
-                return
-            }
-            if next.replay {
-                Task {
-                    do {
-                        try await replay.open(folder: folder, autoplay: !view.reduced)
-                        if view.reduced && next == .drawReplay { replay.seek(0.99) }
-                        move(next)
-                    } catch { failed() }
-                }
-            } else {
-                move(next)
-                if !copied {
-                    view.notice = "Recording saved. The recording wasn’t copied."
-                    view.needsDisplay = true
-                }
-            }
-        case .tooShort:
-            failed("That was too short. Hold fn and control, then speak.")
-        case .failed:
-            failed()
-        case .cancelled:
-            failed(
-                stage.index == Stage.handsHold.index
-                    ? "Tap space before you let go."
-                    : stage.practice
-                        ? "Circle the button while you hold."
-                        : "Keep holding while you talk, then let go.")
-        }
-    }
-    func failed(_ hint: String = SetupController.lessonRetry) {
+        guard stage.lesson else { return }
         recording = false
-        view.flow.resetLesson()
-        entered = CACurrentMediaTime()
-        services.listen(stage.waiting && flight.window.isKeyWindow)
-        view.notice = hint
-        view.needsDisplay = true
+        let original = stage
+        let result = view.flow.result(message)
+        guard case .saved(let take) = message else {
+            let reason: String
+            switch message {
+            case .tooShort: reason = "report too short"
+            case .cancelled: reason = "report cancelled"
+            default: reason = "report failed"
+            }
+            logStep(original, stage, reason)
+            entered = CACurrentMediaTime()
+            services.listen(stage.waiting && flight.window.isKeyWindow)
+            view.notice = result.notice
+            view.needsDisplay = true
+            return
+        }
+        logStep(original, stage, "report stop")
+        let next = result.next
+        let lesson = stage.index
+        requesting = true
+        Task {
+            var notice: String?
+            if next.replay {
+                do {
+                    try await replay.open(folder: take.folder, autoplay: !view.reduced)
+                    if view.reduced && next == .drawReplay { replay.seek(0.99) }
+                } catch {
+                    notice = "Recording saved. Open it in Recordings to play it."
+                }
+            }
+            // A posted paste can arrive either side of the save report.
+            if stage != .pasted { move(next, reason: "report saved") }
+            requesting = false
+            view.notice = notice
+            view.needsDisplay = true
+            if stage == .receiving {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    if view.flow.needsManualPaste {
+                        move(.manual, reason: "report without paste")
+                    }
+                }
+            }
+            do {
+                try await archive.keepPractice(take.folder, lesson: lesson)
+            } catch {
+                setupLog.error("Could not clean up a previous practice recording")
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+import os
 import AVFoundation
 @preconcurrency import ScreenCaptureKit
 
@@ -168,7 +169,7 @@ public struct CaptureResult: Sendable {
             active = true
             // activate() already stops a late success. Never reuse this stream.
             do { try stream.removeStreamOutput(sink, type: .screen) }
-            catch { NSLog("Display output removal: %@", error.localizedDescription) }
+            catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Display output removal code=\((error as NSError).code, privacy: .public)") }
             self.stream = nil
             throw error
         }
@@ -210,7 +211,7 @@ public struct CaptureResult: Sendable {
             retire {
                 defer {
                     do { try closing.removeStreamOutput(self.samples, type: .screen) }
-                    catch { NSLog("Display output removal: %@", error.localizedDescription) }
+                    catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Display output removal code=\((error as NSError).code, privacy: .public)") }
                 }
                 // deactivate uses the one-shot CaptureDeadline.
                 try await closing.deactivate()
@@ -229,10 +230,10 @@ public struct CaptureResult: Sendable {
                 try await stop()
                 return nil
             } catch {
-                NSLog("Display shutdown: %@", error.localizedDescription)
+                Logger(subsystem: "dev.almanac.cysms", category: "take").error("Display shutdown code=\((error as NSError).code, privacy: .public)")
                 if let display {
                     do { try configure(display) }
-                    catch { NSLog("Display preparation: %@", error.localizedDescription) }
+                    catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Display preparation code=\((error as NSError).code, privacy: .public)") }
                 }
                 if case CaptureError.captureTimeout = error {
                     return "Screen capture took too long to close."

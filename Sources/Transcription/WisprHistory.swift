@@ -22,22 +22,19 @@ public enum FlowFailure: String, LocalizedError {
             action = "finish that dictation first"
         case .timeout:
             reason = "Wispr took too long"
-            action = "try again"
+            action = "check Wispr’s history"
         case .historyUnavailable, .schemaUnavailable:
             reason = "Wispr’s history couldn’t be read"
             action = "check its history settings"
         case .preferencesUnavailable:
             reason = "Wispr’s settings couldn’t be read"
             action = "reopen Wispr"
-        case .noSpeech:
-            reason = "Wispr heard no speech"
-            action = "speak closer to the microphone"
-        case .helperUnavailable, .noPasteGuard:
+        case .helperUnavailable:
             reason = "Wispr’s helper wasn’t ready"
             action = "reopen Wispr"
         case .interrupted:
             reason = "Wispr was interrupted"
-            action = "try again"
+            action = "check Wispr’s history"
         case .deliveryFailed, .unconfirmed:
             reason = "Wispr didn’t respond"
             action = "reopen Wispr"
@@ -47,14 +44,19 @@ public enum FlowFailure: String, LocalizedError {
     }
 
     case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable
-    case busy, noPasteGuard, unconfirmed, historyUnavailable
-    case interrupted, timeout, noSpeech, deliveryFailed
+    case busy, unconfirmed, historyUnavailable
+    case interrupted, timeout, deliveryFailed
 }
 
 struct FlowPreferences: Decodable {
     struct Session: Decodable {
         let uuid: String
         let startTimestamp: Double
+
+        func matches(_ firstFn: Date?) -> Bool {
+            guard let firstFn else { return false }
+            return (0...500).contains(startTimestamp - floor(firstFn.timeIntervalSince1970 * 1000))
+        }
     }
     struct User: Decodable {
         let shortcuts: [String: String]?
@@ -99,7 +101,7 @@ actor WisprHistory {
     private let connection: HistoryConnection
 
     init() throws { connection = try HistoryConnection() }
-    func text(for id: String) throws -> String? { try connection.text(for: id) }
+    func row(for id: String) throws -> FlowRow? { try connection.row(for: id) }
 }
 
 private final class HistoryConnection {
@@ -115,7 +117,7 @@ private final class HistoryConnection {
             throw FlowFailure.historyUnavailable
         }
         var prepared: OpaquePointer?
-        let query = "SELECT status, formattedText FROM History WHERE transcriptEntityId = ?"
+        let query = "SELECT status, formattedText, asrText FROM History WHERE transcriptEntityId = ?"
         guard sqlite3_prepare_v2(connection, query, -1, &prepared, nil) == SQLITE_OK, let prepared else {
             sqlite3_close(connection)
             throw FlowFailure.schemaUnavailable
@@ -129,7 +131,7 @@ private final class HistoryConnection {
         sqlite3_close(db)
     }
 
-    func text(for id: String) throws -> String? {
+    func row(for id: String) throws -> FlowRow? {
         defer { sqlite3_reset(statement) }
         guard sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK
         else { throw FlowFailure.historyUnavailable }
@@ -137,13 +139,29 @@ private final class HistoryConnection {
         case SQLITE_DONE, SQLITE_BUSY: return nil
         case SQLITE_ROW:
             guard let raw = sqlite3_column_text(statement, 0) else { return nil }
-            let status = String(cString: raw)
-            if status == "no_audio" { throw FlowFailure.noSpeech }
-            guard status == "formatted", let text = sqlite3_column_text(statement, 1) else { return nil }
-            let result = String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !result.isEmpty else { throw FlowFailure.noSpeech }
-            return result
+            func column(_ index: Int32) -> String? {
+                sqlite3_column_text(statement, index).map { String(cString: $0) }
+            }
+            return FlowRow(status: String(cString: raw), formatted: column(1), raw: column(2))
         default: throw FlowFailure.historyUnavailable
+        }
+    }
+}
+
+struct FlowRow: Sendable {
+    let status: String
+    let formatted: String?
+    let raw: String?
+
+    // nil is still processing. An empty string is a completed silent take.
+    var result: String? {
+        switch status {
+        case "no_audio": return ""
+        case "raw_transcript" where raw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true:
+            return ""
+        case "formatted":
+            return formatted?.trimmingCharacters(in: .whitespacesAndNewlines)
+        default: return nil
         }
     }
 }

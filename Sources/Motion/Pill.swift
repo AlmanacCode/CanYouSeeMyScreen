@@ -46,7 +46,8 @@ public final class Pill: NSView {
       }
     }
   }
-  public var savedOnly = false
+    public enum Delivery: String { case pasted = "Pasted", copied = "Copied", saved = "Saved" }
+    public var delivery = Delivery.copied
   public var notice: String?
   public private(set) var mode = Mode.idle
   private var size = CGSize.zero, originSize = CGSize.zero, target = CGSize.zero
@@ -311,7 +312,7 @@ public final class Pill: NSView {
         NSBezierPath(ovalIn: CGRect(x: x + 14, y: 15, width: 8, height: 8)).fill()
         text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
       }
-      text(savedOnly ? "Saved" : "Copied", 20, y + (notice == nil ? 24 : 10), Coast.copiedSize)
+      text(delivery.rawValue, 20, y + (notice == nil ? 24 : 10), Coast.copiedSize)
       if let notice {
         (notice as NSString).draw(
           in: CGRect(x: x + 20, y: y + 31, width: layout.width - 40, height: 38),

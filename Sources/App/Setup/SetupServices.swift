@@ -20,7 +20,7 @@ import Transcription
     func connect(_ index: Int) async throws
     func login() async throws
     func start(
-        _ event: @escaping (ShortcutEvent, UInt64) -> ShortcutEvent?,
+        _ accepts: @escaping (ShortcutEvent) -> Bool,
         pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void) async throws
     func listen(_ active: Bool)
     func stop()
@@ -86,7 +86,7 @@ import Transcription
         }.value
     }
     func start(
-        _ event: @escaping (ShortcutEvent, UInt64) -> ShortcutEvent?,
+        _ accepts: @escaping (ShortcutEvent) -> Bool,
         pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void
     ) async throws {
         if Dictation.Choice.selected == .apple
@@ -99,14 +99,8 @@ import Transcription
         try await coordinator.prepare()
         let monitor = ShortcutMonitor { [weak coordinator] e, t in
             DispatchQueue.main.async {
-                guard let coordinator else { return }
-                if e == .down && coordinator.phase == .finishing {
-                    coordinator.shortcut.interrupt()
-                    return
-                }
-                guard let routed = event(e, t) else { return }
-                coordinator.handle(routed, at: t)
-                if routed == .cancel && e != .cancel { coordinator.shortcut.interrupt() }
+                guard let coordinator, accepts(e) else { return }
+                coordinator.handle(e, at: t)
             }
         }
         monitor.onInput = { [original] input in

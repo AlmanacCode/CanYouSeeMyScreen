@@ -93,8 +93,9 @@ private final class Dictation: @unchecked Sendable {
             self.failure = failure ?? self.failure
             if let first = incoming.first {
                 let base = offset ?? 0
-                // After a pause Apple may send just the new sentence.
-                let prefix = words.prefix { $0.end <= first.start + base && $0.start < first.start + base }
+                // Apple revises an untimed partial with real timestamps.
+                // Only timed words can precede the first incoming segment.
+                let prefix = words.prefix { $0.end > $0.start && $0.end <= first.start + base }
                 let adjusted = incoming.map {
                     TranscriptWord(text: $0.text, start: $0.start + base, end: $0.end + base, confidence: $0.confidence)
                 }

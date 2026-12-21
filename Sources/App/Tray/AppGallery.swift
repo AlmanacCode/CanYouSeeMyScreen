@@ -6,7 +6,10 @@ extension AppWindows {
     static func gallery(_ args: [String]) throws -> Bool {
         guard let i = args.firstIndex(of: "--app-gallery"), args.indices.contains(i + 1) else { return false }
         let dir = URL(fileURLWithPath: args[i + 1])
-        let windows = AppWindows(Coordinator())
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let windows = AppWindows(Coordinator(), prefs: Preferences(defaults))
         windows.fixture = true
         windows.logo = NSImage(
             contentsOf: dir.deletingLastPathComponent().deletingLastPathComponent().appending(
@@ -60,6 +63,10 @@ extension AppWindows {
                 try shot(String(describing: page), view)
             }
         }
+        view.navigate(.general)
+        windows.prefs.autoPaste = false
+        try shot("manual", view)
+        windows.prefs.autoPaste = true
         view.navigate(.library)
         view.largest = true
         view.reload()

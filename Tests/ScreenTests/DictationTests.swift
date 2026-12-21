@@ -67,7 +67,7 @@ private struct Fixture: TranscriptionEngine {
     for (failure, reason) in [
         (FlowFailure.stopped, "Wispr isn’t running — open Wispr."),
         (.signedOut, "Wispr is signed out — sign in to Wispr."),
-        (.timeout, "Wispr took too long — try again.")
+        (.timeout, "Wispr took too long — check Wispr’s history.")
     ] {
         let result = await Dictation.record(AsyncStream { stream in
             stream.yield(.init(samples: [0.4], startTime: 0))
@@ -79,7 +79,7 @@ private struct Fixture: TranscriptionEngine {
     }
     let empty = await Dictation.record(AsyncStream { $0.finish() }, primary: nil,
         local: Fixture(id: "apple-local", empty: true))
-    #expect(empty.resolved(audioEndedAt: 1).issue == "Apple returned no text — try speaking closer to the microphone.")
+    #expect(empty.resolved(audioEndedAt: 1).issue == nil)
 }
 
 @Test @MainActor func alignmentPreservesWisprSpellingAndEstimatesMissingWords() {
@@ -89,10 +89,14 @@ private struct Fixture: TranscriptionEngine {
         .init(text: "icon", start: 4, end: 5)
     ], duration: 6)
     #expect(words.map(\.text) == ["Now", "move", "the", "blue", "icon", "here!"])
-    #expect(words.map(\.start) == [0, 1, 2, 3, 4, 5])
-    #expect(words.map(\.end) == [1, 2, 3, 4, 5, 6])
+    #expect(words.map(\.start) == [0, 1, 2, 20.0 / 7, 4, 5])
+    #expect(words.map(\.end) == [1, 2, 20.0 / 7, 4, 5, 6])
     #expect(words.map(\.interpolated) == [true, false, true, true, false, true])
-    #expect(Dictation.align("no timing", to: [], duration: 3).isEmpty)
+    let estimated = Dictation.align("Hi. Longer.", to: [
+        .init(text: "Hi.", start: 0.1, end: 0.1)
+    ], duration: 10)
+    #expect(estimated.map(\.start) == [0, 3])
+    #expect(estimated.allSatisfy { $0.interpolated == true })
 }
 
 @Test @MainActor func fallbackReasonsAreVisibleAndSaved() async {

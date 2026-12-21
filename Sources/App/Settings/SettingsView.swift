@@ -93,10 +93,17 @@ extension Desk {
         } else {
             Canvas.label(shortcutNote, 274, 239, Coast.detailSize, 520, Paint.accent)
         }
-        Canvas.label("App behavior", 255, 303, 14.88, 590)
-        group(323, 128, 381)
-        Canvas.label("Open at login", 272, 352)
-        toggle("Open at login", owner.login, 341) { [unowned self] in
+        Canvas.label("App behavior", 255, 289, 14.88, 590)
+        group(307, 149, 365)
+        Canvas.label("Paste automatically", 272, 324)
+        small("Pastes at your cursor when you let go and also copies the recording.", 346, 272)
+        toggle("Paste automatically", owner.prefs.autoPaste, 325) { [unowned self] in
+            owner.prefs.autoPaste.toggle()
+            needsDisplay = true
+        }
+        Canvas.box(.init(x: 272, y: 408, width: 544, height: 1), 0, Paint.divider)
+        Canvas.label("Open at login", 272, 386)
+        toggle("Open at login", owner.login, 376) { [unowned self] in
             Task {
                 do {
                     if owner.login {
@@ -108,9 +115,8 @@ extension Desk {
                 owner.activated()
             }
         }
-        Canvas.label("Show in Dock", 272, 405)
-        small("You can always open the app from the notch.", 427, 272)
-        toggle("Show in Dock", !owner.fixture && owner.prefs.dock, 406) { [unowned self] in
+        Canvas.label("Show in Dock", 272, 432)
+        toggle("Show in Dock", !owner.fixture && owner.prefs.dock, 421) { [unowned self] in
             let show = !owner.prefs.dock
             if NSApp.setActivationPolicy(show ? .regular : .accessory) {
                 owner.prefs.dock = show

@@ -1,3 +1,4 @@
+import os
 import AppKit
 import AVFoundation
 import Capture
@@ -8,6 +9,7 @@ import Transcription
 
 @MainActor final class Coordinator {
     let indicator = Indicator()
+    private var mounted = false
     let recorder = Recorder()
     private(set) var phase = Phase.idle
     private var trace = Trace(start: 0)
@@ -19,6 +21,8 @@ import Transcription
     private var firstFn: Date?
     private var flow: WisprFlow?
     private var paste: RecordingPaste?
+    private var autoPaste = true
+    private var log = TakeLog()
     private(set) var transcribing = false {
         didSet { if transcribing != oldValue { onTranscribing?(transcribing) } }
     }
@@ -45,14 +49,16 @@ import Transcription
 
     private func bindShortcut() {
         shortcut.filterPaste = WisprFlow.filterPaste
-        shortcut.onFunctionDown = WisprFlow.nextGesture
+        shortcut.onFunctionDown = { [weak self] in
+            // A locked take ends with another chord, still in the same session.
+            if self?.phase != .locked { WisprFlow.nextGesture() }
+        }
         shortcut.canStart = { [weak self] in
             guard let self else { return false }
             guard ready, !quitting, phase.acceptsRecording, recorder.available else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    if phase == .finishing { indicator.show(.finishing) }
-                    else if !recorder.available || !ready { unavailable() }
+                    unavailable()
                 }
                 return false
             }
@@ -66,6 +72,7 @@ import Transcription
     func mount() {
         bindShortcut()
         indicator.mount()
+        mounted = true
         indicator.onDisplay = { [weak self] id in self?.move(to: id) }
         indicator.onStop = { [weak self] in self?.stopLocked() }
         shortcut.onInput = { [weak self] input in
@@ -78,7 +85,7 @@ import Transcription
         try await recorder.prepare(display: indicator.display, excluding: indicator.excluded)
         Task {
             do { try await Dictation.apple.prepare(locale: .current, vocabulary: []) }
-            catch { NSLog("Apple speech preparation: %@", error.localizedDescription) }
+            catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Apple speech preparation code=\((error as NSError).code, privacy: .public)") }
         }
         ready = true
     }
@@ -99,32 +106,26 @@ import Transcription
     }
 
     private func input(_ input: ShortcutMonitor.Input) {
-        if [.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(input.type) {
-            indicator.follow()
-        }
         guard phase.live else { return }
-        let drawing = phase != .locked
-        trace.add(input, display: indicator.display, drawing: drawing)
-        if drawing && [.leftMouseDown, .leftMouseDragged].contains(input.type) {
-            indicator.draw(CGPoint(x: input.location.x, y: CGDisplayBounds(CGMainDisplayID()).height - input.location.y),
-                           begins: input.type == .leftMouseDown)
+        indicator.follow(location: input.location)
+        trace.add(input, display: indicator.display, drawing: phase != .locked) { [indicator] point, begins in
+            let bounds = CGDisplayBounds(point.display)
+            let location = CGPoint(x: bounds.minX + point.x,
+                                   y: CGDisplayBounds(CGMainDisplayID()).height - bounds.minY - point.y)
+            indicator.draw(location, begins: begins)
         }
     }
 
     func handle(_ event: ShortcutEvent, at time: UInt64 = DispatchTime.now().uptimeNanoseconds) {
-        guard ready else {
-            if event == .down { unavailable() }
-            return
-        }
-        if event == .down && (quitting || !recorder.available) {
-            if !quitting { unavailable() }
+        if event == .down && (!ready || quitting || !recorder.available || !phase.acceptsRecording) {
+            unavailable()
             return
         }
         if event == .warm {
-            if phase == .idle || phase == .copied {
-                let now = DispatchTime.now().uptimeNanoseconds
-                firstFn = Date().addingTimeInterval(-Double(now - min(now, time)) / 1e9)
-                if Dictation.Choice.selected == .apple { recorder.warm() }
+            let now = DispatchTime.now().uptimeNanoseconds
+            firstFn = Date().addingTimeInterval(-Double(now - min(now, time)) / 1e9)
+            if phase.acceptsRecording && Dictation.Choice.selected == .apple {
+                recorder.warm()
             }
             return
         }
@@ -135,6 +136,14 @@ import Transcription
             dropped = false
             copied?.cancel()
             flow = Dictation.Choice.selected == .wispr ? WisprFlow(firstFn: firstFn) : nil
+            autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true
+            log = TakeLog()
+            log.write("take", "engine \(flow == nil ? "apple" : "wispr") autoPaste=\(autoPaste)")
+            flow?.autoPaste = autoPaste
+            flow?.log = { [log] message in log.write("wispr", message) }
+            if flow == nil {
+                WisprFlow.dismissPushToTalk(firstFn: firstFn) { [log] message in log.write("wispr", message) }
+            }
             firstFn = nil
             generation += 1
             date = Date()
@@ -153,6 +162,8 @@ import Transcription
             shortcut.stopRegion = indicator.stopRegion
         case .up, .cancel:
             let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cancelled: event == .cancel)
+            log.release = Date()
+            if ending != .save { flow?.suppressPaste(slip: ending == .tooShort) }
             transcribing = ending == .save
             if transcribing { paste = RecordingPaste(clipboard) }
             shortcut.stopRegion = nil
@@ -211,7 +222,7 @@ import Transcription
     }
 
     private func fail(_ error: Error) {
-        NSLog("Screen capture: %@", error.localizedDescription)
+        Logger(subsystem: "dev.almanac.cysms", category: "take").error("Screen capture code=\((error as NSError).code, privacy: .public)")
         interrupt((error as? CaptureError)?.errorDescription ?? "Screen recording stopped unexpectedly.")
     }
 
@@ -241,11 +252,11 @@ import Transcription
     }
 
     private func unavailable() {
-        guard phase.acceptsRecording else { return }
+        let failure: TakeFailure = quitting ? .closing : !ready ? .access : .busy
+        report?(.failed(failure.localizedDescription))
+        guard mounted, phase.acceptsRecording else { return }
         copied?.cancel()
-        indicator.show(.unavailable, notice: recorder.available
-            ? "Can’t start recording — check Screen Recording access."
-            : "Screen capture is closing — try again in a few seconds.")
+        indicator.show(.unavailable, notice: failure.localizedDescription)
         copied = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             if phase.acceptsRecording {
@@ -255,15 +266,26 @@ import Transcription
         }
     }
 
-    private func published(_ outcome: TakeReport, notice: String?, copiedToBoard: Bool) {
+    func recovered(_ count: Int) {
+        guard mounted, phase == .idle else { return }
+        indicator.show(.copied, notice: "Recovered \(count) recordings.", delivery: .saved)
+        copied?.cancel()
+        copied = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if phase == .idle { indicator.show(.idle) }
+        }
+    }
+
+    private func published(_ saved: TakeReport.Saved, notice: String?) {
         _ = phase.accept(.published)
-        indicator.show(.copied, notice: notice, savedOnly: !copiedToBoard)
+        log.write("take", "published available=\(recorder.available)")
+        indicator.show(.copied, notice: notice, delivery: saved.pasted ? .pasted : saved.copied ? .copied : .saved)
         copied = Task {
             do { try await Task.sleep(for: .seconds(notice == nil ? 1.6 : 4)) }
             catch { return }
             if phase.accept(.reset) { indicator.show(.idle) }
         }
-        report?(outcome)
+        report?(.saved(saved))
     }
 
     private func clearTake() {
@@ -307,6 +329,9 @@ import Transcription
                 let settings = recorder.settings
                 var manifest = Manifest(date: date, duration: capture.recoveredDuration ?? trace.seconds(time),
                                         width: settings.width, height: settings.height)
+                if transcript.words.isEmpty || transcript.words.contains(where: { $0.end <= $0.start }) {
+                    transcript.words = Dictation.align(transcript.text, to: transcript.words, duration: manifest.duration)
+                }
                 snapshotCount = interruptions.count
                 let reasons = interruptions + [capture.interruption].compactMap { $0 }
                 if !reasons.isEmpty { manifest.interruption = reasons.joined(separator: " ") }
@@ -316,7 +341,7 @@ import Transcription
                 }
                 manifest.partial = transcript.partial
                 if let reason = transcript.issue {
-                    NSLog("Transcription: %@", reason)
+                    log.write("take", "fallback \(reason)")
                 }
                 if let problem = transcript.issue { notice = problem }
                 else if let interruption = manifest.interruption { notice = interruption }
@@ -327,46 +352,52 @@ import Transcription
             }
             guard let folder else { throw CancellationError() }
             let result = Dictation.Result(transcript: transcript, timings: timings)
-            let clipboardFailure: Error?
+            log.folder = folder.lastPathComponent
+            log.write("take", "result \(transcript.engine ?? "none") chars=\(transcript.text.count)")
+            var pasted = false
+            var copiedToBoard = false
             do {
-                try (paste ?? RecordingPaste(clipboard)).publish(Library.paste(transcript.text, folder: folder),
-                    dictation: transcript.text, attemptedAt: flow?.attemptedAt, flow: flow)
-                clipboardFailure = nil
-            } catch { clipboardFailure = error }
+                pasted = try await (paste ?? RecordingPaste(clipboard)).deliver(
+                    text: transcript.text, folder: folder,
+                    flow: transcript.engine == "wispr-flow" || flow?.helperSeen == true ? flow : nil,
+                    autoPaste: autoPaste, log: log)
+                copiedToBoard = true
+            } catch {
+                let failure = (error as? TakeFailure) ?? .write
+                notice = failure.localizedDescription
+                log.write("paste", failure.localizedDescription)
+                interruptions.append(failure.localizedDescription)
+            }
             let late = interruptions.dropFirst(snapshotCount)
-            if !late.isEmpty && notice == nil { notice = "Interrupted" }
+            if notice == nil { notice = late.first }
             complete(folder: folder, identity: identity, result: result,
                      late: late.isEmpty ? nil : late.joined(separator: " "), shutdown: recorder.shutdown)
             clearTake()
-            let copiedToBoard = clipboardFailure == nil
-            let outcome = TakeReport.saved(.init(folder: folder, text: transcript.text, copied: copiedToBoard))
-            published(outcome, notice: notice, copiedToBoard: copiedToBoard)
-            if let clipboardFailure, report == nil, !quitting { show(clipboardFailure) }
+            published(.init(folder: folder, text: transcript.text, pasted: pasted, copied: copiedToBoard),
+                      notice: notice)
         } catch {
             speech?.cancel()
             audio?.finish()
-            _ = await speech?.value
+            // The cancelled speech task owns its sessions. A new take must
+            // not wait for a dismissed dictation to disappear from history.
+            if !cancel { _ = await speech?.value }
             let retained = pending?.movie
+            log.folder = retained?.deletingLastPathComponent().lastPathComponent ?? "unsaved"
             clearTake()
             _ = phase.accept(.reset)
+            log.write("take", "reset available=\(recorder.available)")
+            if let shutdown = recorder.shutdown, !recorder.available {
+                Task { [log] in
+                    _ = await shutdown.value
+                    log.write("take", "recorder available")
+                }
+            }
             if cancel && error is CancellationError {
                 indicator.show(.idle)
                 report?(ending == .tooShort ? .tooShort : .cancelled)
                 return
             }
-            if quitting {
-                NSLog("Recording shutdown: %@", error.localizedDescription)
-                return
-            }
-            if let retained, FileManager.default.fileExists(atPath: retained.path) {
-                if case CaptureError.notRecording = error { unavailable() }
-                else if case CaptureError.empty = error { unavailable() }
-                else { indicator.show(.idle) }
-                show(error, retained: retained)
-            } else {
-                unavailable()
-                show(error)
-            }
+            show(error, retained: retained.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil })
         }
     }
 
@@ -377,7 +408,7 @@ import Transcription
             do {
                 try await Take.finishManifest(in: folder, identity: identity, late: late, shutdown: shutdown)
             } catch {
-                NSLog("Interrupted recording metadata: %@", error.localizedDescription)
+                Logger(subsystem: "dev.almanac.cysms", category: "take").error("Interrupted recording metadata code=\((error as NSError).code, privacy: .public)")
             }
             pendingManifests -= 1
         }
@@ -390,34 +421,26 @@ import Transcription
                 await metadata.value
                 guard try Take.directoryID(folder) == identity else { return }
                 try await Index.build(folder)
-            } catch { NSLog("Recording timings or index: %@", error.localizedDescription) }
+            } catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Recording timings or index code=\((error as NSError).code, privacy: .public)") }
         }
     }
 
     func show(_ error: Error, retained: URL? = nil) {
-        if let report {
-            report(.failed(error.localizedDescription))
-            return
+        let failure: TakeFailure
+        if retained != nil { failure = .recovery }
+        else if let capture = error as? CaptureError { failure = .capture(capture.localizedDescription) }
+        else if let problem = error as? TakeFailure { failure = problem }
+        else if (error as? CocoaError)?.code == .fileWriteOutOfSpace { failure = .saving }
+        else { failure = .access }
+        let message = failure.localizedDescription
+        log.write("take", message)
+        report?(.failed(message))
+        guard mounted, !quitting else { return }
+        indicator.show(.unavailable, notice: message)
+        copied?.cancel()
+        copied = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if phase.acceptsRecording { indicator.show(.idle) }
         }
-        let alert = NSAlert()
-        if error is RecordingPaste.Failure {
-            alert.messageText = "Recording saved"
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
-            return
-        }
-        if let retained {
-            alert.messageText = "The unfinished video was kept"
-            alert.informativeText = "Free some disk space and reopen the app to retry recovery.\n\n" + retained.path
-            alert.addButton(withTitle: "OK")
-            alert.addButton(withTitle: "Show in Finder")
-            if alert.runModal() == .alertSecondButtonReturn {
-                NSWorkspace.shared.activateFileViewerSelecting([retained])
-            }
-            return
-        }
-        alert.messageText = "Couldn’t complete the recording"
-        alert.informativeText = "\(error.localizedDescription) Check screen and microphone access and available disk space."
-        alert.runModal()
     }
 }

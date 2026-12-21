@@ -3,7 +3,6 @@ import AppKit
 
 extension SetupController {
     static let directRetry = "Choose Allow when macOS asks. If needed, go Back to check the switch."
-    static let lessonRetry = "Hold fn and control, then speak and try again."
     static let directKey = "setupVerifiedDirectAccess"
     static let choiceKey = "setupApple"
     static let explicitKey = "setupExplicitAgents"

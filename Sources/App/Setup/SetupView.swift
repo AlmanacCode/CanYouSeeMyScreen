@@ -19,6 +19,11 @@ enum Action: Hashable {
     var stage: Stage { flow.stage }
     var reduced = false
     var elapsed = 10.0
+    var insertedAt = -1.0
+    var firstNewLine = 0
+    var revealingPaste: Bool {
+        !reduced && stage.chat && stage != .done && elapsed - insertedAt < 0.35
+    }
     var opacity = 1.0
     var lastSky: String?
     var targetSky: String?
@@ -47,6 +52,7 @@ enum Action: Hashable {
     var preview: [Stage: (RecordingMedia, CGImage)] = [:]
     var trace: Int?
     var fixture = false
+    var autoPaste = true
     var allowed = Set<SetupPermission>()
     var hasChoice = true
     var notice: String?
@@ -181,12 +187,12 @@ enum Action: Hashable {
             button(
                 n == 0 ? "Continue" : "Connect \(n) agent" + (n == 1 ? "" : "s"), 406.7,
                 width: 181.8)
-        case .tryHold, .trySay, .tryStop: tryLesson()
-        case .drawAsk, .drawHeld, .drawTracing, .drawStop: drawLesson()
+        case .tryHold, .trySay: tryLesson()
+        case .drawAsk, .drawHeld: drawLesson()
         case .tryReplay, .drawReplay: review()
         case .bridge:
             prompt(
-                "Try it with " + agentName, ["Ask your agent to make the Subscribe button bigger."],
+                "Try it with " + agentName, ["Practice asking for a bigger Subscribe button. Nothing is sent."],
                 "Try it", Layout.actionWidth)
         case .handsHold, .handsHeld, .handsLocked, .handsStop, .handsStopped: hands()
         case .login:
@@ -197,7 +203,8 @@ enum Action: Hashable {
         case .ready:
             spokenText("You’re set.", Layout.end, 400, 122.5)
             Canvas.chord(317.6, 184.6, Layout.recallKey)
-            spokenText("Hold to record. Let go to copy.", Layout.recall, 400, 302.4)
+            let cue = autoPaste ? "Hold to record. Let go to paste." : "Hold to record. Let go to copy."
+            spokenText(cue, Layout.recall, 400, 302.4)
             button("Done", 336.8)
         default: practice()
         }

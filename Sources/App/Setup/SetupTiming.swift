@@ -17,12 +17,10 @@ import Synchronization
     var fixturePlayer: RecordingPlayer?
 
     let sequence: [Stage] = [
-        .welcome, .mic, .screen, .keys, .voice, .agents, .tryHold, .trySay, .tryStop, .tryReplay,
-        .drawAsk, .drawHeld, .drawTracing, .drawStop, .drawReplay, .bridge, .juniperHold,
-        .juniperHeld,
-        .juniperCircle, .juniperCircled, .juniperStop, .copied, .pasted, .done, .handsHold,
-        .handsHeld,
-        .handsLocked, .handsStop, .handsStopped, .login, .ready,
+        .welcome, .mic, .screen, .keys, .voice, .agents, .tryHold, .trySay, .tryReplay,
+        .drawAsk, .drawHeld, .drawReplay, .bridge, .juniperHold, .juniperHeld,
+        .receiving, .manual, .pasted, .done, .handsHold, .handsHeld, .handsLocked,
+        .handsStop, .handsStopped, .login, .ready,
     ]
     var index = 0
     init(_ setup: SetupController) {
@@ -91,15 +89,14 @@ import Synchronization
         let duration: Double =
             switch next {
             case .ready: 2.1
-            case .trySay, .juniperCircled: 1.45
+            case .trySay: 1.45
             case .done, .tryReplay, .drawReplay: 0.65
-            case .drawTracing, .juniperCircle: 0.48
+            case .drawHeld: 0.48
             default: 0.36
             }
         view.clock = now
-        view.trace = next == .drawTracing ? min(40, Int(dt / duration * 40)) : nil
+        view.trace = next == .drawHeld ? min(40, Int(dt / duration * 40)) : nil
         view.stageFixture(next, time: dt)
-        if next == .juniperCircle { view.flow.sectors = Set(0..<min(21, Int(dt / duration * 21))) }
         if previous.index != next.index || next.replay || previous == .bridge {
             if dt < Layout.swap { view.stageFixture(previous, time: 10) }
             view.transition(from: previous, to: next, time: dt)

@@ -1,3 +1,4 @@
+import Recording
 import AppKit
 import Coast
 import Motion
@@ -17,21 +18,20 @@ extension SetupView {
         elapsed = time
         flow = SetupFlow()
         flow.stage = state
+        if state == .tryReplay { flow.transcript = "Can you see my screen?" }
         flow.available = Set(0..<4)
         flow.selected = Array(0..<4)
-        if [.drawTracing, .drawStop, .drawReplay].contains(state) {
-            flow.stage = .drawHeld
-            for i in 0...(trace ?? (state == .drawTracing ? 19 : 40)) {
+        if [.trySay, .handsHeld].contains(state) { flow.keys = [.maskControl, .maskSecondaryFn] }
+        if state == .drawHeld {
+            for i in 0...(trace ?? 40) {
                 let u = Double(i) / 40
-                let v = 1 - u
-                let x = 48 * v * v * v + 432 * u * v * v + 810 * u * u * v + 392 * u * u * u
-                let y = 99 * v * v * v - 219 * u * v * v + 666 * u * u * v + 47 * u * u * u
-                flow.point(.init(x: x / 440, y: y / 148), at: 0)
+                flow.ink.append(.init(x: 255 + 285 * u, y: 304 + 36 * sin(u * 4 * .pi)))
             }
-            flow.stage = state
         }
-        if state == .juniperCircle { flow.sectors = Set(0..<20) }
-
+        if state.chat {
+            flow.preview = Library.paste("Make this button bigger.", folder: URL(filePath: "2026-12-20-0941"))
+            if state == .pasted { flow.draft = flow.preview }
+        }
     }
     static func gallery(_ args: [String]) throws -> Bool {
         if args.contains("--setup-states") {
@@ -74,7 +74,7 @@ extension SetupView {
                     args.firstIndex(of: "--at").flatMap {
                         args.indices.contains($0 + 1) ? Double(args[$0 + 1]) : nil
                     }
-                    ?? ([Stage.trySay, .juniperCircled, .copied, .pasted].contains(state)
+                    ?? ([Stage.trySay, .manual, .pasted].contains(state)
                         ? 0.4 : 10)
                 view.stageFixture(state, time: time)
                 view.showingSkill = state == .agents && args.contains("--skill")

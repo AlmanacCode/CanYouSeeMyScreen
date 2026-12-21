@@ -25,7 +25,7 @@ import Testing
 @Test func permissionCheckpointAndHistory() {
     let all = Set(SetupPermission.allCases)
     #expect(SetupPermission.resume(.reopen, granted: all) == .screen)
-    #expect(SetupPermission.resume(.tryStop, granted: all) == .tryHold)
+    #expect(SetupPermission.resume(.trySay, granted: all) == .tryHold)
     for p in all {
         #expect(SetupPermission.resume(.login, granted: all.subtracting([p])) == p.stage)
     }
@@ -45,9 +45,8 @@ import Testing
     for step in [Stage.tryHold, .drawAsk, .juniperHold, .handsHold] {
         var flow = SetupFlow()
         flow.stage = step
-        flow.shortcut(.down, at: 0)
-        flow.tick(4)
-        flow.awaiting = .tryReplay
+        flow.shortcut(.down)
+        flow.shortcut(.up)
         flow.resetLesson()
         #expect(flow.stage == step)
         #expect(flow.awaiting == nil)

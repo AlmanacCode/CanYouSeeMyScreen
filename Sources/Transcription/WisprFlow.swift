@@ -13,13 +13,52 @@ import AppKit
 
     public static func nextGesture() { FlowPaste.successor() }
 
-    public func onInsertion(_ action: @escaping (Int, String) -> Void) {
-        current?.paste.onAttempt = action
+    // Fn may already have started push-to-talk before Control arrived.
+    // Apple selection must never open a link or start a Wispr session.
+    public static func dismissPushToTalk(firstFn: Date?, log: @escaping (String) -> Void) {
+        guard let firstFn, let helper = NSRunningApplication.runningApplications(
+            withBundleIdentifier: bundle + ".accessibility-mac-app").first else { return }
+        let paste = FlowPaste(pid: helper.processIdentifier, suppress: true)
+        Task {
+            defer { paste.close() }
+            do {
+                repeat {
+                    guard paste.currentGesture else { return }
+                    let prefs = try FlowPreferences.read()
+                    if let active = prefs.activeDictationSession {
+                        guard active.matches(firstFn) else { return }
+                        paste.follow()
+                        if try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
+                            paste.dismiss()
+                            log("dismissed Fn session \(active.uuid)")
+                        }
+                        // Keep the tagged-key guard alive through delivery.
+                        try await Task.sleep(for: .seconds(2))
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(12))
+                } while Date().timeIntervalSince(firstFn) < 0.35
+            } catch { log("could not dismiss Fn session") }
+        }
+    }
+
+    nonisolated static func endsOnRelease(adopted: Bool, slip: Bool) -> Bool {
+        // Only push-to-talk ends with Fn. A link-started session needs a stop.
+        adopted && slip
+    }
+
+    public var helperSeen: Bool { current?.paste.seen == true }
+    public var autoPaste = true
+    public var log: (String) -> Void = { _ in }
+    private var slip = false
+    public func suppressPaste(slip: Bool) {
+        self.slip = slip
+        current?.slip = slip
+        autoPaste = false
+        current?.paste.suppress = true
     }
 
     private let firstFn: Date?
-    var resultDeadline: Duration = .seconds(4)
-    public var attemptedAt: Int? { current?.attemptedAt }
     private var current: FlowTake?
     private var locked = false
 
@@ -34,9 +73,7 @@ import AppKit
         guard prefs.user?.localDataPolicy != "never_store" else { throw FlowFailure.historyUnavailable }
         if let active = prefs.activeDictationSession {
             // An old warm event cannot claim an unrelated later dictation.
-            guard let firstFn,
-                  (0...500).contains(active.startTimestamp - floor(firstFn.timeIntervalSince1970 * 1000))
-            else { throw FlowFailure.busy }
+            guard active.matches(firstFn) else { throw FlowFailure.busy }
         }
         guard let helper = NSRunningApplication.runningApplications(
             withBundleIdentifier: Self.bundle + ".accessibility-mac-app").first else { throw FlowFailure.helperUnavailable }
@@ -60,14 +97,16 @@ import AppKit
 
     public func start() async throws -> any TranscriptionSession {
         let (pid, active) = try check()
-        let paste = FlowPaste(pid: pid)
+        let paste = FlowPaste(pid: pid, suppress: !autoPaste)
         let history = try await Task.detached { try WisprHistory() }.value
         guard paste.currentGesture else { throw FlowFailure.interrupted }
         let take = FlowTake(history: history, paste: paste)
-        try await take.begin(active, firstFn: firstFn)
-        paste.observe()
-        take.resultDeadline = resultDeadline
+        take.slip = slip
+        take.log = log
+        paste.observed = { [log] in log("helper paste seen") }
         current = take
+        try await take.begin(active, firstFn: firstFn)
+        take.reportSession()
         if locked { take.lock() }
         return take
     }
@@ -77,11 +116,14 @@ import AppKit
     nonisolated let updates = AsyncStream<TranscriptUpdate> { $0.finish() }
     private let history: WisprHistory
     let paste: FlowPaste
-    var attemptedAt: Int? { paste.attemptedAt }
-    private var uuid: String? {
-        didSet { if let uuid { paste.follow(uuid) } }
+    var log: (String) -> Void = { _ in }
+    func reportSession() {
+        if let uuid { log("\(adopted ? "adopted" : "started") \(uuid)") }
     }
-    var resultDeadline: Duration = .seconds(4)
+    private var uuid: String? {
+        didSet { if uuid != nil { paste.follow() } }
+    }
+    var slip = false
     private var adopted = false
     private var ended = false
 
@@ -98,7 +140,7 @@ import AppKit
             let app = try await NSWorkspace.shared.open(url, configuration: config)
             guard app.bundleIdentifier == WisprFlow.bundle else { throw FlowFailure.deliveryFailed }
         } catch {
-            NSLog("Wispr link: %@", error.localizedDescription)
+            log("link failed")
             throw FlowFailure.deliveryFailed
         }
     }
@@ -114,9 +156,9 @@ import AppKit
         if let firstFn {
             try await Task {
                 while Date().timeIntervalSince(firstFn) < 0.35 {
+                    guard paste.currentGesture else { throw FlowFailure.interrupted }
                     if let session = try FlowPreferences.read().activeDictationSession {
-                        guard session.startTimestamp >= floor(firstFn.timeIntervalSince1970 * 1000)
-                        else { throw FlowFailure.busy }
+                        guard session.matches(firstFn) else { throw FlowFailure.busy }
                         uuid = session.uuid
                         adopted = true
                         return
@@ -137,9 +179,7 @@ import AppKit
             while .now < deadline {
                 if let session = try FlowPreferences.read().activeDictationSession {
                     if session.startTimestamp < floor(start) {
-                        guard let firstFn,
-                              (0...500).contains(session.startTimestamp - floor(firstFn.timeIntervalSince1970 * 1000))
-                        else { throw FlowFailure.busy }
+                        guard session.matches(firstFn) else { throw FlowFailure.busy }
                         adopted = true
                     }
                     uuid = session.uuid
@@ -159,7 +199,7 @@ import AppKit
                   try prefs.bindings().contains(WisprBinding(keys: [49, 63], action: "popo")) else { return }
             paste.promote()
             adopted = false
-        } catch { NSLog("Could not confirm the active Flow dictation.") }
+        } catch { log("lock unconfirmed") }
     }
 
     func append(_ chunk: AudioChunk) {}
@@ -167,15 +207,23 @@ import AppKit
     func cancel() async {
         guard !ended, let uuid else { return }
         ended = true
-        paste.collectingResult()
         await Task {
-            defer { close() }
+            defer { paste.close() }
             do {
                 let prefs = try FlowPreferences.read()
                 let active = prefs.activeDictationSession
-                guard active == nil || active?.uuid == uuid else { return }
-                let saved = CancelledPaste()
+                guard paste.currentGesture, active == nil || active?.uuid == uuid else { return }
+                paste.suppress = true
+                log("cancel \(uuid) active=\(active != nil)")
+                if WisprFlow.endsOnRelease(adopted: adopted, slip: slip) {
+                    // Fn release already ends push-to-talk. Sending Escape
+                    // here can also dismiss the next quick press.
+                    log("natural Fn release \(uuid)")
+                    try await Task.sleep(for: .seconds(2))
+                    return
+                }
                 if active != nil, try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
+                    log("dismiss Escape \(uuid)")
                     paste.dismiss()
                 }
                 // Release may already have put the take into processing.
@@ -184,70 +232,57 @@ import AppKit
                 var stopped = false
                 while .now < start + .seconds(4) {
                     try await Task.sleep(for: .milliseconds(35))
-                    if let text = try await history.text(for: uuid) {
-                        paste.formatted(text)
-                        try await saved.restore(ifDictation: text, attemptedAt: paste.attemptedAt)
-                        return
-                    }
+                    guard paste.currentGesture else { return }
+                    if try await history.row(for: uuid)?.result != nil { return }
                     let session = try FlowPreferences.read().activeDictationSession
+                    guard paste.currentGesture else { return }
                     if let session, session.uuid != uuid { return }
                     if session == nil && .now > start + .milliseconds(850) { return }
                     if session != nil && !stopped && .now > start + .milliseconds(200) {
+                        log("cancel stop link \(uuid)")
                         try await send("stop")
                         stopped = true
                     }
                 }
-                NSLog("Flow cancellation timed out.")
-            } catch { NSLog("Wispr cancellation: %@", String(describing: error)) }
+                log("cancel timeout")
+            } catch { log("cancel failed") }
         }.value
-    }
-
-    private func close() {
-        paste.stopPosting()
-        guard paste.waiting, let uuid else { return }
-        // Stop polling after the delivery budget. Time is never evidence
-        // that a helper event belongs to this recording.
-        Task { [weak paste] in
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            paste?.close()
-        }
-        guard paste.needsText else { return }
-        // On timeout, keep looking for the owned row. The filter never
-        // treats the time since release as evidence of ownership.
-        Task { [paste, history] in
-            do {
-                while paste.needsText {
-                    if let text = try await history.text(for: uuid) {
-                        paste.formatted(text)
-                        return
-                    }
-                    try await Task.sleep(for: .milliseconds(12))
-                }
-            } catch {
-                paste.close()
-                NSLog("Wispr insertion: %@", error.localizedDescription)
-            }
-        }
     }
 
     func finish() async throws -> Transcript {
         guard !ended, let uuid else { throw FlowFailure.interrupted }
         ended = true
-        paste.collectingResult()
-        return try await Task { try await collect(uuid) }.value
+        defer {
+            Task { [paste] in
+                // The formatted row can precede the helper, including in copy-only mode.
+                try? await Task.sleep(for: .seconds(2))
+                paste.close()
+            }
+        }
+        return try await collect(uuid)
     }
 
     private func collect(_ id: String) async throws -> Transcript {
-        defer { close() }
         let active = try FlowPreferences.read().activeDictationSession
-        paste.refresh(active?.uuid)
         guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
+        log(active == nil ? "session released" : "request stop")
         if active != nil { try await send("stop") }
-        let deadline = ContinuousClock.now + resultDeadline
+        var deadline = ContinuousClock.now + .seconds(2)
+        var lastStatus: String?
         while .now < deadline {
-            if let text = try await history.text(for: id) {
-                paste.formatted(text)
-                return Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
+            if paste.seen {
+                // The helper has already delivered words. Bound how long a
+                // lagging History commit can hold up the recording line.
+                deadline = min(deadline, .now + .milliseconds(100))
+            }
+            if let row = try await history.row(for: id) {
+                if row.status != lastStatus {
+                    lastStatus = row.status
+                    log("row \(row.status)")
+                }
+                if let text = row.result {
+                    return Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
+                }
             }
             try await Task.sleep(for: .milliseconds(8))
         }

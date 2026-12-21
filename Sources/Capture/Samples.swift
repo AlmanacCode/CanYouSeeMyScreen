@@ -1,3 +1,4 @@
+import os
 import AVFoundation
 import ScreenCaptureKit
 
@@ -75,7 +76,7 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
         let id = ObjectIdentifier(stream)
         queue.async {
             guard id == self.selected else { return }
-            NSLog("Display stream: %@", error.localizedDescription)
+            Logger(subsystem: "dev.almanac.cysms", category: "take").error("Display stream code=\((error as NSError).code, privacy: .public)")
             self.failed?(CaptureError.streamStopped)
             self.failed = nil
         }

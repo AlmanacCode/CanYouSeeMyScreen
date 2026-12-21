@@ -64,10 +64,7 @@ enum Permissions {
                 do {
                     let recovered = try await Library.recover()
                     if !recovered.isEmpty {
-                        let alert = NSAlert()
-                        alert.messageText = "Recovered interrupted recordings"
-                        alert.informativeText = "Saved \(recovered.count) in your recordings folder."
-                        alert.runModal()
+                        coordinator.recovered(recovered.count)
                     }
                 } catch { coordinator.show(error) }
             }
@@ -108,7 +105,20 @@ enum Permissions {
         }
     }
 
+    /// The notification also fires when nothing about the displays changed, such as a window opening.
+    private var displays = Delegate.arrangement()
+
+    private static func arrangement() -> [CGDirectDisplayID: [CGFloat]] {
+        Dictionary(uniqueKeysWithValues: NSScreen.screens.map { screen in
+            (screen.id, [screen.frame.minX, screen.frame.minY, screen.frame.width, screen.frame.height,
+                         screen.backingScaleFactor])
+        })
+    }
+
     @objc private func displaysChanged() {
+        let current = Delegate.arrangement()
+        guard current != displays else { return }
+        displays = current
         coordinator.shortcut.interrupt("The display setup changed.")
         coordinator.indicator.mount()
         installed = false

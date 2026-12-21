@@ -2,6 +2,14 @@ import AppKit
 import Coast
 
 extension SetupView {
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        stage.acceptsPaste ? .textArea : super.accessibilityRole()
+    }
+
+    override func accessibilityValue() -> Any? {
+        stage.acceptsPaste ? flow.draft : super.accessibilityValue()
+    }
+
     func spokenText(
         _ text: String, _ style: TypeStyle, _ x: CGFloat, _ y: CGFloat, _ color: NSColor = .white,
         left: Bool = false
@@ -15,7 +23,7 @@ extension SetupView {
         case .forward: return "Next"
         case .close: return "Close"
         case .minimize: return "Minimize"
-        case .advance: return stage == .copied ? "Paste" : stage == .pasted ? "Send" : primary
+        case .advance: return stage == .pasted ? "Send" : primary
         case .skip: return "Not now"
         case .skill: return showingSkill ? "Back" : "See the skill"
         case .voice(let flow):
@@ -30,7 +38,6 @@ extension SetupView {
     func updateAccess() {
         if stage == .welcome { instructions.append("Everything stays on this Mac.") }
         if stage == .trySay { instructions.insert("Say Can you see my screen?", at: 0) }
-        if stage == .juniperCircled { instructions.append("Say Make this button bigger") }
         if stage == .agents && !showingSkill {
             instructions.append(
                 "Install the command and skill so your agents can watch the recordings you paste.")
@@ -40,8 +47,7 @@ extension SetupView {
             instructions.insert("fn and control", at: 2)
         }
         if stage == .handsHold || stage == .handsHeld { instructions.append("space") }
-        if stage == .copied { instructions.insert("command V", at: instructions.count - 1) }
-        if stage == .pasted { instructions.insert("return", at: instructions.count - 1) }
+        if stage == .pasted { instructions.insert("return", at: 1) }
         if let notice { instructions.append(notice) }
         let summary = instructions.joined(separator: " ")
         if accessibilityLabel() != summary {

@@ -186,17 +186,17 @@ final class Movie {
 extension CaptureError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .streamStopped: "Screen sharing stopped unexpectedly."
-        case .busy: "The last screen capture is still closing. If this continues, reopen the app."
-        case .notRecording, .empty: "No video frames were recorded."
+        case .streamStopped: "Screen sharing stopped — check Screen Recording access."
+        case .busy: "Wait for the previous recording to finish."
+        case .notRecording, .empty: "No video was recorded — check Screen Recording access."
         case .screenPermission: "Allow screen recording in System Settings."
         case .microphonePermission: "Check microphone access in System Settings."
-        case .displayMissing: "The display disconnected."
-        case .captureTimeout("finish movie"): "The video took too long to save. Reopen the app to recover it."
-        case .captureTimeout: "Screen capture took too long to respond."
-        case .writerFailed: "The video stopped saving. Check available disk space."
+        case .displayMissing: "Reconnect the display to record it."
+        case .captureTimeout("finish movie"): "Reopen the app to recover the unfinished video."
+        case .captureTimeout: "Screen capture stalled — reopen the app."
+        case .writerFailed: "Saving stopped — check available disk space."
         case .cannotAddInput, .unsupportedSettings: "Check the selected microphone and video settings."
-        case .cannotReadAudio: "The microphone stopped sending usable audio."
+        case .cannotReadAudio: "Audio stopped — check the microphone connection."
         }
     }
 }

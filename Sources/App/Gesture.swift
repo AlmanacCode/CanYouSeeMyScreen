@@ -1,3 +1,5 @@
+import os
+import Transcription
 import AVFoundation
 import Shortcut
 
@@ -52,8 +54,9 @@ enum TakeEnding {
     case save, cancel, tooShort
 
     init(duration: Double, locked: Bool, cancelled: Bool) {
-        if !locked && duration < Self.minimumHold { self = .tooShort }
-        else { self = cancelled ? .cancel : .save }
+        if cancelled { self = .cancel }
+        else if !locked && duration < Self.minimumHold { self = .tooShort }
+        else { self = .save }
     }
 }
 
@@ -116,7 +119,7 @@ enum TakeEnding {
         self = .sealing
         if cancel {
             do { _ = try await stop(true) }
-            catch { NSLog("Cancelled capture shutdown: %@", error.localizedDescription) }
+            catch { Logger(subsystem: "dev.almanac.cysms", category: "take").error("Cancelled capture shutdown code=\((error as NSError).code, privacy: .public)") }
             try discard()
             self = .discarded
             return nil
@@ -126,5 +129,33 @@ enum TakeEnding {
         let folder = try await publish(result)
         self = .published(folder)
         return folder
+    }
+}
+
+enum TakeFailure: LocalizedError, Equatable {
+    case changed, write, closing, access, recovery, busy, saving
+    case capture(String)
+
+    case noAudio, permission, unavailable, recognition
+    case wispr(FlowFailure)
+
+    var errorDescription: String? { message(usedApple: false) }
+
+    func message(usedApple: Bool) -> String {
+        switch self {
+        case .changed: return "Clipboard changed — copy this take from Recordings."
+        case .write: return "Copy failed — copy this take from Recordings."
+        case .closing: return "The app is closing — reopen it to record."
+        case .access: return "Check recording permissions in System Settings."
+        case .recovery: return "Reopen the app to recover the unfinished recording."
+        case .busy: return "Wait for the previous recording to finish."
+        case .saving: return "Check free space in your recordings folder."
+        case .capture(let reason): return reason
+        case .noAudio: return "No audio was recorded — check your microphone."
+        case .permission: return "Allow Speech Recognition in System Settings."
+        case .unavailable: return "Apple dictation is unavailable — check your language settings."
+        case .recognition: return "Apple couldn’t transcribe — check Speech Recognition settings."
+        case .wispr(let failure): return failure.guidance(usedApple: usedApple)
+        }
     }
 }

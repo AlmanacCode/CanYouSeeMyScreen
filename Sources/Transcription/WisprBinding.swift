@@ -1,3 +1,4 @@
+import os
 import Foundation
 
 public struct WisprBinding: Sendable, Equatable {
@@ -29,7 +30,7 @@ extension FlowPreferences {
             let parts = raw.split(separator: "+", omittingEmptySubsequences: false)
             let keys = Set(parts.compactMap { UInt16($0) })
             guard !keys.isEmpty, keys.count == parts.count, let action = shortcuts[raw] else {
-                NSLog("Skipped a malformed Wispr Flow shortcut.")
+                Logger(subsystem: "dev.almanac.cysms", category: "wispr").error("Skipped a malformed Wispr Flow shortcut.")
                 return nil
             }
             let active = action != "lens" || user?.commandModeEnabled != false

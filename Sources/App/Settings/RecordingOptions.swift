@@ -56,7 +56,7 @@ extension Desk {
         group(340, 122, 401)
         Canvas.label("Resolution", 272, 370)
         Canvas.label("Frame rate", 272, 432)
-        segment(["720p", "1080p"], owner.fixture || owner.prefs.height == 1080 ? 1 : 0, 688, 354, 128) {
+        segment(["720p", "1080p"], owner.prefs.height == 1080 ? 1 : 0, 688, 354, 128) {
             [unowned self] i in
             owner.prefs.height = [720, 1080][i]
             owner.applyCapture()

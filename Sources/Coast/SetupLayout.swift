@@ -15,8 +15,8 @@ public enum Layout {
         review = TypeStyle(29.7, 670, -0.83)
     public static let label = TypeStyle(14.7, 620), message = TypeStyle(15.63),
         path = TypeStyle(13.6, 400, 0.07), time = TypeStyle(12.5)
-    public static let duration = 0.15, swap = 0.16, keys = 0.13, cue = 0.19, arrive = 0.35,
-        grow = 0.44, next = 0.48, blink = 1.1, word = 0.28
+    public static let duration = 0.15, swap = 0.16, arrive = 0.35,
+        grow = 0.44, next = 0.48, word = 0.28
     public static let agents = [
         "Codex", "Claude Code", "Cursor", "Gemini CLI", "GitHub Copilot", "OpenCode", "Amp",
         "Windsurf",
@@ -28,8 +28,6 @@ public enum Layout {
     }
     public static let wispr = CGRect(x: 204.6, y: 198.65, width: 390.7, height: 61.9),
         apple = CGRect(x: 204.6, y: 268.45, width: 390.7, height: 61.9)
-    public static let example =
-        "Make this button bigger.\nHere's my screen recording:\n~/Movies/CanYouSeeMyScreen/2026-12-20-0941/"
     public static func curve(_ t: Double, growing: Bool = false) -> Double {
         growing ? timing(t, 0.2, 0.82, 0.28, 1.12) : timing(t, 0.18, 0.8, 0.23, 1)
     }
@@ -102,44 +100,25 @@ extension Canvas {
             box(r, 15.6, Paint.guide, Paint.action)
         }
     }
-    public static func trace(_ strokes: [[CGPoint]], paint: Paint) {
-        group {
-            context.clip(to: Layout.pad)
-            let line = NSBezierPath()
-            line.lineWidth = 5.35
-            line.lineCapStyle = .round
-            line.lineJoinStyle = .round
-            for stroke in strokes {
-                for (i, p) in stroke.enumerated() {
-                    let q = CGPoint(
-                        x: Layout.pad.minX + p.x * Layout.pad.width,
-                        y: Layout.pad.minY + p.y * Layout.pad.height)
-                    if i == 0 { line.move(to: q) } else { line.line(to: q) }
-                }
-            }
-            paint.stroke.setStroke()
-            line.stroke()
-        }
+    public static func trace(_ points: [CGPoint], paint: Paint) {
+        guard let start = points.first else { return }
+        let line = NSBezierPath()
+        line.lineWidth = 5.35
+        line.lineCapStyle = .round
+        line.lineJoinStyle = .round
+        line.move(to: start)
+        for point in points.dropFirst() { line.line(to: point) }
+        paint.stroke.setStroke()
+        line.stroke()
     }
-    public static func ring(_ sectors: Set<Int>, paint: Paint, time: Double, reduced: Bool) {
-        let r = Layout.lasso
-        func point(_ i: Double) -> CGPoint {
-            let a = i * Double.pi / 12
-            return .init(x: r.midX + cos(a) * r.width * 0.45, y: r.midY + sin(a) * r.height * 0.417)
-        }
-        for i in 0..<24 {
-            let path = NSBezierPath()
-            path.lineCapStyle = .round
-            path.move(to: point(Double(i)))
-            path.line(to: point(Double(i) + 0.72))
-            path.lineWidth = sectors.contains(i) ? 3.6 : 2.2
-            paint.drawing.withAlphaComponent(sectors.contains(i) ? 1 : 0.66).setStroke()
-            path.stroke()
-        }
-        if sectors.isEmpty && !reduced {
-            let p = point(time * 10)
-            box(.init(x: p.x - 4, y: p.y - 4, width: 8, height: 8), 4, paint.drawing)
-        }
+
+    public static func ring(_ paint: Paint) {
+        let path = NSBezierPath(ovalIn: Layout.lasso.insetBy(dx: 6, dy: 6))
+        path.lineWidth = 2.2
+        path.lineCapStyle = .round
+        path.setLineDash([5, 6], count: 2, phase: 0)
+        paint.drawing.withAlphaComponent(0.8).setStroke()
+        path.stroke()
     }
 }
 
@@ -211,24 +190,17 @@ extension Layout {
     public static let drawCard = CGRect(x: 134.3, y: 84.1, width: 531.3, height: 322)
     public static let deckY = 112.4, lessonDeckY = 227.7, keyboardInset = 1.3
     public static let key = 47.5, handsKey = 53.0, recallKey = 78.7
-    public static let command = CGRect(x: 329.7, y: 60.9, width: 63, height: key)
-    public static let v = CGRect(x: 397.2, y: 60.9, width: key, height: key)
     public static let enter = CGRect(x: 345.7, y: 60.9, width: 88.8, height: key)
     public static let space = CGRect(x: 431.7, y: 242.1, width: 171.2, height: handsKey)
-    public static let keyTarget = CGRect(x: 270, y: 55, width: 260, height: 60)
     public static let chatLogo = CGRect(x: 206.1, y: 356.9, width: 21.7, height: 21.7)
-    public static let chatRadius = 12.5, emptyHeight = 34.1, chatLine = 19.38
+    public static let chatRadius = 12.5, chatLine = 19.38
     public static let reviewLine = TypeStyle(17.7, 550, -0.4)
     public static let reviewInset = 15.0, reviewButtonHeight = 41.4
-    public static let lamp = 1.9, skySettle = 0.95, guideDelay = 0.12, guideFade = 0.37,
-        cueLift = 9.0, chatLift = 130.0
+    public static let lamp = 1.9, skySettle = 0.95, chatLift = 24.0
     public static func player(drawing: Bool) -> CGRect {
         .init(x: 210.9, y: drawing ? 103.3 : 88.3, width: 378.2, height: drawing ? 277.5 : 312.6)
     }
-    public static func composer(empty: Bool, reply: Bool) -> CGRect {
-        .init(x: 191.8, y: 346.5, width: 416.3, height: empty ? 82.8 : reply ? 71.7 : 121.5)
-    }
-    public static func caret(empty: Bool) -> CGRect {
-        .init(x: empty ? 216 : 553, y: empty ? 393 : 431, width: 1.5, height: 18)
+    public static func composer(reply: Bool) -> CGRect {
+        .init(x: 191.8, y: 346.5, width: 416.3, height: reply ? 71.7 : 121.5)
     }
 }

@@ -1,6 +1,9 @@
 import AppKit
 import Coast
 import Motion
+import os
+
+private let inkLog = Logger(subsystem: "dev.almanac.cysms", category: "ink")
 
 extension NSScreen {
     var id: CGDirectDisplayID {
@@ -19,7 +22,6 @@ extension NSScreen {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var mode = Mode.idle
     private var began = 0.0
-    private var latest: CGPoint?
     var level = 0.0
     var stopRegion: CGRect? { current.pill.stopRegion }
     var display: UInt32 { current.screen.id }
@@ -74,14 +76,16 @@ extension NSScreen {
     }
     @objc private func stop() { onStop?() }
 
-    func follow() {
-        let id = NSScreen.pointer.id
+    func follow(location: CGPoint? = nil) {
+        let id = location.flatMap { point in
+            surfaces.first { CGDisplayBounds($0.screen.id).contains(point) }?.screen.id
+        } ?? NSScreen.pointer.id
         guard let next = surfaces.first(where: { $0.screen.id == id }), current !== next else { return }
+        inkLog.notice("display \(id, privacy: .public)")
         let old = current
         old?.panel.orderOut(nil)
         old?.edge.isHidden = true
         old?.clearInk()
-        latest = nil
         link?.invalidate()
         link = nil
         current = next
@@ -102,8 +106,8 @@ extension NSScreen {
         onDisplay?(id)
     }
 
-    func show(_ next: Mode, notice: String? = nil, savedOnly: Bool = false) {
-        current.pill.savedOnly = savedOnly
+    func show(_ next: Mode, notice: String? = nil, delivery: Pill.Delivery = .copied) {
+        current.pill.delivery = delivery
         current.pill.notice = notice
         if next == .recording { began = CACurrentMediaTime(); level = 0 }
         mode = next
@@ -117,14 +121,14 @@ extension NSScreen {
         current.edge.isHidden = next != .recording
         updateMenu()
         onMode?(next)
-        if next != .recording { latest = nil; current.trail.lift() }
+        if next != .recording { current.trail.lift() }
         if next == .idle { current.clearInk() }
         animate()
     }
 
     func draw(_ point: CGPoint, begins: Bool) {
         if begins { current.trail.lift() }
-        latest = point
+        current.trail.append(CACurrentMediaTime(), current.ink.convertPoint(fromScreen: point))
     }
 
     private func animate() {
@@ -141,11 +145,11 @@ extension NSScreen {
             let t = now - began
             level = 0.55 + 0.4 * sin(10 * t)
             let frame = current.screen.frame
-            latest = CGPoint(x: frame.midX + frame.width * 0.1 * cos(5 * t),
-                             y: frame.midY + frame.height * 0.1 * sin(5 * t))
+            draw(CGPoint(x: frame.midX + frame.width * 0.1 * cos(5 * t),
+                         y: frame.midY + frame.height * 0.1 * sin(5 * t)), begins: false)
         }
         current.pill.tick(now)
-        if latest != nil || current.hasInk { current.draw(now, latest); latest = nil }
+        if current.hasInk { current.trail.draw(now) }
         CATransaction.commit()
         if !current.pill.moving && !current.hasInk && mode != .recording && mode != .locked {
             link?.invalidate()

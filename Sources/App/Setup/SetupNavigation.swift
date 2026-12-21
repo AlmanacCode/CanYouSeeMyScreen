@@ -52,7 +52,7 @@ extension SetupController {
             return
         }
         guard !recording, view.flow.awaiting == nil else {
-            view.notice = recording ? "Let go to stop recording." : "Finishing recording…"
+            view.notice = recording ? view.stopCue : "Finishing recording…"
             view.needsDisplay = true
             return
         }
@@ -69,7 +69,7 @@ extension SetupController {
             if from == .login && prior.lesson { resumeLessons(at: prior) }
         } else if stage == .login {
             handle(.skip, 0)
-        } else if stage.waiting {
+        } else if stage.waiting || stage == .manual {
             move(Stage.steps[stage.index + 1][0])
         } else if stage != .ready {
             handle(.advance, 0)

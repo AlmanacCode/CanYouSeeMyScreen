@@ -34,7 +34,9 @@ extension Recording {
             phrase.append(text)
             if i + 1 == words.count || words[i + 1].start - word.end > 0.25 ||
                 text.last.map({ ".?!。？！".contains($0) }) == true {
-                result.append(Moment(time: start, label: "speech · " + phrase.joined(separator: " ")))
+                let estimated = words[(i + 1 - phrase.count)...i].contains { $0.interpolated == true }
+                let label = estimated ? "speech (estimated) · " : "speech · "
+                result.append(Moment(time: start, label: label + phrase.joined(separator: " ")))
                 phrase.removeAll(keepingCapacity: true)
             }
         }

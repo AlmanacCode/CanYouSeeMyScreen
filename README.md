@@ -24,7 +24,7 @@ The app requests four macOS permissions:
 ## How to use it
 
 1. **Hold** `fn + control` to start recording the display under your pointer and your voice (you can change the shortcut in Settings).
-2. **Draw** by dragging while holding to circle or highlight what you are talking about; strokes are recorded into the video.
+2. **Draw** by moving the pointer while holding the keys, to circle or underline what you are talking about. No click is needed, and the line is recorded into the video.
 3. **Press Space** while holding to lock hands-free recording. Press `fn + control` again (or click stop in the notch indicator) to finish.
 4. **Let go** of the shortcut to stop a held recording. Pressing any other key while holding cancels the take without saving.
 5. **Paste** (`Command + V`) into your coding agent. The clipboard contains:

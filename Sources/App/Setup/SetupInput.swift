@@ -38,14 +38,27 @@ extension SetupView {
             action?(key == "m" ? .minimize : .close, 0)
             return true
         }
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "v",
-            stage == .copied
+        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "v" || event.keyCode == 9,
+            stage.acceptsPaste || flow.awaiting != nil
         {
-            action?(.advance, 0)
+            guard !event.isARepeat else { return true }
+            receivePaste(NSPasteboard.general.string(forType: .string) ?? "")
             return true
         }
         return super.performKeyEquivalent(with: event)
     }
+    func receivePaste(_ text: String) {
+        setupLog.notice("paste received characters=\(text.count, privacy: .public)")
+        let before = stage
+        if !text.isEmpty {
+            firstNewLine = stage == .manual ? 0 : flow.draft.split(whereSeparator: \.isNewline).count
+            insertedAt = elapsed
+            flow.paste(text)
+        }
+        logStep(before, stage, "event paste")
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         if showingSkill && [53, 36, 76].contains(event.keyCode) {
             action?(.skill, 0)
@@ -66,7 +79,11 @@ extension SetupView {
         case 123, 124:
             action?(event.keyCode == 123 ? .back : .forward, 0)
         case 36, 76, 49:
-            if stage == .copied { return }
+            if stage == .manual || stage == .receiving { return }
+            if stage == .pasted && focus == nil {
+                if event.keyCode != 49 { action?(.advance, 0) }
+                return
+            }
             if let focus {
                 if focus == .seek {
                     action?(.seek, min(1, playerPosition + 0.05))

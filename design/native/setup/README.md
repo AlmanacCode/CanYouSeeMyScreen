@@ -1,4 +1,27 @@
-# Setup review
+# Setup lessons
+
+Read each sheet from left to right. Swift is the reference for these lessons.
+
+1. [Hold, either key first, speak and replay](lessons-1.jpg)
+2. [Draw off the guide, replay and start the practice request](lessons-2.jpg)
+3. [Receive words and recording, send, or paste manually](lessons-3.jpg)
+4. [Record hands-free and finish setup](lessons-4.jpg)
+5. [Short, cancelled and failed takes, plus copy-only mode](lessons-5.jpg)
+
+The replay fixtures use synthesized speech for the first take and silence for drawing.
+The last two frames on sheet 3 show alternative outcomes. Nothing goes to an agent.
+Regenerate from the repository root with Swift, ffmpeg, Pillow and NumPy.
+
+```sh
+swift build
+python3 design/native/setup/takes.py
+python3 design/native/sheets.py --lessons
+```
+
+## Historical prototype comparisons and timing
+
+The evidence below predates the current lessons.
+
 
 Chrome is on the left. Swift is on the right. The inputs are the frozen
 round 8 design and the AppKit gallery at 800 × 484 points. The gallery needs
