@@ -52,6 +52,9 @@ actor Archive {
         guard let folderID = try url.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier else {
             throw Failure.unsafe
         }
+        try Library.migrate(url)
+        guard try url.appending(path: RecordingFile.data.rawValue)
+            .resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { throw Failure.unsafe }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         func load<T: Decodable>(_ name: String) throws -> T {
@@ -82,12 +85,26 @@ actor Archive {
             }
             if values.isDirectory == true {
                 let directory = RecordingFile(rawValue: file.lastPathComponent)
-                guard directory == .frames || directory == .cache else { throw Failure.unsafe }
+                guard directory == .frames || directory == .data else { throw Failure.unsafe }
                 let children = try FileManager.default.contentsOfDirectory(
                     at: file, includingPropertiesForKeys: Array(keys))
                 return try children.reduce(sum) { total, child in
                     let entry = try child.resourceValues(forKeys: keys)
-                    guard entry.isSymbolicLink == false, entry.isDirectory == false else { throw Failure.unsafe }
+                    guard entry.isSymbolicLink == false else { throw Failure.unsafe }
+                    if directory == .data {
+                        guard let kind = RecordingFile(rawValue: "data/" + child.lastPathComponent) else {
+                            throw Failure.unsafe
+                        }
+                        if kind == .cache, entry.isDirectory == true {
+                            let cached = try FileManager.default.contentsOfDirectory(at: child, includingPropertiesForKeys: Array(keys))
+                            return try cached.reduce(total) { sum, item in
+                                let value = try item.resourceValues(forKeys: keys)
+                                guard value.isSymbolicLink == false, value.isDirectory == false else { throw Failure.unsafe }
+                                return sum + (value.fileSize ?? 0)
+                            }
+                        }
+                    }
+                    guard entry.isDirectory == false else { throw Failure.unsafe }
                     return total + (entry.fileSize ?? 0)
                 }
             }

@@ -8,11 +8,9 @@ public enum MediaError: String, Error {
     case write = "Check free space and folder permissions before saving media."
     case target = "Choose a time inside the recording or an event from the timeline."
     case crop = "Choose a box inside the video in native pixels."
-    case pointer = "Choose a time with a pointer or omit --focus."
+    case pointer = "Choose a time with a pointer or omit pointer."
     case audio = "Choose a recording with an audio track."
     case range = "Choose a start and a later end inside the recording."
-    case peaks = "Choose between one and five motion changes."
-    case layout = "Choose between one and sixteen panels."
 }
 
 func clock(_ seconds: Double) -> CMTime {
@@ -62,23 +60,8 @@ public struct Inspection: Sendable {
         }
     }
 
-    /// Probe the movie independently of the sidecars, including a real decode.
-    public static func movieReady(in folder: URL) async -> Bool {
-        let movie = folder.appending(path: RecordingFile.movie.rawValue)
-        let asset = AVURLAsset(url: movie)
-        do {
-            guard try await asset.load(.isPlayable),
-                  try await asset.load(.duration).seconds > 0 else { return false }
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.maximumSize = CGSize(width: 64, height: 64)
-            _ = try await generator.image(at: .zero)
-            return true
-        } catch { return false }
-    }
-
-    public func show() throws -> String {
-        do { return try String(contentsOf: folder.appending(path: RecordingFile.readme.rawValue), encoding: .utf8) }
-        catch CocoaError.fileReadNoSuchFile { return take.readme().replacingOccurrences(of: "· indexing", with: "· no index") }
+    public static func show(_ folder: URL) throws -> String {
+        try String(contentsOf: folder.appending(path: RecordingFile.readme.rawValue), encoding: .utf8)
     }
 
     func directory(_ name: RecordingFile) throws {
@@ -117,19 +100,38 @@ public struct Inspection: Sendable {
                       width: width, height: height)
     }
 
-    func render(_ generator: AVAssetImageGenerator, at time: Double, point: Point? = nil,
-                box: CGRect? = nil, clean: Bool = false, native: Bool = false) async throws -> CGImage {
+    private static func captionSize(_ width: Int) -> CGFloat { max(22, CGFloat(width) / 48) }
+
+    func render(_ generator: AVAssetImageGenerator, at time: Double, number: Int, caption: String,
+                point: Point? = nil, box: CGRect? = nil, plain: Bool = false) async throws -> CGImage {
         let frame = try await generator.image(at: clock(time)).image
         let bounds = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
         let rect = box ?? bounds
         guard bounds.contains(rect), !rect.isEmpty, let image = frame.cropping(to: rect) else { throw MediaError.crop }
-        let marker = clean ? nil : (point ?? pointer(time))?.location(in: bounds.size)
-        let ratio = native || box != nil ? 1 : min(1, 1920 / max(rect.width, rect.height))
-        if ratio == 1 && marker == nil { return image }
-        let context = try canvas(max(1, Int((rect.width * ratio).rounded())), max(1, Int((rect.height * ratio).rounded())))
-        context.scaleBy(x: CGFloat(context.width) / rect.width, y: CGFloat(context.height) / rect.height)
-        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
-        if let marker, rect.contains(marker) {
+        if plain { return image }
+
+        let width = max(image.width, 640)
+        let font = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, Self.captionSize(width), nil)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
+        ]
+        let label = "#\(number)  ·  \(seconds(time))s   " + caption
+        let setter = CTFramesetterCreateWithAttributedString(NSAttributedString(string: label, attributes: attributes))
+        let limit = CGSize(width: width - 32, height: 10000)
+        let range = CFRange(location: 0, length: 0)
+        let fit = CTFramesetterSuggestFrameSizeWithConstraints(setter, range, nil, limit, nil)
+        let strip = Int(ceil(fit.height)) + 30
+        let context = try canvas(width, image.height + strip)
+        context.setFillColor(gray: 0.08, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: context.height))
+        let text = CGRect(x: 16, y: 12, width: width - 32, height: strip - 24)
+        CTFrameDraw(CTFramesetterCreateFrame(setter, range, CGPath(rect: text, transform: nil), nil), context)
+        context.translateBy(x: 0, y: CGFloat(strip))
+        let picture = CGRect(origin: .zero, size: rect.size)
+        context.clip(to: picture)
+        context.draw(image, in: picture)
+        if let marker = (point ?? pointer(time))?.location(in: bounds.size), rect.contains(marker) {
             let ring = CGRect(x: marker.x - rect.minX - 16, y: rect.maxY - marker.y - 16, width: 32, height: 32)
             context.setStrokeColor(gray: 0, alpha: 1)
             context.setLineWidth(5)
@@ -142,33 +144,28 @@ public struct Inspection: Sendable {
         return result
     }
 
-    private func resolve(_ target: String, rows: [Moment]) throws -> Double {
-        if let row = rows.first(where: { !$0.id.isEmpty && $0.id == target }) {
-            return min(max(0, duration - 0.001), row.time + row.offset)
-        }
-        guard let t = Double(target), t >= 0, t <= duration else { throw MediaError.target }
-        return min(t, max(0, duration - 0.001))
-    }
-
-    public func frames(_ targets: [String], box: CGRect?, focus: Bool, clean: Bool, compare: Bool) async throws -> [URL] {
-        guard !targets.isEmpty, !compare || targets.count >= 2 else { throw MediaError.target }
-        if let box, box.isEmpty || !CGRect(origin: .zero, size: size).contains(box) { throw MediaError.crop }
-        let rows = take.timeline
-        let times = try targets.map { try resolve($0, rows: rows) }
-        let points = zip(targets, times).map { target, time in
-            rows.first(where: { $0.id == target })?.point ?? pointer(time)
-        }
-        let common = focus && compare ? try self.focus(at: points.last ?? nil) : box
-        if compare {
-            return [try await sheet(times, columns: 1, box: common, clean: clean, points: points)]
-        }
+    public func frames(_ times: [Double], box: CGRect? = nil, focus: Bool = false, plain: Bool = false) async throws -> [URL] {
+        let state = try IndexState.read(folder)
+        let brief = Brief(take)
         let generator = generator()
         var urls = [URL]()
-        for (i, t) in times.enumerated() {
-            let rect = focus ? try self.focus(at: points[i]) : box
-            let url = try cache("frame \(targets[i]) \(t) \(String(describing: rect)) \(clean)")
+        for time in times {
+            guard time >= 0, time <= duration else { throw MediaError.target }
+            let t = min(time, max(0, duration - 0.001))
+            guard let i = state.rows.indices.min(by: { abs(state.rows[$0].time - t) < abs(state.rows[$1].time - t) })
+            else { throw MediaError.target }
+            let row = state.rows[i]
+            let exact = row.hasFrame && abs(t - row.time) < 0.0005
+            if exact && !focus && box == nil && !plain {
+                urls.append(folder.appending(path: row.path))
+                continue
+            }
+            let point = exact ? row.point ?? pointer(t) : pointer(t)
+            let rect = focus ? try self.focus(at: point) : box
+            let url = try cache("caption \(state.source.base64EncodedString()) \(t) \(String(describing: rect)) \(plain)")
             if !FileManager.default.fileExists(atPath: url.path) {
-                let image = try await render(generator, at: t, point: points[i], box: rect, clean: clean)
+                let image = try await render(generator, at: t, number: i + 1, caption: brief.caption(at: t),
+                                             point: point, box: rect, plain: plain)
                 try savePNG(image, to: url)
             }
             urls.append(url)
@@ -176,76 +173,35 @@ public struct Inspection: Sendable {
         return urls
     }
 
-    private func sheet(_ times: [Double], columns: Int, box: CGRect? = nil, clean: Bool = false,
-                       points: [Point?] = [], destination: URL? = nil) async throws -> URL {
-        guard (1...16).contains(times.count), (1...times.count).contains(columns) else { throw MediaError.layout }
-        let url = try destination ?? cache("sheet \(times) \(columns) \(String(describing: box)) \(clean) \(points)")
-        if FileManager.default.fileExists(atPath: url.path) { return url }
-        let rows = (times.count + columns - 1) / columns
-        let source = box?.size ?? size
-        let ratio = min(1, CGFloat(1920 / columns) / source.width, CGFloat(1920 / rows - 22) / source.height)
-        let w = max(1, Int(source.width * ratio))
-        let h = max(1, Int(source.height * ratio))
-        let context = try canvas(w * columns, (h + 22) * rows)
-        let generator = generator()
-        let attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Menlo" as CFString, 13, nil),
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
-        ]
-        for (i, time) in times.enumerated() {
-            let image = try await render(generator, at: time, point: points.isEmpty ? nil : points[i],
-                                         box: box, clean: clean, native: true)
-            let x = i % columns * w
-            let y = (rows - 1 - i / columns) * (h + 22)
-            context.draw(image, in: CGRect(x: x, y: y + 22, width: w, height: h))
-            context.textPosition = CGPoint(x: x + 4, y: y + 5)
-            let label = NSAttributedString(string: seconds(time) + "s", attributes: attributes)
-            CTLineDraw(CTLineCreateWithAttributedString(label), context)
-        }
-        guard let result = context.makeImage() else { throw MediaError.write }
-        try savePNG(result, to: url)
-        return url
+    public func moment(_ number: Int) throws -> Double {
+        let rows = try IndexState.read(folder).rows
+        guard number > 0, number <= rows.count else { throw MediaError.target }
+        return min(rows[number - 1].time, duration)
     }
 
-    public func grid(_ range: ClosedRange<Double>, columns: Int, rows: Int) async throws -> URL {
-        guard (1...16).contains(rows), (1...16).contains(columns), rows * columns <= 16 else { throw MediaError.layout }
-        let step = (range.upperBound - range.lowerBound) / Double(max(1, rows * columns - 1))
-        let times = (0..<(rows * columns)).map { min(max(0, duration - 0.001), range.lowerBound + step * Double($0)) }
-        return try await sheet(times, columns: columns)
+    public func matches(_ phrase: String) -> [Double] {
+        func tokens(_ string: String) -> [String] {
+            string.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        }
+        let needle = tokens(phrase)
+        let words = Brief(take).words.flatMap { word in tokens(word.text).map { ($0, word.start) } }
+        guard !needle.isEmpty, needle.count <= words.count else { return [] }
+        return (0...(words.count - needle.count)).compactMap { start in
+            needle.indices.allSatisfy { words[start + $0].0 == needle[$0] } ? words[start].1 : nil
+        }
     }
 
-    public func motion(_ range: ClosedRange<Double>, top: Int, strip: Bool) async throws -> String {
-        guard (1...5).contains(top) else { throw MediaError.peaks }
-        let cached = try cache("motion \(range) \(top)")
-        if strip && FileManager.default.fileExists(atPath: cached.path) { return cached.path }
-        let peaks = try await Change.scan(movie, range: range, limit: top)
-        if !strip {
-            return peaks.isEmpty ? "No large changes detected." : peaks.map {
-                seconds($0.time) + "s · " + $0.moment.label
-            }.joined(separator: "\n")
-        }
-        var times = [Double]()
-        for peak in peaks {
-            let t = peak.time
-            times += [t - 0.08, t + peak.moment.offset, (peak.reverted ?? t) + 0.2]
-        }
-        if times.isEmpty { times = [range.lowerBound, (range.lowerBound + range.upperBound) / 2, range.upperBound] }
-        times = times.map { max(range.lowerBound, min($0, range.upperBound, max(0, duration - 0.001))) }
-        return try await sheet(times, columns: 3, destination: cached).path
-    }
-
-    public func clip(_ range: ClosedRange<Double>, audio: Bool) async throws -> URL {
-        let ext = audio ? "m4a" : "mp4"
+    public func clip(_ range: ClosedRange<Double>) async throws -> URL {
+        let ext = "mp4"
         let url = try cache("clip \(range)", ext: ext)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let asset = AVURLAsset(url: movie)
-        if audio, try await asset.loadTracks(withMediaType: .audio).isEmpty { throw MediaError.audio }
-        let preset = audio ? AVAssetExportPresetAppleM4A : AVAssetExportPresetHighestQuality
+        let preset = AVAssetExportPresetHighestQuality
         guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { throw MediaError.write }
         export.timeRange = CMTimeRange(start: clock(range.lowerBound), end: clock(range.upperBound))
         let temp = url.deletingLastPathComponent().appending(path: "\(UUID()).\(ext)")
         defer { try? FileManager.default.removeItem(at: temp) }
-        try await export.export(to: temp, as: audio ? .m4a : .mp4)
+        try await export.export(to: temp, as: .mp4)
         do { try FileManager.default.moveItem(at: temp, to: url) }
         catch CocoaError.fileWriteFileExists { return url }
         return url

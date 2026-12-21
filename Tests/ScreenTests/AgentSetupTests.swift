@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-import AgentSetup
+@testable import AgentSetup
 
 private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
     let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -20,11 +20,9 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
         #expect(AgentSetup.connected(home: home) == all)
         let url = home.appending(path: ".agents/skills/see-my-screen/SKILL.md")
         let current = try Data(contentsOf: url)
-        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- cysms:see-my-screen v2 -->\n")
-        #expect(String(decoding: current, as: UTF8.self).contains("~/.local/bin/cysms frame"))
-        let old = String(decoding: current, as: UTF8.self)
-            .replacingOccurrences(of: "~/.local/bin/cysms", with: "cysms")
-            .replacingOccurrences(of: "see-my-screen v2", with: "see-my-screen v1")
+        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- cysms:see-my-screen v3 -->\n")
+        #expect(AgentSetup.skill.contains("~/.local/bin/cysms REC 12.5"))
+        let old = AgentSetup.legacySkill + "\n<!-- cysms:see-my-screen v2 -->\n"
         try Data(old.utf8).write(to: url)
         #expect(AgentSetup.connected(home: home) == all.subtracting([.codex]))
         try Data("second".utf8).write(to: source)
@@ -83,5 +81,23 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
             try AgentSetup.disconnect([.amp], home: home)
         }
         #expect(try Data(contentsOf: cli) == replacement)
+    }
+}
+
+@Test func geminiInstallsBothClientsAndPreservesEdits() throws {
+    try withHome { home, source, _ in
+        let root = home.appending(path: ".gemini/antigravity-cli")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(AgentSetup.present(home: home) == [.gemini])
+        let cli = root.appending(path: "skills/see-my-screen/SKILL.md")
+        let shared = home.appending(path: ".gemini/skills/see-my-screen/SKILL.md")
+        try AgentSetup.connect([.gemini], cli: source, home: home)
+        #expect(try Data(contentsOf: cli) == Data(contentsOf: shared))
+        #expect(AgentSetup.connected(home: home) == [.gemini])
+        try Data("edited".utf8).write(to: cli)
+        #expect(AgentSetup.connected(home: home).isEmpty)
+        #expect(throws: AgentSetupError.self) { try AgentSetup.disconnect([.gemini], home: home) }
+        #expect(try Data(contentsOf: cli) == Data("edited".utf8))
+        #expect(!FileManager.default.fileExists(atPath: shared.path))
     }
 }

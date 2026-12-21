@@ -113,7 +113,7 @@ private struct Fixture: TranscriptionEngine {
 @Test @MainActor func formattedTextReturnsBeforeLocalTimingAndFinalizesOnDisk() async throws {
     let gate = AsyncStream.makeStream(of: Void.self)
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: folder.appending(path: RecordingFile.data.rawValue), withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let watchdog = Task {
         do { try await Task.sleep(for: .seconds(2)) } catch { return }

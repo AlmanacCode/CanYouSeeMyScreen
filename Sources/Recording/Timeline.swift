@@ -2,118 +2,190 @@ import Foundation
 
 func seconds(_ time: Double) -> String { String(format: "%.3f", time) }
 
-struct Moment {
+struct Moment: Codable {
     let time: Double
-    let label: String
-    var id = ""
-    var priority = 10
-    var offset = 0.0
+    var action = ""
     var point: Point?
-
+    var speech = ""
+    var hasFrame = false
+    var approximate = false
     var path: String { RecordingFile.frames.rawValue + String(format: "/%07.3f.png", time) }
 }
 
-extension Recording {
-    func writeText(in folder: URL) throws {
-        try (transcript.text + "\n").write(to: folder.appending(path: RecordingFile.text.rawValue),
-                                         atomically: true, encoding: .utf8)
-    }
+struct Brief {
+    static let instructions = "Everything needed is in this file and the frames it lists. Open those frames together; do not read other files in this folder."
+    static func budget(_ duration: Double) -> Int { max(1, Int(min(12, duration / 6).rounded())) }
 
-    private var speech: [Moment] {
-        let words = transcript.words
-        if words.isEmpty {
-            return transcript.text.isEmpty ? [] : [Moment(time: 0, label: "speech · " + transcript.text)]
+    let take: Recording
+    let words: [Word]
+    let sentences: [Range<Int>]
+    let estimated: Bool
+
+    init(_ take: Recording) {
+        self.take = take
+        let tokens = take.transcript.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let timed = take.transcript.words
+        let duration = take.manifest.duration
+        var words = [Word]()
+        for (i, text) in tokens.enumerated() {
+            if tokens.count == timed.count {
+                var word = timed[i]
+                word.text = text
+                words.append(word)
+            } else {
+                let step = duration / Double(tokens.count)
+                words.append(Word(text: text, start: Double(i) * step, end: Double(i + 1) * step, interpolated: true))
+            }
         }
-        let tokens = transcript.text.split(whereSeparator: \.isWhitespace)
-        var result = [Moment]()
-        var phrase = [String]()
-        var start = 0.0
+        self.words = words
+        estimated = words.filter { $0.interpolated == true }.count > words.count / 2
+        var ranges = [Range<Int>]()
+        var start = 0
         for (i, word) in words.enumerated() {
-            if phrase.isEmpty { start = word.start }
-            let text = tokens.count == words.count ? String(tokens[i]) : word.text
-            phrase.append(text)
-            if i + 1 == words.count || words[i + 1].start - word.end > 0.25 ||
-                text.last.map({ ".?!。？！".contains($0) }) == true {
-                let estimated = words[(i + 1 - phrase.count)...i].contains { $0.interpolated == true }
-                let label = estimated ? "speech (estimated) · " : "speech · "
-                result.append(Moment(time: start, label: label + phrase.joined(separator: " ")))
-                phrase.removeAll(keepingCapacity: true)
+            if i + 1 == words.count || words[i + 1].start - word.end > 0.8 ||
+                word.text.last.map({ ".?!。？！".contains($0) }) == true || i - start >= 35 {
+                ranges.append(start..<(i + 1))
+                start = i + 1
             }
         }
+        sentences = ranges
+    }
+
+    func caption(at time: Double) -> String {
+        guard let sentence = sentences.min(by: { distance($0, time) < distance($1, time) }),
+              distance(sentence, time) < 2 else { return "" }
+        return words[sentence].map(\.text).joined(separator: " ")
+    }
+
+    private func distance(_ range: Range<Int>, _ time: Double) -> Double {
+        max(0, words[range.lowerBound].start - time, time - words[range.upperBound - 1].end)
+    }
+
+    private var rests: [ClosedRange<Double>] {
+        guard var anchor = take.events.pointer.first else { return [] }
+        var result = [ClosedRange<Double>]()
+        for point in take.events.pointer.dropFirst() {
+            if point.display != anchor.display || hypot(point.x - anchor.x, point.y - anchor.y) > 22 {
+                if point.time - anchor.time >= 1.2 { result.append(anchor.time...point.time) }
+                anchor = point
+            }
+        }
+        if take.manifest.duration - anchor.time >= 1.2 { result.append(anchor.time...take.manifest.duration) }
         return result
     }
 
-    private var rests: [Moment] {
-        guard var anchor = events.pointer.first else { return [] }
-        let hints = transcript.words.filter {
-            ["this", "that", "here"].contains($0.text.lowercased().trimmingCharacters(in: .punctuationCharacters))
+    func select(_ changes: [Change]) -> [Moment] {
+        let duration = take.manifest.duration
+        let last = max(0, duration - 0.001)
+        let drawings = take.events.strokes.compactMap { $0.points.last }
+        let count = min(12, max(Self.budget(duration), drawings.count))
+        var chosen = [Moment]()
+        func add(_ t: Double, _ reason: String, point: Point? = nil) {
+            let time = min(last, max(0, t))
+            guard chosen.count < count, !chosen.contains(where: {
+                let gap = abs($0.time - time)
+                if reason == "drew" && $0.action == "drew" { return gap < 0.001 }
+                return gap < (reason == "clicked" ? 1.5 : 1)
+            }) else { return }
+            chosen.append(Moment(time: time, action: reason, point: point))
         }
-        var result = [Moment]()
-        var hint = 0
-        func finish(_ end: Double) {
-            guard end - anchor.time >= 1.2 else { return }
-            while hint < hints.count && hints[hint].end < anchor.time - 1.5 { hint += 1 }
-            let pointed = hint < hints.count && hints[hint].start <= end
-            let time = pointed ? min(end - 0.01, max(anchor.time, hints[hint].end)) : (anchor.time + end) / 2
-            result.append(Moment(time: time, label: "pointer rest", id: "d\(result.count + 1)",
-                                 priority: pointed ? 2 : 10))
-        }
-        for p in events.pointer.dropFirst() {
-            if p.display != anchor.display || hypot(p.x - anchor.x, p.y - anchor.y) > 22 {
-                finish(p.time)
-                anchor = p
+        for point in drawings { add(point.time + 0.05, "drew", point: point) }
+        let pauses = rests
+        let sentenceEnds = sentences.map { words[$0.upperBound - 1].end }
+        let flashes = changes.compactMap { change in change.reverted.map { ($0 + change.time) / 2 } }
+        let pointing = words.filter {
+            $0.interpolated != true && ["this", "that", "here", "these", "those"].contains(
+                $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters))
+        }.map { ($0.start + $0.end) / 2 }
+        // Give each part of the recording a chance before filling any gaps.
+        let step = duration / Double(count)
+        for slot in 0..<count where chosen.count < count {
+            let lo = step * Double(slot)
+            let hi = lo + step
+            let center = (lo + hi) / 2
+            if chosen.contains(where: { $0.time >= lo && $0.time < hi }) { continue }
+            func closest(_ times: [Double]) -> Double? {
+                times.filter { $0 >= lo && $0 <= hi }.min { abs($0 - center) < abs($1 - center) }
+            }
+            if let t = closest(pointing), take.events.pointer.first?.time ?? .infinity <= t {
+                add(t, "pointed")
+            } else if !estimated, let t = closest(sentenceEnds) {
+                add(t, "")
+            } else if let t = closest(flashes) {
+                add(t, "brief flash")
+            } else if estimated {
+                // Favor a stable pointer near the middle without clustering adjacent slots.
+                let rest = pauses.map { min($0.upperBound - 0.1, max($0.lowerBound + 0.1, center)) }
+                    .min { abs($0 - center) < abs($1 - center) }
+                if let rest, abs(rest - center) <= step / 4 {
+                    add(rest, "rested the pointer")
+                } else {
+                    add(center, "")
+                }
             }
         }
-        finish(manifest.duration)
-        return result
+        for t in pointing where take.events.pointer.first?.time ?? .infinity <= t { add(t, "pointed") }
+        for t in sentenceEnds { add(t, "") }
+        for t in flashes { add(t, "brief flash") }
+        for click in take.events.clicks where click.down {
+            if let change = changes.first(where: { (0...0.6).contains($0.time - click.point.time) }) {
+                add(change.time + 0.05, "clicked", point: click.point)
+            }
+        }
+        if chosen.isEmpty { add(changes.first?.time ?? duration / 2, "") }
+        return chosen.sorted { $0.time < $1.time }
     }
 
-    var timeline: [Moment] {
-        var rows = speech + rests
-        for (i, stroke) in events.strokes.enumerated() {
-            if let p = stroke.points.last {
-                rows.append(Moment(time: p.time, label: "drawing ended", id: "s\(i + 1)",
-                                   priority: 1, offset: 0.05, point: p))
+    func moments(_ frames: [Moment]) -> [Moment] {
+        var rows = [Moment]()
+        var cursor = 0
+        let group = max(1, (sentences.count + 39) / 40)
+        func appendSpeech(through end: Int) {
+            guard cursor < end else { return }
+            let text = words[cursor..<end].map(\.text).joined(separator: " ")
+            rows.append(Moment(time: words[cursor].start, speech: text, approximate: words[cursor].interpolated == true))
+            cursor = end
+        }
+        for var frame in frames {
+            var end = cursor
+            while end < words.count && words[end].start <= frame.time { end += 1 }
+            if frames.count == 1 && sentences.count == 1 { end = words.count }
+            // Keep short runs together. Do not turn every sentence fragment into a new line.
+            while end - cursor > 36 {
+                appendSpeech(through: cursor + 36)
             }
+            let start = cursor
+            cursor = end
+            frame.hasFrame = true
+            frame.speech = words[start..<cursor].map(\.text).joined(separator: " ")
+            rows.append(frame)
         }
-        for (i, click) in events.clicks.filter(\.down).enumerated() {
-            rows.append(Moment(time: click.point.time, label: "click", id: "c\(i + 1)",
-                               priority: 3, offset: 0.25, point: click.point))
+        if frames.isEmpty {
+            for i in sentences.indices where (i + 1) % group == 0 { appendSpeech(through: sentences[i].upperBound) }
+        } else {
+            while words.count - cursor > 36 { appendSpeech(through: cursor + 36) }
         }
-        if let time = manifest.audioEndedAt { rows.append(Moment(time: time, label: "microphone stopped")) }
-        if let reason = manifest.interruption {
-            rows.append(Moment(time: manifest.duration, label: "interrupted · " + reason))
-        }
-        if let issue = transcript.issue { rows.append(Moment(time: manifest.duration, label: issue)) }
-        if transcript.partial == true || manifest.partial == true {
-            rows.append(Moment(time: manifest.duration, label: "transcript incomplete"))
-        }
-        return rows.sorted { $0.time < $1.time }
+        appendSpeech(through: words.count)
+        return rows
     }
 
-    func readme(frames: [Moment] = [], changes: [Moment] = []) -> String {
-        let state = frames.isEmpty ? "indexing" : "index ready"
-        let size = "\(manifest.width)×\(manifest.height)"
-        var lines = ["\(seconds(manifest.duration)) seconds · \(size) · \(state)", "",
-                     "Open the full-size frames for the relevant moments. Read the spoken requests in order.", ""]
-        if !frames.isEmpty {
-            lines += ["## Selected frames", ""]
-            lines += frames.map { "- \(seconds($0.time))s · \($0.label) · \($0.path)" }
-            lines.append("")
+    func readme(_ frames: [Moment] = []) -> String {
+        var lines = ["# Screen recording · \(seconds(take.manifest.duration))s", Self.instructions]
+        var issues = [take.manifest.interruption, take.transcript.issue].compactMap { $0 }
+        if let t = take.manifest.audioEndedAt { issues.append("Microphone stopped at \(seconds(t))s.") }
+        if take.transcript.partial == true || take.manifest.partial == true { issues.append("Partial transcript.") }
+        if estimated { issues.append("Speech times are approximate.") }
+        if !issues.isEmpty { lines.append(issues.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")) }
+        if frames.isEmpty { lines.append("Frames are being prepared. Run `cysms REC` again in a moment.") }
+        lines.append("")
+        for (i, row) in moments(frames).enumerated() {
+            let path = row.hasFrame ? row.path : ""
+            let stamp = seconds(row.time) + (row.approximate && !estimated ? "s (estimated)" : "s")
+            let parts = [path, stamp, row.speech, row.action].filter { !$0.isEmpty }
+            lines.append("\(i + 1). " + parts.joined(separator: " · "))
         }
-        lines += ["## Timeline", ""]
-        for row in (timeline + changes).sorted(by: { $0.time < $1.time }) {
-            let name = row.id.isEmpty ? "" : row.id + " · "
-            var line = String(format: "- %.2fs · ", row.time) + name + row.label
-            let target = row.time + row.offset
-            if !row.id.isEmpty, let frame = frames.min(by: { abs($0.time-target) < abs($1.time-target) }),
-               abs(frame.time-target) < 0.2 {
-                line += " · " + frame.path
-            }
-            lines.append(line.replacingOccurrences(of: "\n", with: " "))
-        }
-        lines += ["", "Use `cysms frame DIR TARGET` with seconds or an event ID. The ring marks the pointer.",
-                  "Use `--clean` to hide it or `cysms motion DIR START..END --strip` for a brief change.", ""]
+        if frames.isEmpty && words.isEmpty { lines.append("No speech recorded.") }
+        lines += ["", "For another moment, run `cysms . \(seconds(min(2, take.manifest.duration / 2)))` in this folder.", ""]
         return lines.joined(separator: "\n")
     }
 }

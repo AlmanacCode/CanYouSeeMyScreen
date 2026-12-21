@@ -282,10 +282,11 @@ private func fixture(_ reason: String?) -> Recording {
         .init(text: "Further.", start: 0.1, end: 0.1),
         .init(text: "Stop.", start: 11, end: 12)
     ], duration: 12)
-    let readme = take.readme()
-    #expect(readme.contains("0.00s · speech (estimated) · Go."))
-    #expect(readme.contains("3.00s · speech (estimated) · Further."))
-    #expect(readme.contains("11.00s · speech · Stop."))
+    let readme = Brief(take).readme()
+    #expect(readme.contains("Speech times are approximate."))
+    #expect(readme.contains("0.000s · Go."))
+    #expect(readme.contains("3.000s · Further."))
+    #expect(readme.contains("11.000s · Stop."))
 }
 
 @Test func sessionMatchesOnlyTheFnPressThatStartedIt() {

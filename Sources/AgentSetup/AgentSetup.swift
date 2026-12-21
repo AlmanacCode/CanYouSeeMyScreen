@@ -18,9 +18,14 @@ public enum Agent: Int, CaseIterable, Sendable {
         }
     }
 
-    fileprivate var skill: String {
-        let root = self == .codex ? ".agents" : configuration
-        return "\(root)/skills/see-my-screen/SKILL.md"
+    fileprivate var skills: [String] {
+        let roots: [String]
+        switch self {
+        case .codex: roots = [".agents"]
+        case .gemini: roots = [configuration, ".gemini/antigravity-cli"]
+        default: roots = [configuration]
+        }
+        return roots.map { "\($0)/skills/see-my-screen/SKILL.md" }
     }
 }
 
@@ -40,6 +45,21 @@ public enum AgentSetup {
     ---
     name: see-my-screen
     description: >-
+      Read a recording when a message contains "Here's my screen recording:" and a folder path.
+    ---
+    Read README.md in that folder. Open all the frames it lists together in one step.
+    Answer the request using the words and pictures, including any correction.
+    Never read data/. Keep the recording local.
+
+    Only if a needed detail is missing, run `~/.local/bin/cysms REC 12.5` and open the printed path.
+    Replace REC with the folder path and 12.5 with seconds. Append pointer for a close-up,
+    or --plain to hide the ring and caption. Use 10..14 for a few frames across a gap.
+    """
+
+    static let legacySkill = """
+    ---
+    name: see-my-screen
+    description: >-
       Read a screen recording when the user pastes "Here's my screen recording:" followed by a folder.
     ---
     Read README.md in the recording folder first. It lists the timestamped full-size images. Open the ones that resolve the user's words, including any correction. Use the images as evidence for the user's coding request.
@@ -48,9 +68,10 @@ public enum AgentSetup {
 
     The movie may still be finalizing. Use the images already present, or retry the necessary extraction once when the movie appears. Keep the recording local.
     """
-    private static let previousSkill = Data((skill.replacingOccurrences(of: "~/.local/bin/cysms", with: "cysms")
+    private static let previousSkill = Data((legacySkill.replacingOccurrences(of: "~/.local/bin/cysms", with: "cysms")
         + "\n<!-- cysms:see-my-screen v1 -->\n").utf8)
-    private static let currentSkill = Data((skill + "\n<!-- cysms:see-my-screen v2 -->\n").utf8)
+    private static let secondSkill = Data((legacySkill + "\n<!-- cysms:see-my-screen v2 -->\n").utf8)
+    private static let currentSkill = Data((skill + "\n<!-- cysms:see-my-screen v3 -->\n").utf8)
 
     public static func present(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Set<Agent> {
         func directory(_ path: String) -> Bool {
@@ -67,8 +88,8 @@ public enum AgentSetup {
         lock.withLock {
             let cli = home.appending(path: command)
             guard files.isExecutableFile(atPath: cli.path), (try? ownedCommand(cli)) == true else { return [] }
-            return Set(Agent.allCases.filter {
-                (try? readSkill(home.appending(path: $0.skill))) == currentSkill
+            return Set(Agent.allCases.filter { agent in
+                agent.skills.allSatisfy { (try? readSkill(home.appending(path: $0))) == currentSkill }
             })
         }
     }
@@ -101,9 +122,9 @@ public enum AgentSetup {
             attempt(command) { try installCommand(from: source, at: cli) }
             guard failures.isEmpty else { throw AgentSetupError(failures: failures) }
         }
-        for agent in Agent.allCases where agents.contains(agent) {
-            attempt(agent.skill) {
-                let url = home.appending(path: agent.skill)
+        for path in Agent.allCases.filter({ agents.contains($0) }).flatMap(\.skills) {
+            attempt(path) {
+                let url = home.appending(path: path)
                 let existing = try readSkill(url)
                 if source != nil {
                     guard existing != currentSkill else { return }
@@ -118,8 +139,8 @@ public enum AgentSetup {
         }
         if source == nil && failures.isEmpty {
             attempt(command) {
-                for agent in Agent.allCases {
-                    let skill = home.appending(path: agent.skill)
+                for path in Agent.allCases.flatMap(\.skills) {
+                    let skill = home.appending(path: path)
                     do {
                         if try readSkill(skill) != nil { return }
                     } catch is Conflict {
@@ -150,7 +171,7 @@ public enum AgentSetup {
         if lstat(folder.path, &info) == 0 && info.st_mode & S_IFMT != S_IFDIR { throw Conflict() }
         guard try regularFile(url) else { return nil }
         let data = try Data(contentsOf: url)
-        guard data == currentSkill || data == previousSkill else { throw Conflict() }
+        guard data == currentSkill || data == secondSkill || data == previousSkill else { throw Conflict() }
         return data
     }
 

@@ -20,12 +20,12 @@ instructions. These are default locations for local sessions.
 
 ## What the checkboxes mean
 
-Each selection owns a separate copy. This departs from the proposed symlinks
+Each selection owns its own copies. This departs from the proposed symlinks
 in [architecture](../decisions/architecture.md). A link back to Codex's folder
 would install for Codex whenever someone selected Claude alone. It would also
 break Claude on removing Codex. An agent can still discover another copy.
 For example, Gemini, Cursor, Copilot, Amp and Devin also search `~/.agents/skills/`.
-Unchecking one removes its own copy only. Setup cannot enforce isolation.
+Unchecking one removes only its own unedited files. Setup cannot enforce isolation.
 
 **Guessed presence.** A configuration folder suggests prior use. It can survive
 uninstall or be created by setup itself. Check the parent of each skills folder
@@ -35,8 +35,8 @@ Custom locations, disabled skills and remote sessions are outside this check.
 
 ## File safety and evidence
 
-The [trial skill](agent-reading/matrix.md#project-skill) keeps its three extraction
-examples. The installed version uses the full command path, a YAML block scalar
+The installed skill asks for one brief read and one batch of image reads.
+It uses the full command path, a YAML block scalar
 for the description (the trigger includes a colon and space), and a version
 comment. Setup checks the entire file. The command copy carries a SHA-256
 digest in a macOS extended attribute so a replacement or edit can be detected
@@ -44,7 +44,16 @@ before overwriting or deleting it. A filesystem that cannot store the attribute
 will fail installation.
 
 **Tested** with Swift Testing against the built AgentSetup module in temporary
-homes. Three tests passed, covering repeat install, version upgrade, command
+homes. Four tests passed, covering repeat install, version upgrade, command
 copy and permissions, partial failure, edited files and last disconnect.
 No app or agent was launched. Actual discovery and invocation are documented
 expectations only.
+
+## Candidate A · Antigravity CLI and Gemini
+
+[Google's CLI discovery guide](https://antigravity.google/docs/customization-discovery/?tab=cli)
+lists both `~/.gemini/antigravity-cli/skills/` and `~/.gemini/skills/`.
+Gemini connects both with one selection. Both clients use the same parent
+configuration directory. The installer checks both copies and leaves edits
+alone. An isolated-home test exercises those operations. Discovery does not
+guarantee a particular T3 session loads or invokes the skill.

@@ -5,11 +5,6 @@ struct Change {
     let score: Int
     var reverted: Double?
 
-    var moment: Moment {
-        Moment(time: time, label: reverted == nil ? "screen change" : "brief change",
-               priority: reverted == nil ? 5 : 2, offset: reverted.map { ($0 - time) / 2 } ?? 0)
-    }
-
     // Sample the decoder's luma plane in place. A still screen may have no samples for seconds.
     private static func sample(_ image: CVPixelBuffer) throws -> [UInt8] {
         guard CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { throw MediaError.decode }
@@ -94,21 +89,36 @@ struct Change {
 
 public enum Index {
     public static func build(_ folder: URL) async throws {
-        try await work.run(folder) {
-            guard let identity = folderID(folder), !isComplete(folder) else { return }
-            do {
-                try Task.checkCancellation()
-                let indexed = try await write(folder, identity: identity)
-                // Word timings can finish while an agent is already inspecting the take.
-                if try Reader().read(folder).transcript != indexed {
+        guard let identity = folderID(folder) else { return }
+        // A waiter can join a finished task just as new timings reach disk.
+        // Check again outside the registry, even when we only joined a writer.
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            let finished = try await work.run(folder) {
+                guard folderID(folder) == identity, !isComplete(folder) else { return }
+                do {
                     try Task.checkCancellation()
-                    _ = try await write(folder, identity: identity)
+                    try Library.migrate(folder)
+                    // The CLI and app can both be asked to repair the same take.
+                    let path = folder.appending(path: RecordingFile.data.rawValue).path
+                    let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                    guard fd >= 0 else { throw MediaError.write }
+                    defer { close(fd) }
+                    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+                        guard errno == EWOULDBLOCK else { throw MediaError.write }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    if !isComplete(folder) { try await write(folder, identity: identity) }
+                } catch {
+                    if Task.isCancelled || folderID(folder) != identity { return }
+                    throw error
                 }
-            } catch {
-                if Task.isCancelled || folderID(folder) != identity { return }
-                throw error
             }
+            guard finished, folderID(folder) == identity else { return }
+            try Task.checkCancellation()
+            if isComplete(folder) { return }
         }
+        throw MediaError.write
     }
 
     // A second recording in the same minute can reuse the name after a move.
@@ -117,49 +127,47 @@ public enum Index {
         return stat(folder.path, &info) == 0 ? info.st_ino : nil
     }
 
-    private static func write(_ folder: URL, identity: ino_t) async throws -> Transcript {
+    private static func write(_ folder: URL, identity: ino_t) async throws {
         func checkFolder() throws {
             try Task.checkCancellation()
             guard folderID(folder) == identity else { throw CancellationError() }
         }
+        try checkFolder()
+        let source = try IndexState.fingerprint(folder)
         let media = try Inspection(folder)
-        let take = media.take
-        let duration = take.manifest.duration
-        let peaks = try await Change.scan(media.movie, range: 0...duration)
-        let changes = peaks.map(\.moment).sorted { $0.time < $1.time }
-        var candidates = take.timeline.filter { $0.priority < 10 } + peaks.map(\.moment)
-        for peak in peaks {
-            if let end = peak.reverted {
-                candidates.append(Moment(time: peak.time - 0.09, label: "before brief change", priority: 4))
-                candidates.append(Moment(time: end + 0.14, label: "after brief change", priority: 4))
-            }
-        }
-        let last = max(0, duration - 0.001)
-        var frames = [Moment(time: 0, label: "start")]
-        if last >= 0.001 { frames.append(Moment(time: last, label: "end")) }
-        for event in candidates.sorted(by: { $0.priority < $1.priority }) {
-            let t = min(last, max(0, event.time + event.offset))
-            let spacing = event.label == "brief change" || event.priority == 1 ? 0.01 : 0.2
-            if frames.contains(where: { abs($0.time - t) < spacing }) { continue }
-            let label = event.label == "drawing ended" ? "completed drawing" :
-                event.label == "click" ? "after click" : event.label
-            frames.append(Moment(time: t, label: label, point: event.point))
-            if frames.count == (duration < 65 ? 8 : 12) { break }
-        }
-        frames.sort { $0.time < $1.time }
+        let brief = Brief(media.take)
+        // A drawing or reliably timed sentence can already fill a short take.
+        let certain = brief.select([])
+        let filled = certain.count >= Brief.budget(media.duration) &&
+            certain.allSatisfy { $0.action == "drew" || (!brief.estimated && !brief.words.isEmpty) }
+        let changes = filled ? [] : try await Change.scan(media.movie, range: 0...media.duration)
+        let frames = filled ? certain : brief.select(changes)
+        let rows = brief.moments(frames)
         try checkFolder()
         try media.directory(.frames)
         let generator = media.generator()
-        for frame in frames {
+        for (i, frame) in rows.enumerated() where frame.hasFrame {
             try checkFolder()
-            let image = try await media.render(generator, at: frame.time, point: frame.point, native: true)
+            let image = try await media.render(generator, at: frame.time, number: i + 1,
+                                                caption: brief.caption(at: frame.time), point: frame.point)
             try checkFolder()
             try savePNG(image, to: folder.appending(path: frame.path))
         }
         try checkFolder()
-        try take.writeText(in: folder)
-        try take.readme(frames: frames, changes: changes).write(to: folder.appending(path: RecordingFile.readme.rawValue),
-                                                             atomically: true, encoding: .utf8)
-        return take.transcript
+        guard try IndexState.fingerprint(folder) == source else { return }
+        try brief.readme(frames).write(to: folder.appending(path: RecordingFile.readme.rawValue),
+                                       atomically: true, encoding: .utf8)
+        let retained = Set(frames.map(\.path))
+        let directory = folder.appending(path: RecordingFile.frames.rawValue)
+        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            guard url.lastPathComponent.wholeMatch(of: /[0-9]+\.[0-9]{3}\.png/) != nil,
+                  !retained.contains(RecordingFile.frames.rawValue + "/" + url.lastPathComponent),
+                  try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            try checkFolder()
+            try FileManager.default.removeItem(at: url)
+        }
+        try checkFolder()
+        let state = IndexState(source: source, rows: rows)
+        try JSONEncoder().encode(state).write(to: folder.appending(path: RecordingFile.index.rawValue), options: .atomic)
     }
 }

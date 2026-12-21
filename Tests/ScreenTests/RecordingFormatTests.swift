@@ -61,47 +61,30 @@ private func readImage(_ url: URL) throws -> CGImage {
     let folder = try writer.publish(take)
     let media = try Inspection(folder)
     #expect(media.take.events.pointer == [p])
-    let text = try media.show()
-    #expect(text.hasPrefix("2.000 seconds · 320×180 · indexing"))
-    #expect(text.contains("0.10s · speech · Here."))
-    #expect(text.contains("0.40s · s1 · drawing ended"))
-    #expect(text.contains("0.40s · c1 · click"))
-    #expect(text.contains("pointer rest"))
+    let text = try Inspection.show(folder)
+    #expect(text.contains("Frames are being prepared"))
+    #expect(text.contains("0.100s · Here."))
     #expect(text.contains("Display disconnected"))
-    let plain = folder.appending(path: "transcript.txt")
-    #expect(try String(contentsOf: plain, encoding: .utf8) == "Here. Stop.\n")
-    try FileManager.default.removeItem(at: plain)
-    try FileManager.default.removeItem(at: folder.appending(path: "README.md"))
-    try JSONEncoder().encode(take.events).write(to: folder.appending(path: "events.json"))
-    #expect(try Reader().read(folder).events == take.events)
     let original = try Data(contentsOf: media.movie)
     try await Index.build(folder)
-    let ready = try media.show()
-    #expect(ready.contains("index ready"))
-    #expect(ready.contains("brief change · frames/001.050.png"))
-    #expect(try readImage(folder.appending(path: "frames/001.050.png")).width == 320)
+    let ready = try Inspection.show(folder)
+    #expect(ready.contains("frames/000.450.png"))
+    #expect(ready.contains("drew"))
+    let frame = try readImage(folder.appending(path: "frames/000.450.png"))
+    #expect(frame.height > 180)
     try await Index.build(folder)
-    #expect(try media.show() == ready)
+    #expect(try Inspection.show(folder) == ready)
     #expect(try Data(contentsOf: media.movie) == original)
     let rect = CGRect(x: 10, y: 20, width: 80, height: 70)
-    let paths = try await media.frames(["s1", "1.05"], box: rect, focus: false, clean: true, compare: false)
-    let timestamp = try paths[0].resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-    let repeated = try await media.frames(["s1"], box: rect, focus: false, clean: true, compare: false)
-    #expect(repeated == [paths[0]])
-    #expect(try repeated[0].resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == timestamp)
+    let paths = try await media.frames([0.45, 1.05], box: rect, plain: true)
     let crop = try readImage(paths[0])
     #expect(crop.width == 80 && crop.height == 70)
     #expect(try Data(contentsOf: paths[0]) != Data(contentsOf: paths[1]))
-    let pair = try await media.frames(["0", "1.05"], box: rect, focus: false, clean: true, compare: true)
-    #expect(try readImage(pair[0]).height == 184)
-    let grid = try await media.grid(0...2, columns: 2, rows: 2)
-    #expect(try readImage(grid).width == 640)
-    let strip = try await media.motion(0...2, top: 3, strip: true)
-    #expect(try readImage(URL(filePath: strip)).width == 960)
-    let clip = try await media.clip(0.5...1.5, audio: false)
+    let clip = try await media.clip(0.5...1.5)
     let length = try await AVURLAsset(url: clip).load(.duration)
     #expect(abs(length.seconds - 1) < 0.1)
     let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+    #expect(names == ["recording.mp4", "README.md", "data", "frames"])
     #expect(Library.required.isSubset(of: names))
     #expect(names.isSubset(of: Library.known))
 }
@@ -111,11 +94,11 @@ private func readImage(_ url: URL) throws -> CGImage {
     #expect(point.location(in: CGSize(width: 1920, height: 1080)) == CGPoint(x: 420, y: 90))
 }
 
-private func runInspector(_ verb: String, in folder: URL) throws -> String {
+private func runInspector(_ args: [String], in folder: URL) throws -> String {
     let process = Process()
     process.executableURL = URL(filePath: ".build/debug/cysms").standardizedFileURL
     process.currentDirectoryURL = folder.deletingLastPathComponent()
-    process.arguments = [verb, folder.lastPathComponent]
+    process.arguments = [folder.lastPathComponent] + args
     let output = Pipe()
     process.standardOutput = output
     try process.run()
@@ -125,39 +108,64 @@ private func runInspector(_ verb: String, in folder: URL) throws -> String {
     return String(decoding: bytes, as: UTF8.self)
 }
 
-@Test func recordingFormatRepairsInterruptedIndexAndReportsIndependentStates() async throws {
+@Test func recordingFormatMigratesAndRebuildsAfterLateTimings() async throws {
     let manager = FileManager.default
     let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? manager.removeItem(at: root) }
     let writer = try Writer(root: root)
     try await flashMovie(writer.movie)
+    var speech = Transcript(text: "Try this", words: [
+        Word(text: "Try", start: 0, end: 1, interpolated: true),
+        Word(text: "this", start: 1, end: 2, interpolated: true)
+    ])
+    let p = Point(time: 0, display: 1, x: 40, y: 30, width: 320, height: 180)
     let folder = try writer.publish(Recording(
         manifest: Manifest(date: Date(), duration: 2, width: 320, height: 180),
-        transcript: Transcript(text: "Here", words: []),
-        events: Events(pointer: [], clicks: [], strokes: [])))
-    #expect(!Index.isComplete(folder))
+        transcript: speech, events: Events(pointer: [p], clicks: [], strokes: [])))
+    let data = folder.appending(path: "data")
+    for child in try manager.contentsOfDirectory(at: data, includingPropertiesForKeys: nil) {
+        try manager.moveItem(at: child, to: folder.appending(path: child.lastPathComponent))
+    }
+    try manager.removeItem(at: data)
+    try Data("Try this\n".utf8).write(to: folder.appending(path: "transcript.txt"))
+    try manager.createDirectory(at: folder.appending(path: ".cache"), withIntermediateDirectories: false)
+    #expect(try Reader().read(folder).transcript == speech)
+    #expect(try Set(manager.contentsOfDirectory(atPath: folder.path)) == ["README.md", "recording.mp4", "data"])
+    #expect(manager.fileExists(atPath: data.appending(path: ".cache").path))
     #expect(try await Library.recover(root: root).isEmpty)
     let deadline = ContinuousClock.now + .seconds(8)
     while !Index.isComplete(folder), .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     try #require(Index.isComplete(folder))
     await Index.stop(folder)
+    let old = try Inspection.show(folder)
+    #expect(old.contains("brief flash"))
+    let previous = try IndexState.read(folder).rows.filter(\.hasFrame)
+    // Hold a completed writer in the registry across the rewrite. The next build
+    // must join it, notice the stale result and start a fresh writer.
+    let finished = await Index.work.start(folder) {
+        try #require(Index.isComplete(folder))
+    }
+    try await finished.value
+    speech.words = [Word(text: "Try", start: 0, end: 0.1), Word(text: "this", start: 0.1, end: 0.3)]
+    try JSONEncoder().encode(speech).write(to: data.appending(path: "transcript.json"), options: .atomic)
+    #expect(!Index.isComplete(folder))
+    try await Index.build(folder)
+    let current = try Inspection.show(folder)
+    #expect(current != old && current.contains("frames/000.200.png"))
+    for row in previous { #expect(!manager.fileExists(atPath: folder.appending(path: row.path).path)) }
     let moved = root.appending(path: "Relative folder with spaces")
     try manager.moveItem(at: folder, to: moved)
     try await Index.build(folder)
     #expect(!manager.fileExists(atPath: folder.path))
-    try manager.removeItem(at: moved.appending(path: "frames/000.000.png"))
+    try manager.removeItem(at: moved.appending(path: "frames/000.200.png"))
     #expect(!Index.isComplete(moved))
-    #expect(try runInspector("show", in: moved).contains("index ready"))
+    #expect(try runInspector([], in: moved) == current)
     #expect(Index.isComplete(moved))
-    try manager.removeItem(at: moved.appending(path: "README.md"))
-    #expect(try runInspector("status", in: moved) == "movie ready\nindex ready\n")
-    let movie = moved.appending(path: "recording.mp4")
-    let bytes = try Data(contentsOf: movie)
-    try Data([1, 2, 3]).write(to: movie)
-    #expect(try runInspector("status", in: moved) == "movie unavailable\nindex ready\n")
-    try bytes.write(to: movie)
-    try manager.removeItem(at: moved.appending(path: "events.json"))
-    #expect(try runInspector("status", in: moved) == "movie ready\nindex incomplete\n")
+    #expect(try runInspector(["Try this"], in: moved) == "0.000\n")
+    #expect(try runInspector(["#1"], in: moved).contains("000.200.png"))
+    let crop = try runInspector(["0:01", "5,5,70,80", "--plain"], in: moved)
+    #expect(try readImage(URL(filePath: crop.trimmingCharacters(in: .newlines))).width == 70)
+    #expect(try runInspector(["0..1"], in: moved).split(separator: "\n").count == 3)
 }
 
 @Test func recordingFormatStopWaitsForActiveWriter() async throws {
@@ -167,7 +175,7 @@ private func runInspector(_ verb: String, in folder: URL) throws -> String {
     let (started, signal) = AsyncStream.makeStream(of: Bool.self)
     let finished = folder.appending(path: "finished")
     let writer = Task {
-        try await Index.work.run(folder) {
+        _ = try await Index.work.run(folder) {
             signal.yield(true)
             do { try await Task.sleep(for: .seconds(5)) }
             catch is CancellationError {

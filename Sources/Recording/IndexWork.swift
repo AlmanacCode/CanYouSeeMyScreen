@@ -5,16 +5,22 @@ import Foundation
 actor IndexWork {
     private var active = [String: Task<Void, Error>]()
 
-    func run(_ folder: URL, operation: @escaping @Sendable () async throws -> Void) async throws {
+    func start(_ folder: URL, operation: @escaping @Sendable () async throws -> Void) -> Task<Void, Error> {
         let key = folder.standardizedFileURL.path
-        if let existing = active[key] {
-            try await existing.value
-            return
-        }
+        if let existing = active[key] { return existing }
         let task = Task.detached(priority: .utility, operation: operation)
         active[key] = task
-        defer { active[key] = nil }
+        return task
+    }
+
+    @discardableResult
+    func run(_ folder: URL, operation: @escaping @Sendable () async throws -> Void) async throws -> Bool {
+        let key = folder.standardizedFileURL.path
+        let task = start(folder, operation: operation)
+        // Any waiter can finish first. Never unregister a newer replacement.
+        defer { if active[key] == task { active[key] = nil } }
         try await task.value
+        return !task.isCancelled
     }
 
     func stop(_ folder: URL) async {
@@ -32,30 +38,16 @@ extension Index {
         await work.stop(folder)
     }
 
-    /// The README is committed last. Check its selected section only, since
-    /// the speech in the timeline can contain arbitrary file names.
     public static func isComplete(_ folder: URL) -> Bool {
         do {
-            let readme = folder.appending(path: RecordingFile.readme.rawValue)
-            let date = try readme.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            guard let date else { return false }
-            for file in [RecordingFile.manifest, .transcript, .events, .text] {
-                let url = folder.appending(path: file.rawValue)
-                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
-                guard info.isRegularFile == true, let modified = info.contentModificationDate, modified <= date else {
-                    return false
-                }
-            }
-            let lines = try String(contentsOf: readme, encoding: .utf8).split(separator: "\n")
-            guard lines.first?.hasSuffix(" · index ready") == true,
-                  let start = lines.firstIndex(of: "## Selected frames"),
-                  let end = lines.firstIndex(of: "## Timeline"), start + 1 < end else { return false }
-            for line in lines[(start + 1)..<end] {
-                guard let path = line.split(separator: " ").last,
-                      path.hasPrefix(RecordingFile.frames.rawValue + "/"),
-                      path.dropFirst(RecordingFile.frames.rawValue.count + 1).wholeMatch(of: /[0-9]+\.[0-9]{3}\.png/) != nil
-                else { return false }
-                let info = try folder.appending(path: String(path)).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            let state = try IndexState.read(folder)
+            let frames = state.rows.filter(\.hasFrame)
+            guard !frames.isEmpty, try IndexState.fingerprint(folder) == state.source,
+                  FileManager.default.fileExists(atPath: folder.appending(path: RecordingFile.readme.rawValue).path)
+            else { return false }
+            for frame in frames {
+                let file = folder.appending(path: frame.path)
+                let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                 guard info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { return false }
             }
             return true
@@ -76,6 +68,7 @@ extension Index {
                   (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
                   !isComplete(folder) else { continue }
             do {
+                try Library.migrate(folder)
                 let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
                 guard Library.required.isSubset(of: files), Set(files).isSubset(of: Library.known) else { continue }
                 try await build(folder)

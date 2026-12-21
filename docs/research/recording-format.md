@@ -1,51 +1,60 @@
-# Reading a recording
+# Candidate A · reading a recording
 
-The writer publishes the movie, three JSON files, plain transcript and timeline
-together. The timeline starts at “indexing”. The pointer trace stores changes
-in position, display or display size. Each position holds until the next one.
-Old traces still work. A background pass samples video brightness on a 120×68
-grid, saves native PNGs in `frames/`, then replaces the timeline atomically.
-Only the finished frame list says “index ready”. The app checks the state line,
-the age of the sidecars and the presence of every listed image. On launch it
-repairs unfinished takes newest first, one at a time in the background.
-The CLI also repairs an unfinished index on demand. In the app, concurrent
-requests share one writer per folder. Deletion calls `await Index.stop(folder)`
-to cancel that writer and wait for it to finish. A moved folder stays moved.
+For evaluation only. See [the evidence and open questions](agent-reading/candidate-a.md).
 
-The [comparison](agent-reading/matrix.md) tested selected frames and local
-extraction together. We kept the prototype's eight images under 65 seconds
-and twelve otherwise to bound PNG work and storage. These caps, the priority
-order and the thresholds are estimates. Start and end get slots first, then
-drawings, spoken pointing and brief reversals, clicks and other changes.
-A return near the previous image within 0.6 seconds suggests a flash. Small
-changes can be missed. The scan decodes sequentially and keeps only a few
-small samples and the strongest events. Its cost grows with the movie.
+Open README.md, then open its listed PNGs together. Each numbered moment gives
+the words since the previous moment. Corrections stay in order. The movie has
+the original screen, ink and microphone. The pointer comes from the event trace.
+The brief and pictures work without a skill.
 
-[All five readers](agent-reading/image-legibility.md) recovered covered text
-with a clear view. A hollow ring shows the pointer or event location.
-The original movie has no pointer, so a clean view uses the very same time.
-Drawing ink stays in the movie.
+Publication renames one private folder containing the movie, a text-only brief
+and data/{manifest,transcript,events}.json. Only pointer moves, clicks and
+drawings enter the event trace. Older takes move each sidecar and cache into
+data/ on first read or indexing. The manifest moves last so a stopped move
+can resume. Only an exact duplicate plain transcript is removed.
 
-- `cysms` lists recordings. Existing paths take precedence over library names and `latest`.
-- `show DIR [--grep TEXT]` reads the timeline. `status DIR` reports
-  movie and index readiness separately. It decodes a small frame even if a
-  missing sidecar prevents indexing.
-- `words DIR` prints timed words. Some word times are estimated.
-- `frame DIR TARGET...` accepts seconds or drawing, click and rest IDs.
-  `--clean` removes the ring. `--box X,Y,W,H` uses native pixels from the
-  top left. `--focus` crops around the pointer. `--compare` stacks times
-  using the final focus area or one explicit box throughout.
-- `grid DIR START..END [--cols N] [--rows N]` samples evenly.
-  `motion DIR START..END [--top N] [--strip]` lists changes or shows
-  before, during and after. Labels are inspection times in seconds.
-  Use sheets to find a time and individual crops to read small text.
-- `clip DIR START..END [--audio]` exports video or audio only.
-  `audio DIR` exports the full audio. Derived files stay in `.cache/`.
+## How pictures are picked
 
-**Tested locally.** `swift build` finished without warnings and `scripts/test.sh`
-passed 41 tests. A silent two-second synthetic movie exercised a one-frame
-reversal, old-folder indexing, repeat indexing, native crop reuse, comparison,
-grid, strip and clip output. Temporary folders also exercised launch repair,
-cancellation, a moved recording and the built CLI with a relative path containing
-spaces, a missing frame, a missing sidecar and an unreadable movie. These tests
-did not measure live capture or reader accuracy.
+The [reader study](agent-reading/matrix.md) supported full frames and local
+extraction. The new budget, ranking and wording are design choices. Aim for
+one frame per six seconds, at least one and at most twelve. Drawings can
+raise the count. Favor completed drawings, timed pointing words, sentence
+ends, brief reversals and clicks followed by a change. Spread the choices
+across the take. With mostly estimated times, favor pointer rests near
+evenly spaced samples. A small change can escape the brightness scan.
+
+Each picture keeps the original pixels at the top left. A hollow ring marks
+the pointer. Time, moment number and nearby speech sit below the video.
+A narrow crop gets extra space to the right for a readable caption. Use
+`--plain` for the exact rectangle without either addition. See the
+[legibility measurements](agent-reading/image-legibility.md).
+
+## Repair
+
+Call `try await Index.build(folder)` after writing new word times. It checks
+a fingerprint of all three source files against data/index.json. The app
+and CLI serialize writers. Each PNG is published atomically before the new
+README replaces the old one. Obsolete timestamped frames are then removed
+and the index state is committed last. Launch resumes unfinished takes
+newest first. CLI reads repair on demand. Deletion awaits `Index.stop(folder)`.
+
+## Local command
+
+`cysms` lists recordings. REC can be a path, a library name, `.` or `latest`.
+Existing paths win. Derived media stays under data/.cache/.
+
+- `cysms REC` prints the brief.
+- `cysms REC 12.5`, `cysms REC 0:12.5` or `cysms REC '#3'` prints an image path.
+- Append `pointer` or `400,300,600,200` for a close-up in native video pixels.
+- `cysms REC 10..14` prints a few image paths. Append `--video` for an MP4.
+- `cysms REC "retry"` prints matching speech times.
+
+## Verification
+
+Tests use temporary folders and a silent synthetic movie. They cover migration,
+late timings, removal of stale frames, launch repair, cancellation, crops,
+caption canvas size, a brief flash, clip export, and the built CLI.
+Release timing on this Mac over 31 separate warm subprocesses gave a median
+6.50 ms for help, 7.14 ms for a six-second indexed brief and 9.16 ms for a
+66-second indexed brief. The slowest brief read took 22.06 ms. These are
+process wall times. They do not measure cold starts or agent response time.

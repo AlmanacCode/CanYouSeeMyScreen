@@ -3,17 +3,17 @@ import AVFoundation
 
 /// The one list of names inside a recording folder. Use these, never a literal.
 public enum RecordingFile: String, CaseIterable, Sendable {
-    case frames = "frames", cache = ".cache", finder = ".DS_Store"
-    case readme = "README.md", text = "transcript.txt"
-    case movie = "recording.mp4", manifest = "manifest.json"
-    case transcript = "transcript.json", events = "events.json"
+    case frames = "frames", data = "data", cache = "data/.cache", finder = ".DS_Store"
+    case readme = "README.md", index = "data/index.json"
+    case movie = "recording.mp4", manifest = "data/manifest.json"
+    case transcript = "data/transcript.json", events = "data/events.json"
 }
 
 public enum Library {
     /// Top-level names every finished recording has, including older recordings.
-    public static let required = Set([RecordingFile.movie, .manifest, .events, .transcript].map(\.rawValue))
+    public static let required = Set([RecordingFile.movie, .data].map(\.rawValue))
     /// Every top-level name the app or cysms may create in a recording folder.
-    public static let known = Set(RecordingFile.allCases.map(\.rawValue))
+    public static let known = Set(RecordingFile.allCases.map(\.rawValue).filter { !$0.contains("/") })
 
     public static var root: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies/CanYouSeeMyScreen")
@@ -48,6 +48,7 @@ public final class Writer: Sendable {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         descriptor = try Self.lock(staging)
+        try Library.prepareData(staging)
     }
 
     public func discard() throws { try FileManager.default.removeItem(at: staging) }
@@ -72,8 +73,7 @@ public final class Writer: Sendable {
             points.append(point)
         }
         try save(take.events, .events)
-        try take.writeText(in: staging)
-        try take.readme().write(to: staging.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
+        try Brief(take).readme().write(to: staging.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd-HHmm"
@@ -96,12 +96,17 @@ public struct Reader {
         do {
             return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
                                                                options: .skipsHiddenFiles)
-                .filter { FileManager.default.fileExists(atPath: $0.appending(path: RecordingFile.manifest.rawValue).path) }
+                .filter { folder in
+                    [RecordingFile.manifest.rawValue, "manifest.json"].contains {
+                        FileManager.default.fileExists(atPath: folder.appending(path: $0).path)
+                    }
+                }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
         } catch CocoaError.fileReadNoSuchFile { return [] }
     }
 
     public func read(_ folder: URL) throws -> Recording {
+        try Library.migrate(folder)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         func load<T: Decodable>(_ file: RecordingFile) throws -> T {
@@ -112,6 +117,62 @@ public struct Reader {
 }
 
 extension Library {
+    static func prepareData(_ folder: URL) throws {
+        let directory = folder.appending(path: RecordingFile.data.rawValue)
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false) }
+        catch CocoaError.fileWriteFileExists {
+            let info = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard info.isDirectory == true, info.isSymbolicLink == false else { throw CocoaError(.fileWriteFileExists) }
+        }
+    }
+
+    /// Move the manifest last. Its old name signals that an interrupted migration must resume.
+    public static func migrate(_ folder: URL) throws {
+        try migrate(folder, pending: false)
+    }
+
+    private static func migrate(_ folder: URL, pending: Bool) throws {
+        let manager = FileManager.default
+        guard pending || manager.fileExists(atPath: folder.appending(path: "manifest.json").path) else { return }
+        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        // Only old layouts require serialization. The manifest moves last.
+        let legacy = folder.appending(path: "manifest.json")
+        let fd = pending ? -1 : open(legacy.path, O_RDONLY | O_NOFOLLOW | O_EXLOCK | O_CLOEXEC)
+        defer { if fd >= 0 { close(fd) } }
+        if !pending {
+            guard manager.fileExists(atPath: legacy.path) else { return }
+            guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+            guard manager.fileExists(atPath: folder.appending(path: RecordingFile.movie.rawValue).path) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            _ = try decoder.decode(Manifest.self, from: Data(contentsOf: folder.appending(path: "manifest.json")))
+        }
+        try prepareData(folder)
+        for file in [RecordingFile.events, .transcript, .cache, .manifest] {
+            let destination = folder.appending(path: file.rawValue)
+            let source = folder.appending(path: destination.lastPathComponent)
+            if file == .manifest {
+                let plain = folder.appending(path: "transcript.txt")
+                if manager.fileExists(atPath: plain.path) {
+                    let json = folder.appending(path: RecordingFile.transcript.rawValue)
+                    let transcript = try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: json))
+                    if try Data(contentsOf: plain) == Data((transcript.text + "\n").utf8) {
+                        try manager.removeItem(at: plain)
+                    }
+                }
+            }
+            guard manager.fileExists(atPath: source.path) else { continue }
+            let info = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+            guard info.isSymbolicLink == false, file == .cache ? info.isDirectory == true : info.isRegularFile == true
+            else { throw CocoaError(.fileReadNoPermission) }
+            try manager.moveItem(at: source, to: destination)
+        }
+    }
+
     /// Only our UUID directories, with no unknown files or symlinks, are eligible.
     public static func recover(root: URL = root) async throws -> [URL] {
         let manager = FileManager.default
@@ -124,14 +185,18 @@ extension Library {
             guard UUID(uuidString: String(folder.lastPathComponent.dropFirst(9))) != nil else { continue }
             do {
                 let writer = try Writer(resuming: folder)
-                let files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
-                guard try files.allSatisfy({
-                    guard let file = RecordingFile(rawValue: $0.lastPathComponent),
-                          file != .frames, file != .cache else { return false }
-                    let values = try $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                try migrate(folder, pending: true)
+                let files = try manager.contentsOfDirectory(atPath: folder.path)
+                guard Set(files).isSubset(of: known), !files.contains(RecordingFile.frames.rawValue) else { continue }
+                let data = folder.appending(path: RecordingFile.data.rawValue)
+                let children = try manager.contentsOfDirectory(atPath: data.path).map { "data/" + $0 }
+                let paths = files.filter { $0 != RecordingFile.data.rawValue } + children
+                guard try paths.allSatisfy({ path in
+                    guard let file = RecordingFile(rawValue: path), file != .cache else { return false }
+                    let values = try folder.appending(path: path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     return values.isRegularFile == true && values.isSymbolicLink != true
                 }) else { continue }
-                if let url = try await writer.recover(files: Set(files.map(\.lastPathComponent))) {
+                if let url = try await writer.recover(files: Set(paths)) {
                     recovered.append(url)
                 }
             } catch POSIXError.EAGAIN { continue }
