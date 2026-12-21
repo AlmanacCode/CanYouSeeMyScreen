@@ -102,3 +102,51 @@ rarely need their own picture.
 - Its sentence-alignment complaint has a known cause: in the same evening's
   takes every word time was interpolated because Apple's timing pass was cut
   off after 400 ms. That is fixed in code, unverified on a real long take.
+
+## Follow-up answers from the same agent
+
+Its own caveat: these are recollections of one task, and the counterfactuals are
+its best guess, not measurements.
+
+**1. Would one contact sheet have covered the 12–22 s gap?** Yes, with zero full
+frames. All it needed there was which region the pointer was in for each
+sentence (title bar, rail, empty pane space), and a tile shows that. Of about 16
+frames opened, roughly 10 were "where is the pointer / which screen state is
+this" and a sheet would have replaced them. About 5 or 6 it would still have
+opened full size to read labels (the swapped pane's "‹ Items" header, "On this
+page", the list of names, the Me rows). So a sheet cuts opens by more than half,
+not to zero.
+
+**2. Full frame with the ring, or a crop round the pointer?** Full frame, for
+this task. The complaints were about layout, so the meaning of "this" was its
+position in the whole window.
+- "Maybe it could be here" (about 21 s): the pointer was on empty pane space. A
+  crop of empty space says nothing.
+- "Everything goes to the bottom" (about 28–31 s): the point was the whole
+  pane's height, not what was under the pointer.
+- A crop would have been better for "I don't understand what this is" (about
+  78–83 s), where the pointer was on one header label and the 1280×720 frame was
+  soft.
+Wanted by default: the full frame, plus the crop offered beside it for sentences
+where the pointer rests on text. If only one, the full frame.
+
+**3. With no skill installed, what would it have done?** Listed the folder and
+opened README.md, the only obvious entry point. The README's last two lines did
+lead to `cysms frame`, `--clean` and `motion --strip`. Gaps: no path to the
+binary (it knew `~/.local/bin/cysms` only from the skill), and no mention of
+`grid`, `--focus`, `show --grep`, or that `frame` takes several targets and
+event IDs. "So the README alone gets an agent to one-frame-at-a-time, which is
+exactly the slow path I took even with the skill." The skill named `grid` in one
+line ("to find a timestamp"), which it read as a search tool for when lost, not
+as the cheaper way to cover a gap. "A README line placed at the gap itself would
+have changed what I did; a tool list at the bottom did not."
+
+**On sheets and small text.** A sheet is safe for when and where (screen state,
+pointer region, which pane is showing) and unsafe for what it says. Two things
+would keep agents honest: print "locate only; open the full frame to read text"
+with the sheet's path, and stamp each tile with its event ID as well as its time
+so the follow-up is one step.
+
+**Unasked addition.** `frame` printing hashed `.cache` paths cost more than the
+number of calls did; it had to keep its own list of which hash was which second.
+Naming the file by time, as the selected frames already are, would fix that.
