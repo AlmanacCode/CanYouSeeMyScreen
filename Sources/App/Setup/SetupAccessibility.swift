@@ -1,0 +1,88 @@
+import AppKit
+import Coast
+
+extension SetupView {
+    func spokenText(
+        _ text: String, _ style: TypeStyle, _ x: CGFloat, _ y: CGFloat, _ color: NSColor = .white,
+        left: Bool = false
+    ) {
+        instructions.append(text)
+        Canvas.text(text, style, x, y, color, left: left)
+    }
+    func label(_ item: Action) -> String {
+        switch item {
+        case .close: return "Close"
+        case .minimize: return "Minimize"
+        case .advance: return stage == .copied ? "Paste" : stage == .pasted ? "Send" : primary
+        case .skip: return "Not now"
+        case .skill: return "See the skill"
+        case .voice(let flow):
+            return flow
+                ? "Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac."
+                : "Apple Speech. Works offline on this Mac."
+        case .agent(let i): return Layout.agents[i]
+        case .play: return "Play or pause"
+        case .seek: return "Recording position"
+        }
+    }
+    func updateAccess() {
+        if stage == .welcome { instructions.append("Everything stays on this Mac.") }
+        if stage == .trySay { instructions.insert("Say Can you see my screen?", at: 0) }
+        if stage == .juniperCircled { instructions.append("Say Make this button bigger") }
+        if stage == .agents {
+            instructions.append(
+                "Install the command and skill so your agents can watch the recordings you paste.")
+        }
+        if [.juniperHold, .ready].contains(stage) { instructions.insert("fn and control", at: 1) }
+        if [.handsHold, .handsHeld, .handsStop].contains(stage) {
+            instructions.insert("fn and control", at: 2)
+        }
+        if stage == .handsHold || stage == .handsHeld { instructions.append("space") }
+        if stage == .copied { instructions.insert("command V", at: instructions.count - 1) }
+        if stage == .pasted { instructions.insert("return", at: instructions.count - 1) }
+        if let notice { instructions.append(notice) }
+        let summary = instructions.joined(separator: " ")
+        if accessibilityLabel() != summary {
+            setAccessibilityLabel(summary)
+            if window != nil { NSAccessibility.post(element: self, notification: .layoutChanged) }
+        }
+    }
+    override func accessibilityChildren() -> [Any]? {
+        guard let window else { return [] }
+        let controls =
+            targets + [
+                (.close, CGRect(x: 15, y: 17, width: 12, height: 12)),
+                (.minimize, CGRect(x: 34, y: 17, width: 12, height: 12)),
+            ]
+        let player = subviews.compactMap { $0 as? RecordingPlayer }.first
+        let playback = player?.accessibilityChildren() as? [AccessibleControl]
+        return controls.map { item, frame in
+            if let playback, playback.count == 2 {
+                if item == .play { return playback[0] }
+                if item == .seek { return playback[1] }
+            }
+            let child = AccessibleControl { [weak self] delta in
+                guard let self else { return }
+                action?(item, item == .seek ? min(1, max(0, playerPosition + delta * 0.05)) : 0)
+            }
+
+            child.setAccessibilityParent(self)
+            child.setAccessibilityFrame(window.convertToScreen(convert(frame, to: nil)))
+            child.setAccessibilityLabel(label(item))
+            child.setAccessibilityRole(.button)
+            switch item {
+            case .voice(let wispr):
+                child.setAccessibilityRole(.radioButton)
+                child.setAccessibilityValue((stage == .voice) == wispr)
+            case .agent(let i):
+                child.setAccessibilityRole(.checkBox)
+                child.setAccessibilityValue(flow.selected.contains(i))
+            case .seek:
+                child.setAccessibilityRole(.slider)
+                child.setAccessibilityValue(playerPosition)
+            default: break
+            }
+            return child
+        }
+    }
+}

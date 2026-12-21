@@ -1,0 +1,44 @@
+setup ordered 49782.92026725001
+pointer screen true
+screen 1512 982 2.0 true drawAsk (1600.0, 968.0)
+screen 1920 1080 2.0 true drawAsk (1600.0, 968.0)
+screen 1920 1080 2.0 true drawAsk (1600.0, 968.0)
+checkpoint round trips 34 34
+controls welcome true Start | Close | Minimize
+controls mic true Allow microphone | Close | Minimize
+controls refused true Open System Settings | Close | Minimize
+controls screen true Open System Settings | Close | Minimize
+controls reopen true Reopen | Close | Minimize
+controls keys true Open System Settings | Close | Minimize
+controls voice true Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac. | Apple Speech. Works offline on this Mac. | Continue | Close | Minimize
+controls apple true Wispr Flow. Sends audio to Wispr for transcription. Your screen stays on this Mac. | Apple Speech. Works offline on this Mac. | Continue | Close | Minimize
+controls agents true See the skill | Codex | Claude Code | Cursor | Gemini CLI | Connect 4 agents | Close | Minimize
+controls tryHold true Close | Minimize
+controls trySay true Close | Minimize
+controls tryStop true Close | Minimize
+controls tryReplay true Play or pause | Recording position | Next | Close | Minimize
+controls drawAsk true Close | Minimize
+controls drawHeld true Close | Minimize
+controls drawTracing true Close | Minimize
+controls drawStop true Close | Minimize
+controls drawReplay true Play or pause | Recording position | Next | Close | Minimize
+controls bridge true Try it | Close | Minimize
+controls juniperHold true Close | Minimize
+controls juniperHeld true Close | Minimize
+controls juniperCircle true Close | Minimize
+controls juniperCircled true Close | Minimize
+controls juniperStop true Close | Minimize
+controls copied true Paste | Close | Minimize
+controls pasted true Send | Close | Minimize
+controls done true Next | Close | Minimize
+controls handsHold true Close | Minimize
+controls handsHeld true Close | Minimize
+controls handsLocked true Close | Minimize
+controls handsStop true Close | Minimize
+controls handsStopped true Next | Close | Minimize
+controls login true Open at login | Not now | Close | Minimize
+controls ready true Done | Close | Minimize
+active true key true
+tap down model trySay window trySay
+posted chord trySay trySay true
+tap up model tryHold window tryHold

@@ -20,3 +20,5 @@ experiments/probes/**/.cache/
 design/native/setup/*-chrome.png
 design/native/setup/*-native.png
 design/native/setup/flight-*.png
+# Per-state review captures for the app windows are rebuilt by design/native/app/*.py; the paired sheets are kept.
+design/native/app/*.png

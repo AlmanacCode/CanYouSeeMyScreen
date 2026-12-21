@@ -22,7 +22,20 @@ boundary for permissions, transcription, agent setup, the tap, publishing
 and login. MacSetup temporarily routes the coordinator's shortcut through
 the lesson while the window is active. Incomplete takes are cancelled.
 The practice paste and response are local exercises. Nothing is sent to an agent.
-Live replay uses AVPlayerLayer. The fixture draws a miniature lesson.
+Stage.checkpoint persists the current step. Interrupted holds, reviews and
+the sample chat restart at the safe entry to that lesson. Setup never
+silently resumes capture. The close action requests cancellation and waits
+up to five seconds for the coordinator to finish.
+
+RecordingPlayer is shared by Setup and Recordings. Give its frame room for
+the movie and the transport, add it as a subview and call
+`try await player.open(folder: folder, autoplay: true)`. Call `stop()`
+on dismissal. RecordingMedia reads the published folder off the main
+thread. The pointer is separate from the video. Positions are looked up
+by timestamp and mapped into the aspect-fit rectangle. AVAssetReader
+decodes the movie audio to floating point samples for the waveform.
+The gallery draws a decoded still from the same media and transport.
+Pass `--recording DIR` to render another folder in a single replay state.
 
 ## Evidence
 
@@ -35,6 +48,9 @@ scripts/test.sh
 .build/debug/CanYouSeeMyScreen --setup-state drawTracing --png /tmp/trace.png
 scripts/setup-sheets.sh
 python3 design/native/launch.py
+uv run --no-project --with pillow --with numpy --with playwright python design/native/setup/one_scale.py
+zsh design/native/setup/pace.sh > design/native/setup/presented.txt
+uv run --no-project --with pillow --with numpy python design/native/setup/report.py
 uptime
 .build/debug/CanYouSeeMyScreen --setup --measure-setup --pace
 uptime
@@ -48,29 +64,38 @@ The [per-state table](../../design/native/setup/differences.md) compares
 1600 × 968 renders before downsampling. [Sampled colours](../../design/native/setup/samples.md)
 are separate from the whole-image error.
 
-The source artwork for the sky, frosted sky, stationary keyboard surround,
-dotted paper, coffee illustration and logos was exported from the prototype.
-The controls, instructions, active keys, strokes, ring and Subscribe button
-are drawn by Swift. Re-export artwork only when intentionally changing the
-reference, using the reference script's --art option.
+## Backdrop
+
+FirstLight draws into a CAMetalLayer behind the AppKit view. Both gallery
+and window use the same shader. Each SkyFrame carries a solar altitude,
+ambient clock, lamp flash and shading. The palette, sun path and reflections
+are evaluated at that altitude. Reduce Motion freezes the clock and skips
+the transition. AppKit occlusion pauses updates. The frosted rows use a
+Metal Performance Shaders Gaussian blur of the current sky.
+
+The 472,443-byte material map holds coverage and material identifiers
+from the frozen paths, paper, stars and water. It holds no colour frames.
+The cloud and foliage planes share storage. Foliage above the cloud
+texture boundary uses the otherwise empty foam channel. To rebuild the map
+run `uv run --no-project --with playwright --with pillow --with numpy python design/native/setup/geometry.py`.
+The small Juniper export has its own illustration.py beside that script.
+The stationary keyboard surround, dotted paper, Juniper illustration and
+logos remain assets. Avoid the historical reference exporter’s art option
+which writes obsolete sky images.
+
 The bundled Lobe MIT and Host Grotesk OFL notices travel with Coast.
 Cursor and Wispr artwork has no verified redistribution clearance.
 See [asset notes](../../design/prototype/NOTES.md).
 
 ## Limits
 
-- [Crops](../../design/native/setup/crops.jpg) cover type, row blur, keys,
-  guide, chat, replays and the recall keys. Core Text spacing, symbol
-  shapes, outlines, shadows and raster scaling still differ. The gallery
-  replay omits the simulated desktop, pointer and notch. There is no
-  automated proof that all elements are within two points.
-- The coast interpolates exported skies. Stars and water are static between
-  steps. The lamp and seven glints are native. Timing sheets sample the
-  animation clock, including the actual Metal kernel for flight. They do
-  not measure displayed frames. The live timing run drives fixture inputs
-  in an AppKit window. Rows give state, callback count, display period in
-  ms, maximum gap in ms and estimated missed intervals. Load is recorded
-  before and after. The launch timer ends after displayIfNeeded.
+See [measurements and sign-off](../../design/native/setup/README.md)
+for actual frame presentation, load, elapsed launch time, control checks
+and crops. Full parity at 1× and 2× remains unproven. The flight uses
+Motion’s original centered geometry. A window dragged off-center can
+finish away from the notch. The replay locator reads the newly published
+clipboard path. A direct coordinator callback would avoid that dependency.
+
 - AgentSetup is empty. Directory detection is a hint only. Selecting agents
   reports the missing installer. Deselecting all continues without installing.
   The experimental skill calls verbs the production CLI does not implement.
@@ -79,7 +104,3 @@ See [asset notes](../../design/prototype/NOTES.md).
 - The welcome promise conflicts with Wispr cloud transcription. Compare
   [Welcome](../../design/native/setup/01-pairs.jpg) and
   [transcription](../../design/native/setup/02-pairs.jpg).
-- The app has not been tested with grants, login restart, real shortcut
-  hardware, captured lesson playback, or a signed rebuild. The replay
-  locator uses the coordinator's freshly published paste. Prefer a direct
-  folder callback once Coordinator can be changed.

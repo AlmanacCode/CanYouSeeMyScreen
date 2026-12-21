@@ -17,3 +17,20 @@ import Testing
     #expect(bindings.contains(WisprBinding(keys: [63, 59], action: "lens")))
     #expect(bindings.contains(WisprBinding(keys: [53], action: "dismiss")))
 }
+
+@Test func commandModeControlsOnlyLens() throws {
+    for (field, enabled) in [
+        (#""commandModeEnabled":false,"#, false),
+        (#""commandModeEnabled":true,"#, true),
+        (#""commandModeEnabled":"unknown","#, true),
+        ("", true)
+    ] {
+        let json = """
+        {"activeDictationSession":null,"user":{\(field)"shortcuts":{"63":"ptt","59+63":"lens"}}}
+        """
+        let prefs = try JSONDecoder().decode(FlowPreferences.self, from: Data(json.utf8))
+        let bindings = try prefs.bindings()
+        #expect(bindings.first { $0.action == "lens" }?.active == enabled)
+        #expect(bindings.first { $0.action == "ptt" }?.active == true)
+    }
+}

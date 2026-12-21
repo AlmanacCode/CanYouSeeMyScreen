@@ -4,10 +4,22 @@ import CoreGraphics
 import CoreImage
 import VideoToolbox
 
-public struct Settings: Sendable {
-    public let height = 1080
-    public let width = 1920
-    public let fps: Int32 = 30
+public struct Settings: Sendable, Equatable {
+    public enum Resolution: Int, Sendable { case hd = 720, fullHD = 1080 }
+    public enum Rate: Int32, Sendable { case low = 15, normal = 30, high = 60 }
+    public let resolution: Resolution
+    public let rate: Rate
+    public let microphone: String?
+    public var height: Int { resolution.rawValue }
+    public var width: Int { height * 16 / 9 }
+    public var fps: Int32 { rate.rawValue }
+    let codec = AVVideoCodecType.h264
+    let bitRate = 8_000_000
+    public init(resolution: Resolution = .fullHD, rate: Rate = .normal, microphone: String? = nil) {
+        self.resolution = resolution
+        self.rate = rate
+        self.microphone = microphone
+    }
     let sourcePixelFormat = kCVPixelFormatType_32BGRA
 }
 
@@ -38,7 +50,7 @@ final class Movie {
         writer.shouldOptimizeForNetworkUse = false
 
         let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: settings.codec,
             AVVideoWidthKey: settings.width,
             AVVideoHeightKey: settings.height,
             AVVideoEncoderSpecificationKey: [
@@ -50,7 +62,7 @@ final class Movie {
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ],
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: 8_000_000,
+                AVVideoAverageBitRateKey: settings.bitRate,
                 AVVideoExpectedSourceFrameRateKey: settings.fps,
                 AVVideoMaxKeyFrameIntervalDurationKey: 1.0,
                 AVVideoMaxKeyFrameIntervalKey: settings.fps,

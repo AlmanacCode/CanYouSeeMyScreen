@@ -109,20 +109,29 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
 final class Microphone: @unchecked Sendable {
     private let session = AVCaptureSession()
     private let control = DispatchQueue(label: "screen.microphone", qos: .userInitiated)
-    func prepare(_ sink: Samples) async throws {
+    func prepare(_ sink: Samples, deviceID: String? = nil) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             control.async {
                 do {
-                    if self.session.inputs.isEmpty {
-                        guard let device = AVCaptureDevice.default(for: .audio) else { throw CaptureError.microphonePermission }
+                    let preferred = deviceID.flatMap { AVCaptureDevice(uniqueID: $0) }
+                    guard let device = preferred ?? AVCaptureDevice.default(for: .audio) else {
+                        throw CaptureError.microphonePermission
+                    }
+                    if (self.session.inputs.first as? AVCaptureDeviceInput)?.device.uniqueID != device.uniqueID {
                         let input = try AVCaptureDeviceInput(device: device)
                         let output = AVCaptureAudioDataOutput()
-                        guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
+                        let previous = self.session.inputs.first
+                        self.session.beginConfiguration()
+                        defer { self.session.commitConfiguration() }
+                        if let previous { self.session.removeInput(previous) }
+                        guard self.session.canAddInput(input),
+                              !self.session.outputs.isEmpty || self.session.canAddOutput(output) else {
+                            if let previous { self.session.addInput(previous) }
                             throw CaptureError.cannotAddInput
                         }
                         output.setSampleBufferDelegate(sink, queue: sink.queue)
                         self.session.addInput(input)
-                        self.session.addOutput(output)
+                        if self.session.outputs.isEmpty { self.session.addOutput(output) }
                     }
                     done.resume()
                 } catch { done.resume(throwing: error) }

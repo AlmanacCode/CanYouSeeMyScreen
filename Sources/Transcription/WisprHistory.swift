@@ -16,6 +16,19 @@ struct FlowPreferences: Decodable {
         let shortcuts: [String: String]?
         let email: String?
         let localDataPolicy: String?
+        let commandModeEnabled: Bool?
+
+        private enum Keys: CodingKey { case shortcuts, email, localDataPolicy, commandModeEnabled }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Keys.self)
+            shortcuts = try values.decodeIfPresent([String: String].self, forKey: .shortcuts)
+            email = try values.decodeIfPresent(String.self, forKey: .email)
+            localDataPolicy = try values.decodeIfPresent(String.self, forKey: .localDataPolicy)
+            // An unrecognized switch value cannot establish that a feature is disabled.
+            do { commandModeEnabled = try values.decodeIfPresent(Bool.self, forKey: .commandModeEnabled) }
+            catch DecodingError.typeMismatch { commandModeEnabled = nil }
+        }
     }
     let user: User?
     let activeDictationSession: Session?

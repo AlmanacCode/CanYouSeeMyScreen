@@ -29,6 +29,19 @@ extension NSScreen {
     var onDisplay: ((UInt32) -> Void)?
     var onStop: (() -> Void)?
     var demo = false
+    var onMenu: (() -> Void)?
+    var onMode: ((Mode) -> Void)?
+    var menuWindow: NSWindow? { status.button?.window }
+    var showingCopy: Bool { mode == .copied }
+    func repaint() {
+        surfaces.forEach { $0.apply(Paint()) }
+        updateMenu()
+    }
+    private lazy var idleIcon = Coast.menuIcon()
+    private func updateMenu() {
+        status.button?.image = mode == .locked || mode == .recording
+            ? Coast.recordingIcon(idleIcon, paint: Paint()) : idleIcon
+    }
 
     func mount() {
         link?.invalidate()
@@ -43,7 +56,7 @@ extension NSScreen {
             s.panel.orderOut(nil)
             return s
         }
-        status.button?.image = Coast.menuIcon()
+        updateMenu()
         status.button?.target = self
         status.button?.action = #selector(openMenu)
         current = nil
@@ -51,6 +64,7 @@ extension NSScreen {
     }
 
     @objc private func openMenu() {
+        if mode == .idle, let onMenu { onMenu(); return }
         let menu = NSMenu()
         if mode == .locked {
             menu.addItem(withTitle: "Stop recording", action: #selector(stop), keyEquivalent: "").target = self
@@ -99,7 +113,8 @@ extension NSScreen {
             current.pill.displayIfNeeded()
         }
         current.edge.isHidden = next != .recording
-        status.button?.contentTintColor = next == .locked || next == .recording ? Paint().drawing : nil
+        updateMenu()
+        onMode?(next)
         if next != .recording { latest = nil; current.trail.lift() }
         if next == .idle { current.clearInk() }
         animate()

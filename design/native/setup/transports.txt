@@ -1,0 +1,12 @@
+waveform (0.0, 0.0, 372.0, 211.0) (70.0, 211.0, 260.0, 37.0) ["Play Paused", "Recording position 0"]
+right 0.5 ["Play Paused", "Recording position 1"]
+left 0.0
+space 0.0912016915 ["Pause Playing", "Recording position 0.182403383"]
+space 0.0935418585 ["Play Paused", "Recording position 0.187083717"]
+increment 0.5933333333333334 ["Play Paused", "Recording position 1.186666666666667"]
+plain (0.0, 0.0, 372.0, 223.5) (55.58, 223.5, 281.5, 24.5) ["Play Paused", "Recording position 0"]
+right 0.5 ["Play Paused", "Recording position 1"]
+left 0.0
+space 0.120261413 ["Pause Playing", "Recording position 0.240522826"]
+space 0.123618267 ["Play Paused", "Recording position 0.247236534"]
+increment 0.6233333333333333 ["Play Paused", "Recording position 1.246666666666667"]

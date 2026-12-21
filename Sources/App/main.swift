@@ -38,16 +38,22 @@ enum Permissions {
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let coordinator = Coordinator()
+    private lazy var windows = AppWindows(coordinator)
     private var setup: SetupController?
     private var timing: SetupTiming?
     private var preparing = false
     private var installed = false
     private let demo = CommandLine.arguments.contains("--demo")
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let path = CommandLine.arguments.firstIndex(of: "--check-windows"), CommandLine.arguments.indices.contains(path + 1) {
+            Task { await windows.runCheck(URL(fileURLWithPath: CommandLine.arguments[path + 1])) }
+            return
+        }
         if !demo && (!UserDefaults.standard.bool(forKey: "setupComplete") || CommandLine.arguments.contains("--setup")) {
             preparing = true
             setup = SetupController(MacSetup(coordinator)) { [weak self] in
                 self?.setup = nil
+                self?.windows.install()
                 self?.preparing = false
                 self?.refresh()
             }
@@ -69,6 +75,8 @@ enum Permissions {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if setup != nil { return }
+        windows.install()
+        if windows.permission != nil { return }
         preparing = true
         Task {
             await Permissions.request()
@@ -134,9 +142,13 @@ if CommandLine.arguments.contains("--status") {
 }
 let app = NSApplication.shared
 do {
+    if try AppWindows.gallery(CommandLine.arguments) { exit(0) }
     if try SetupView.gallery(CommandLine.arguments) { exit(0) }
 } catch {
-    FileHandle.standardError.write(Data("Could not render setup. Use --setup-states or --setup-state NAME --png PATH.\n".utf8))
+    let message = CommandLine.arguments.contains("--app-gallery")
+        ? "Could not render app windows. Check the gallery folder and try again."
+        : "Could not render setup. Use --setup-states or --setup-state NAME --png PATH."
+    FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(1)
 }
 app.setActivationPolicy(.accessory)

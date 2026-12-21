@@ -5,7 +5,8 @@ import AVFoundation
 private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
 
 @MainActor public final class Recorder {
-    public let settings = Settings()
+    public private(set) var settings = Settings()
+    private var revision = 0
     private let samples = Samples()
     private let microphone = Microphone()
     private var content: SCShareableContent?
@@ -20,6 +21,36 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
     private var warming: Task<Void, Never>?
     public init() {}
 
+    // A later edit supersedes an earlier one, even if it restores the current value.
+    public func apply(_ new: Settings) async throws {
+        revision += 1
+        let request = revision
+        guard new != settings else { return }
+        while busy || active {
+            try await Task.sleep(for: .milliseconds(25))
+            guard request == revision else { return }
+        }
+        guard new != settings else { return }
+        guard let display, content != nil else { settings = new; return }
+        busy = true
+        defer { busy = false }
+        let old = settings
+        settings = new
+        do {
+            try configure(display)
+            if old.microphone != new.microphone {
+                warming?.cancel()
+                warming = nil
+                microphone.stop()
+                try await microphone.prepare(samples, deviceID: new.microphone)
+            }
+        } catch {
+            settings = old
+            stream = nil
+            throw error
+        }
+    }
+
     public func prepare(display: CGDirectDisplayID, excluding windows: Set<CGWindowID>) async throws {
         guard !busy, !active else { throw CaptureError.busy }
         busy = true
@@ -28,7 +59,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw CaptureError.microphonePermission
         }
-        try await microphone.prepare(samples)
+        try await microphone.prepare(samples, deviceID: settings.microphone)
         content = try await shareableContent(onScreenOnly: false)
         excluded = windows
         try configure(display)

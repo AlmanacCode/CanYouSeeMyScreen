@@ -1,0 +1,15 @@
+"""Export the small Juniper illustration without the interactive button or shadow."""
+from pathlib import Path
+path=Path('design/native/reference.py').resolve()
+__file__=str(path)
+exec(path.read_text().split("show(0,'welcome')")[0])
+p.evaluate("S.fresh=true;go(7);S.alt=S.to;bridge();S.fresh=true;practiceSite()")
+wait(120)
+p.evaluate('S.phase=1;S.copied=true;offerPaste()')
+wait(540)
+p.add_style_tag(content="""html,body,.proto,#display,#display>.scale,#setup,.stage{background:transparent!important;box-shadow:none!important}body *{visibility:hidden!important}.browser,.browser *{visibility:visible!important}#lasso,#lasso *,#sub6{visibility:hidden!important}.browser{box-shadow:none!important}""")
+e=p.locator('#stage .browser')
+print(e.bounding_box())
+e.screenshot(path=assets/'juniperSmall.png',omit_background=True)
+browser.close()
+pw.stop()
