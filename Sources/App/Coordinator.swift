@@ -24,7 +24,9 @@ import Transcription
     }
     var onTranscribing: ((Bool) -> Void)?
     private var speech: Task<Dictation.Result, Never>?
-    private var issue: String?
+    private var interruptions: [String] = []
+    private var pendingManifests = 0
+    var needsDrain: Bool { phase.live || phase == .finishing || pendingManifests > 0 }
     private var dropped = false
     private var quitting = false
     private var switching: Task<Void, Never>?
@@ -34,7 +36,7 @@ import Transcription
     private var generation = 0
     var root = Library.root
     var clipboard = NSPasteboard.general
-    var report: ((String) -> Void)?
+    var report: ((TakeReport) -> Void)?
     lazy var shortcut = ShortcutMonitor { [weak self] event, time in
         DispatchQueue.main.async { self?.handle(event, at: time) }
     } {
@@ -50,7 +52,7 @@ import Transcription
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if phase == .finishing { indicator.show(.finishing) }
-                    else if !recorder.available { show(CaptureError.busy) }
+                    else if !recorder.available || !ready { unavailable() }
                 }
                 return false
             }
@@ -110,8 +112,14 @@ import Transcription
     }
 
     func handle(_ event: ShortcutEvent, at time: UInt64 = DispatchTime.now().uptimeNanoseconds) {
-        guard ready else { return }
-        if event == .down && (quitting || !recorder.available) { return }
+        guard ready else {
+            if event == .down { unavailable() }
+            return
+        }
+        if event == .down && (quitting || !recorder.available) {
+            if !quitting { unavailable() }
+            return
+        }
         if event == .warm {
             if phase == .idle || phase == .copied {
                 let now = DispatchTime.now().uptimeNanoseconds
@@ -207,10 +215,10 @@ import Transcription
 
     func interrupt(_ reason: String) {
         guard phase.live || phase == .finishing else { return }
-        issue = issue ?? reason
+        if !interruptions.contains(reason) { interruptions.append(reason) }
         if phase.live {
             handle(.up)
-            shortcut.interrupt()
+            shortcut.endGesture()
         }
     }
 
@@ -218,7 +226,7 @@ import Transcription
         quitting = true
         interrupt("The app quit during recording.")
         let deadline = ContinuousClock.now + .seconds(12)
-        while phase == .finishing && .now < deadline {
+        while needsDrain && .now < deadline {
             do { try await Task.sleep(for: .milliseconds(25)) }
             catch { return }
         }
@@ -227,34 +235,48 @@ import Transcription
     private func stopLocked() {
         guard phase == .locked else { return }
         handle(.up)
-        shortcut.interrupt()
+        shortcut.endGesture()
     }
 
-    private func published(notice: String?, savedOnly: Bool = false) {
-        transcribing = false
+    private func unavailable() {
+        guard phase.acceptsRecording else { return }
+        copied?.cancel()
+        indicator.show(.unavailable, notice: recorder.available
+            ? "Can’t start recording — check Screen Recording access."
+            : "Screen capture is closing — try again in a few seconds.")
+        copied = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if phase.acceptsRecording {
+                _ = phase.accept(.reset)
+                indicator.show(.idle)
+            }
+        }
+    }
+
+    private func published(folder: URL, notice: String?, copiedToBoard: Bool) {
         _ = phase.accept(.published)
-        indicator.show(.copied, notice: notice, savedOnly: savedOnly)
-        if let notice { report?(notice) }
-        if !savedOnly { report?("copied") }
+        indicator.show(.copied, notice: notice, savedOnly: !copiedToBoard)
         copied = Task {
             do { try await Task.sleep(for: .seconds(notice == nil ? 1.6 : 4)) }
             catch { return }
             if phase.accept(.reset) { indicator.show(.idle) }
         }
+        report?(.saved(folder: folder, copied: copiedToBoard))
+    }
+
+    private func clearTake() {
+        pending = nil
+        audio = nil
+        speech = nil
+        flow = nil
+        paste = nil
+        interruptions.removeAll()
+        desiredDisplay = nil
+        trace = Trace(start: 0)
+        transcribing = false
     }
 
     private func end(_ time: UInt64, cancel: Bool) async {
-        defer {
-            pending = nil
-            audio = nil
-            speech = nil
-            flow = nil
-            paste = nil
-            transcribing = false
-            issue = nil
-            desiredDisplay = nil
-            trace = Trace(start: 0)
-        }
         var take = Take.recording
         var notice: String?
         do {
@@ -262,6 +284,8 @@ import Transcription
                 if cancel { throw CancellationError() }
                 throw CaptureError.notRecording
             }
+            var snapshotCount = 0
+            var identity: UInt64 = 0
             var transcript = Transcript(text: "", words: [], issue: "Dictation did not start.")
             var timings: Task<[Word], Never>?
             let folder = try await take.finish(cancel: cancel, stop: { discard in
@@ -280,7 +304,9 @@ import Transcription
                 let settings = recorder.settings
                 var manifest = Manifest(date: date, duration: capture.recoveredDuration ?? trace.seconds(time),
                                         width: settings.width, height: settings.height)
-                manifest.interruption = issue ?? capture.interruption
+                snapshotCount = interruptions.count
+                let reasons = interruptions + [capture.interruption].compactMap { $0 }
+                if !reasons.isEmpty { manifest.interruption = reasons.joined(separator: " ") }
                 manifest.audioEndedAt = capture.audioEndedAt
                 if dropped || capture.speechGap || capture.audioEndedAt != nil {
                     transcript.partial = true
@@ -288,7 +314,6 @@ import Transcription
                 manifest.partial = transcript.partial
                 if let reason = transcript.issue {
                     NSLog("Transcription: %@", reason)
-                    if transcript.engine == nil { report?("transcription \(reason)") }
                 }
                 if flow != nil && transcript.engine == "apple-local" {
                     notice = transcript.issue
@@ -298,41 +323,81 @@ import Transcription
                 else if transcript.partial == true { notice = "Partial" }
                 else if transcript.engine == nil { notice = "No speech" }
                 let data = Recording(manifest: manifest, transcript: transcript, events: trace.events)
+                identity = try Take.directoryID(pending.movie.deletingLastPathComponent())
                 return try await Task.detached { try pending.publish(data) }.value
             }
             guard let folder else { throw CancellationError() }
             let result = Dictation.Result(transcript: transcript, timings: timings)
-            defer {
-                Task.detached(priority: .utility) {
-                    do {
-                        try await result.finalize(in: folder)
-                        try await Index.build(folder)
-                    } catch { NSLog("Recording timings or index: %@", error.localizedDescription) }
-                }
-            }
-            try (paste ?? RecordingPaste(clipboard)).publish(Library.paste(transcript.text, folder: folder),
-                dictation: transcript.text, attemptedAt: flow?.attemptedAt, flow: flow)
-            published(notice: notice)
+            let clipboardFailure: Error?
+            do {
+                try (paste ?? RecordingPaste(clipboard)).publish(Library.paste(transcript.text, folder: folder),
+                    dictation: transcript.text, attemptedAt: flow?.attemptedAt, flow: flow)
+                clipboardFailure = nil
+            } catch { clipboardFailure = error }
+            let late = interruptions.dropFirst(snapshotCount)
+            if !late.isEmpty && notice == nil { notice = "Interrupted" }
+            complete(folder: folder, identity: identity, result: result,
+                     late: late.isEmpty ? nil : late.joined(separator: " "), shutdown: recorder.shutdown)
+            clearTake()
+            published(folder: folder, notice: notice, copiedToBoard: clipboardFailure == nil)
+            if let clipboardFailure, report == nil, !quitting { show(clipboardFailure) }
         } catch {
             speech?.cancel()
             audio?.finish()
             _ = await speech?.value
-            if error is RecordingPaste.Failure {
-                published(notice: notice, savedOnly: true)
-            } else {
-                _ = phase.accept(.reset)
+            let retained = pending?.movie
+            clearTake()
+            _ = phase.accept(.reset)
+            if cancel && error is CancellationError {
                 indicator.show(.idle)
+                report?(.cancelled)
+                return
             }
-            if cancel && error is CancellationError { report?("cancelled") }
-            else if quitting { NSLog("Recording shutdown: %@", error.localizedDescription) }
-            else if let pending, FileManager.default.fileExists(atPath: pending.movie.path) {
-                show(error, retained: pending.movie)
-            } else { show(error) }
+            if quitting {
+                NSLog("Recording shutdown: %@", error.localizedDescription)
+                return
+            }
+            if let retained, FileManager.default.fileExists(atPath: retained.path) {
+                if case CaptureError.notRecording = error { unavailable() }
+                else if case CaptureError.empty = error { unavailable() }
+                else { indicator.show(.idle) }
+                show(error, retained: retained)
+            } else {
+                unavailable()
+                show(error)
+            }
+        }
+    }
+
+    private func complete(folder: URL, identity: UInt64, result: Dictation.Result, late: String?,
+                          shutdown: Task<String?, Never>?) {
+        pendingManifests += 1
+        let metadata = Task {
+            do {
+                try await Take.finishManifest(in: folder, identity: identity, late: late, shutdown: shutdown)
+            } catch {
+                NSLog("Interrupted recording metadata: %@", error.localizedDescription)
+            }
+            pendingManifests -= 1
+        }
+        Task.detached(priority: .utility) {
+            do {
+                // The timing task can outlast the folder. Check after it settles.
+                _ = await result.timings?.value
+                guard try Take.directoryID(folder) == identity else { return }
+                try await result.finalize(in: folder)
+                await metadata.value
+                guard try Take.directoryID(folder) == identity else { return }
+                try await Index.build(folder)
+            } catch { NSLog("Recording timings or index: %@", error.localizedDescription) }
         }
     }
 
     func show(_ error: Error, retained: URL? = nil) {
-        if let report { report("error \(error)"); return }
+        if let report {
+            report(.failed)
+            return
+        }
         let alert = NSAlert()
         if error is RecordingPaste.Failure {
             alert.messageText = "Recording saved"

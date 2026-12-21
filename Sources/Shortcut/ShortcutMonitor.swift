@@ -141,6 +141,16 @@ public struct ShortcutState {
 
 }
 
+struct TapPolicy: Equatable {
+    let keyboard: Bool
+    let mouse: Bool
+
+    init(paused: Bool, recording: Bool) {
+        keyboard = !paused
+        mouse = !paused && recording
+    }
+}
+
 // Create, start and stop on the main thread. The callback must enqueue any heavy work.
 @MainActor public final class ShortcutMonitor {
     public struct Input: Sendable {
@@ -182,7 +192,10 @@ public struct ShortcutState {
     @discardableResult
     public func start() -> Bool {
         precondition(Thread.isMainThread)
-        guard tap == nil else { return true }
+        guard tap == nil else {
+            tick()
+            return true
+        }
         guard let (port, runLoopSource) = install([.flagsChanged, .keyDown, .keyUp]) else { return false }
         tap = port
         source = runLoopSource
@@ -194,7 +207,6 @@ public struct ShortcutState {
             return false
         }
         self.mouse = mouse
-        CGEvent.tapEnable(tap: mouse, enable: false)
         CFRunLoopAddSource(CFRunLoopGetMain(), mouseSource, .commonModes)
         _ = state.cancel()
         tick()
@@ -237,6 +249,7 @@ public struct ShortcutState {
     public func suspend() {
         suspended = true
         interrupt()
+        rearm()
     }
 
     public func resume() {
@@ -279,10 +292,21 @@ public struct ShortcutState {
         tick()
     }
 
+    // A disabled event does not identify the port. Reconcile both ports
+    // against the current gesture, including when returning from suspension.
+    private func rearm() {
+        let policy = TapPolicy(paused: paused, recording: timer != nil)
+        func set(_ port: CFMachPort?, enabled: Bool) {
+            guard let port, CGEvent.tapIsEnabled(tap: port) != enabled else { return }
+            CGEvent.tapEnable(tap: port, enable: enabled)
+        }
+        set(tap, enabled: policy.keyboard)
+        set(mouse, enabled: policy.mouse)
+    }
+
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            interrupt("Keyboard monitoring stopped.")
-            if let tap, !paused { CGEvent.tapEnable(tap: tap, enable: true) }
+            tick()
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
@@ -327,13 +351,19 @@ public struct ShortcutState {
         return result.swallow
     }
 
-    public func interrupt(_ reason: String = "The recording shortcut was interrupted.") {
+    // A stop already handled by the owner must not report a second interruption.
+    @discardableResult public func endGesture() -> Bool {
         dragging = false
-        guard state.cancel() != nil else { return }
+        guard state.cancel() != nil else { return false }
         timer?.invalidate()
         timer = nil
         drawing = false
-        if let mouse { CGEvent.tapEnable(tap: mouse, enable: false) }
+        rearm()
+        return true
+    }
+
+    public func interrupt(_ reason: String = "The recording shortcut was interrupted.") {
+        guard endGesture() else { return }
         if let onInterruption { onInterruption(reason) }
         else { onEvent(.up, DispatchTime.now().uptimeNanoseconds) }
     }
@@ -346,6 +376,7 @@ public struct ShortcutState {
     }
 
     private func tick() {
+        rearm()
         guard let tap, !paused, !IsSecureEventInputEnabled(),
               CGEvent.tapIsEnabled(tap: tap) else {
             if sleeping { interrupt("The Mac went to sleep.") }
@@ -367,14 +398,14 @@ public struct ShortcutState {
         switch event {
         case .down:
             drawing = true
-            if let mouse { CGEvent.tapEnable(tap: mouse, enable: true) }
             reconcileWhileActive()
+            rearm()
         case .up, .cancel:
             timer?.invalidate()
             timer = nil
             drawing = false
             dragging = false
-            if let mouse { CGEvent.tapEnable(tap: mouse, enable: false) }
+            rearm()
         case .lock: drawing = false
         case .warm: break
         }

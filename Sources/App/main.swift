@@ -46,7 +46,7 @@ enum Permissions {
     private var installed = false
     private let demo = CommandLine.arguments.contains("--demo")
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard coordinator.phase.live || coordinator.phase == .finishing else { return .terminateNow }
+        guard coordinator.needsDrain else { return .terminateNow }
         Task {
             await coordinator.terminate()
             sender.reply(toApplicationShouldTerminate: true)

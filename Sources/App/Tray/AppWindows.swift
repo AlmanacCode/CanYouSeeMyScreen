@@ -60,6 +60,7 @@ import Transcription
         self.coordinator = coordinator
         super.init()
         view.owner = self
+        retention.onChange = { [weak self] moved in self?.updateReservations(moved) }
     }
     func install() {
         let ui = coordinator.indicator
@@ -239,24 +240,51 @@ import Transcription
                 }
                 view.reload()
                 tray.content.needsDisplay = true
-                let removed = try await retention.expire(clips, days: prefs.days, in: archive) {
+                _ = try await retention.expire(clips, days: prefs.days, in: archive) {
                     var protected = self.view.chosen
                     if let detail = self.view.detail { protected.insert(detail.url) }
                     protected.formUnion(self.view.confirmation.map(\.url))
                     return protected
                 }
-                if !removed.isEmpty { refresh() }
-            } catch is CancellationError { return } catch {
+            } catch is CancellationError {
+                return
+            } catch let failure as Retention.Failure {
+                view.notice = failure.localizedDescription
+            } catch {
                 view.notice = "Couldn’t update Recordings. Check the folder in Finder."
             }
         }
     }
-    func remove(_ items: [Clip]) async throws {
-        for clip in items {
-            try Task.checkCancellation()
-            try await archive.delete(clip)
+    func available(_ clip: Clip) -> Bool {
+        !retention.moving.contains(clip.url) && clips.contains {
+            $0.url == clip.url && $0.date == clip.date && $0.identity == clip.identity
         }
-        refresh()
+    }
+    private func updateReservations(_ moved: [Clip]) {
+        if !moved.isEmpty {
+            let removed = Dictionary(uniqueKeysWithValues: moved.map { ($0.url, $0) })
+            clips.removeAll { clip in
+                guard let original = removed[clip.url] else { return false }
+                return original.identity == clip.identity
+            }
+            if clips.isEmpty && tray.target == 1 { tray.position() }
+            view.reload()
+        }
+        view.focused = nil
+        tray.content.focused = nil
+        view.needsDisplay = true
+        tray.content.needsDisplay = true
+    }
+    func remove(_ items: [Clip]) {
+        let batch = retention.reserve(items)
+        guard !batch.isEmpty else { return }
+        Task {
+            do {
+                _ = try await retention.moveReserved(batch, in: archive)
+            } catch {
+                view.notice = error.localizedDescription
+            }
+        }
     }
     func open(_ page: Desk.Page) {
         tray.close()
@@ -281,6 +309,7 @@ import Transcription
     }
     func windowDidResignKey(_ notification: Notification) { view.cancelBinding() }
     func copy(_ clip: Clip) {
+        guard available(clip) else { return }
         do {
             try RecordingPaste(.general).publish(Library.paste(clip.text, folder: clip.url), wispr: false)
             if tray.panel.isVisible {

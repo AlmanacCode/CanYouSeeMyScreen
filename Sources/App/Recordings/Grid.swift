@@ -127,6 +127,11 @@ extension Desk {
                     r.maxY + 14, 12.8, 430,
                     Paint.secondary)
                 Canvas.label(clip.size, r.maxX - 24, r.maxY + 14, 12.8, 430, Paint.metadata, center: true)
+                if owner.retention.moving.contains(clip.url) {
+                    Canvas.box(r, Coast.corner, Paint.dimmer)
+                    Canvas.label("Moving to Trash…", r.midX, r.midY, Layout.status.size, 540, center: true)
+                    continue
+                }
                 if selecting {
                     if chosen.contains(clip.url) {
                         Canvas.box(r.insetBy(dx: -2, dy: -2), 11, .clear, Paint.selection, 2.5)
@@ -141,7 +146,7 @@ extension Desk {
                     (selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play ") + clip.day + " "
                         + clip.time + ", " + clip.length + ", " + String(clip.text.prefix(100)) + clip.spokenNote, clip: clip.url
                 ) { [unowned self] in
-                    guard owner.retention.moving != clip.url else { return }
+                    guard owner.available(clip) else { return }
                     if selecting {
                         if !chosen.insert(clip.url).inserted { chosen.remove(clip.url) }
                     } else {

@@ -1,24 +1,54 @@
 import Foundation
 
-/// Reserve one folder at a time on the UI actor. A click can arrive while an earlier
-/// folder is moving, so the protection check belongs inside the loop.
 @MainActor final class Retention {
-    private(set) var moving: URL?
+    struct Failure: LocalizedError {
+        let clip: Clip
+        let cause: any Error
+
+        var errorDescription: String? {
+            "Check \(clip.url.lastPathComponent) in Finder before trying to move it to Trash again."
+        }
+    }
+
+    private(set) var moving = Set<URL>()
+    var onChange: ([Clip]) -> Void = { _ in }
+
+    // Claim the entire selection in the confirmation handler, before creating a Task.
+    func reserve(_ clips: [Clip]) -> [Clip] {
+        let batch = clips.filter { moving.insert($0.url).inserted }
+        if !batch.isEmpty { onChange([]) }
+        return batch
+    }
+
+    func moveReserved(_ batch: [Clip], in archive: Archive) async throws -> [URL] {
+        var trashed = [URL]()
+        defer {
+            moving.subtract(batch.map(\.url))
+            // Publish successful moves together, even if the next item failed.
+            onChange(Array(batch.prefix(trashed.count)))
+        }
+        for clip in batch {
+            try Task.checkCancellation()
+            do {
+                trashed.append(try await archive.delete(clip))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw Failure(clip: clip, cause: error)
+            }
+        }
+        return trashed
+    }
 
     func expire(
         _ clips: [Clip], days: Int, in archive: Archive,
         protected: () -> Set<URL>
     ) async throws -> [URL] {
-        guard days > 0, moving == nil else { return [] }
+        guard days > 0 else { return [] }
         let cutoff = Date.now.addingTimeInterval(-86400 * Double(days))
-        var trashed = [URL]()
-        for clip in clips where clip.date < cutoff {
-            try Task.checkCancellation()
-            guard !protected().contains(clip.url) else { continue }
-            moving = clip.url
-            defer { moving = nil }
-            trashed.append(try await archive.delete(clip))
-        }
-        return trashed
+        let excluded = protected()
+        let batch = reserve(clips.filter { $0.date < cutoff && !excluded.contains($0.url) })
+        guard !batch.isEmpty else { return [] }
+        return try await moveReserved(batch, in: archive)
     }
 }

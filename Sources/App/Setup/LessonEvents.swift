@@ -2,6 +2,14 @@ import AppKit
 import Coast
 import Shortcut
 
+extension SetupFlow {
+    mutating func savedLesson(copied: Bool) -> Stage? {
+        guard let next = published() else { return nil }
+        // The composer is simulated. Never ask for a paste of unrelated data.
+        return next == .copied && !copied ? .pasted : next
+    }
+}
+
 extension SetupController {
     func shortcut(_ e: ShortcutEvent, _ time: UInt64) -> ShortcutEvent? {
         guard swap == nil, (stage.waiting && flight.window.isKeyWindow) || recording else {
@@ -41,33 +49,28 @@ extension SetupController {
         if old != stage && stage != .juniperCircle { entered = CACurrentMediaTime() }
         view.needsDisplay = true
     }
-    func report(_ message: String) {
-        if message.hasPrefix("transcription ") {
-            // Apple fallback also carries an issue. The published paste is the
-            // lesson's success signal, even when it contains only the video path.
-            view.notice = String(message.dropFirst("transcription ".count))
-            view.needsDisplay = true
-            return
-        }
-        if message == "copied", let next = view.flow.published() {
+    func report(_ message: TakeReport) {
+        switch message {
+        case .saved(let folder, let copied):
+            guard let next = view.flow.savedLesson(copied: copied) else { return }
             if next.replay {
-                do {
-                    let url = try services.recording()
-                    Task {
-                        do {
-                            try await replay.open(
-                                folder: url, autoplay: !view.reduced)
-                            if view.reduced && next == .drawReplay { replay.seek(0.99) }
-                            move(next)
-                        } catch { failed() }
-                    }
-                } catch { failed() }
+                Task {
+                    do {
+                        try await replay.open(folder: folder, autoplay: !view.reduced)
+                        if view.reduced && next == .drawReplay { replay.seek(0.99) }
+                        move(next)
+                    } catch { failed() }
+                }
             } else {
                 move(next)
+                if !copied {
+                    view.notice = "Recording saved. The recording wasn’t copied."
+                    view.needsDisplay = true
+                }
             }
-        } else if message.hasPrefix("error ") {
+        case .failed:
             failed()
-        } else if message == "cancelled" {
+        case .cancelled:
             recording = false
             view.flow.resetLesson()
             view.notice =

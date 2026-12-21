@@ -162,7 +162,8 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
         for (i, clip) in owner.clips.prefix(3).enumerated() {
             hit(
                 .init(x: 11, y: cut.height + 8 + CGFloat(i) * 50, width: 322, height: 50),
-                "Copy " + clip.day + " " + clip.time + ", " + clip.length + clip.spokenNote
+                owner.retention.moving.contains(clip.url) ? "" :
+                    "Copy " + clip.day + " " + clip.time + ", " + clip.length + clip.spokenNote
             ) { [unowned self] in owner.copy(clip) }
         }
         let y = size.height - (owner.clips.isEmpty ? 46 : 39)
@@ -207,7 +208,11 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
                             addToolTip(targets[i].frame, owner: self, userData: nil)
                         }
                     }
-                    Canvas.label("Copy", 294, y + 20, 11.84, 400, Paint.metadata)
+                    if owner.retention.moving.contains(clip.url) {
+                        Canvas.label("Moving to Trash…", 215, y + 20, 11.84, 400, Paint.metadata)
+                    } else {
+                        Canvas.label("Copy", 294, y + 20, 11.84, 400, Paint.metadata)
+                    }
                     Canvas.label(clip.time, 95, y + 12, 13.44, 600, .white)
                     Canvas.label(clip.length, 95, y + 27.5, 11.84, 400, Paint.metadata)
                 }

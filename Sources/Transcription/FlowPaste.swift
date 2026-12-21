@@ -13,16 +13,82 @@ import AppKit
     private static var swallowedDown: pid_t?
     private var uuid: String?
     private var text: String?
+    private var eligible = false
+    private var active: String?
+    private var concealed: String?
+    private var observedCount: Int?
+    private var collecting = false
+    private var monitor: Task<Void, Never>?
+    private let board: NSPasteboard
     var onAttempt: ((Int, String) -> Void)?
 
-    init(pid: pid_t) { self.pid = pid }
-
-    func follow(_ id: String) {
-        uuid = id
-        if currentGesture { Self.pending = self }
+    init(pid: pid_t, board: NSPasteboard = .general) {
+        self.pid = pid
+        self.board = board
     }
 
-    func formatted(_ value: String) { text = value }
+    func follow(_ id: String) {
+        guard currentGesture else { return }
+        uuid = id
+        active = id
+        eligible = true
+        Self.pending = self
+    }
+
+    func observe() {
+        monitor = Task { [weak self] in
+            while let self, waiting {
+                do {
+                    let session = try await Task.detached {
+                        try FlowPreferences.read().activeDictationSession?.uuid
+                    }.value
+                    guard waiting else { return }
+                    refresh(session)
+                    guard waiting else { return }
+                    if collecting || session == nil { readClipboard() }
+                    try await Task.sleep(for: .milliseconds(collecting ? 8 : 120))
+                } catch {
+                    if !Task.isCancelled { NSLog("Wispr session: %@", error.localizedDescription) }
+                    close()
+                    return
+                }
+            }
+        }
+    }
+
+    func refresh(_ session: String?) {
+        active = session
+        updateEligibility()
+        if let session, session != uuid { close() }
+    }
+
+    func collectingResult() {
+        collecting = true
+        if waiting { readClipboard() }
+    }
+
+    private func updateEligibility() {
+        guard let uuid else { return }
+        eligible = Self.matches(owned: uuid, active: active, formatted: text, concealed: concealed)
+    }
+
+    private func readClipboard() {
+        defer { updateEligibility() }
+        let count = board.changeCount
+        guard observedCount != count else { return }
+        observedCount = nil
+        concealed = nil
+        guard board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true,
+              board.pasteboardItems?.count == 1,
+              let value = board.string(forType: .string), board.changeCount == count else { return }
+        concealed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        observedCount = count
+    }
+
+    func formatted(_ value: String) {
+        text = value
+        if waiting { readClipboard() }
+    }
 
     static func successor() {
         gesture += 1
@@ -42,32 +108,31 @@ import AppKit
             swallowedDown = nil
             return true
         }
-        guard let take = pending, source == take.pid, let uuid = take.uuid else { return false }
+        guard let take = pending, source == take.pid else { return false }
         // Consume at most one down/up pair. A successor or an ambiguous
         // helper request retires this candidate, even if the text repeats.
         pending = nil
-        do {
-            let active = try FlowPreferences.read().activeDictationSession?.uuid
-            let board = NSPasteboard.general
-            let count = board.changeCount
-            let concealed = board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true
-                ? board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            guard matches(owned: uuid, active: active, formatted: take.text, concealed: concealed),
-                  board.changeCount == count else { return false }
-            swallowedDown = source
+        guard take.eligible else { return false }
+        swallowedDown = source
+        let witnessed = take.observedCount
+        // No preferences, pasteboard or client code on the tap stack.
+        Task { @MainActor in
+            guard take.currentGesture else { return }
+            take.readClipboard()
+            guard let count = take.observedCount, let value = take.concealed,
+                  witnessed == nil || witnessed == count else { return }
             take.attemptedAt = count
-            if let concealed { take.onAttempt?(count, concealed) }
-            return true
-        } catch {
-            NSLog("Unable to verify Flow insertion: %@", error.localizedDescription)
-            return false
+            take.onAttempt?(count, value)
         }
+        return true
     }
 
     var waiting: Bool { Self.pending === self }
     var needsText: Bool { waiting && text == nil }
 
     func close() {
+        monitor?.cancel()
+        monitor = nil
         if waiting { Self.pending = nil }
         stopPosting()
     }

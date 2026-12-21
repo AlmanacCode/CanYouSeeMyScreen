@@ -58,7 +58,12 @@ struct Change {
             }
             if peaks.count > limit { peaks.removeLast() }
         }
+        var nextCheck = ContinuousClock.now + .milliseconds(250)
         while let buffer = output.copyNextSampleBuffer() {
+            if ContinuousClock.now >= nextCheck {
+                guard FileManager.default.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
+                nextCheck = .now + .milliseconds(250)
+            }
             try Task.checkCancellation()
             guard let image = buffer.imageBuffer else { throw MediaError.decode }
             let t = buffer.presentationTimeStamp.seconds
@@ -89,10 +94,37 @@ struct Change {
 
 public enum Index {
     public static func build(_ folder: URL) async throws {
+        try await work.run(folder) {
+            guard let identity = folderID(folder), !isComplete(folder) else { return }
+            do {
+                try Task.checkCancellation()
+                let indexed = try await write(folder, identity: identity)
+                // Word timings can finish while an agent is already inspecting the take.
+                if try Reader().read(folder).transcript != indexed {
+                    try Task.checkCancellation()
+                    _ = try await write(folder, identity: identity)
+                }
+            } catch {
+                if Task.isCancelled || folderID(folder) != identity { return }
+                throw error
+            }
+        }
+    }
+
+    // A second recording in the same minute can reuse the name after a move.
+    private static func folderID(_ folder: URL) -> ino_t? {
+        var info = stat()
+        return stat(folder.path, &info) == 0 ? info.st_ino : nil
+    }
+
+    private static func write(_ folder: URL, identity: ino_t) async throws -> Transcript {
+        func checkFolder() throws {
+            try Task.checkCancellation()
+            guard folderID(folder) == identity else { throw CancellationError() }
+        }
         let media = try Inspection(folder)
         let take = media.take
         let duration = take.manifest.duration
-        try take.writeText(in: folder)
         let peaks = try await Change.scan(media.movie, range: 0...duration)
         let changes = peaks.map(\.moment).sorted { $0.time < $1.time }
         var candidates = take.timeline.filter { $0.priority < 10 } + peaks.map(\.moment)
@@ -115,14 +147,19 @@ public enum Index {
             if frames.count == (duration < 65 ? 8 : 12) { break }
         }
         frames.sort { $0.time < $1.time }
+        try checkFolder()
         try media.directory(.frames)
         let generator = media.generator()
         for frame in frames {
-            try Task.checkCancellation()
+            try checkFolder()
             let image = try await media.render(generator, at: frame.time, point: frame.point, native: true)
+            try checkFolder()
             try savePNG(image, to: folder.appending(path: frame.path))
         }
+        try checkFolder()
+        try take.writeText(in: folder)
         try take.readme(frames: frames, changes: changes).write(to: folder.appending(path: RecordingFile.readme.rawValue),
                                                              atomically: true, encoding: .utf8)
+        return take.transcript
     }
 }

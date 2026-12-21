@@ -100,19 +100,6 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(board.string(forType: .string) == "newest")
 }
 
-@Test @MainActor func pasteRequiresOwnedUUIDOrExactConcealedResult() {
-    #expect(FlowPaste.matches(owned: "A", active: "A", formatted: nil, concealed: nil))
-    #expect(!FlowPaste.matches(owned: "A", active: "B", formatted: "same", concealed: "same"))
-    #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: nil, concealed: "other"))
-    #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "other"))
-    #expect(FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "result"))
-    let take = FlowPaste(pid: 42)
-    take.follow("A")
-    WisprFlow.nextGesture()
-    #expect(!take.waiting)
-    #expect(!WisprFlow.filterPaste(42, down: true))
-}
-
 @Test func smallerSettingsLowerVideoBudget() {
     #expect(Settings().bitRate == 8_000_000)
     #expect(Settings(resolution: .hd).bitRate < Settings().bitRate)
@@ -181,4 +168,84 @@ private func fixture(_ reason: String?) -> Recording {
         try await Task.sleep(for: .milliseconds(20))
     }
     #expect(try String(contentsOf: readme, encoding: .utf8).contains("index ready"))
+}
+
+@Test @MainActor func streamFailuresReleaseAdmissionAndKeepLateManifestReasons() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let recorder = Recorder()
+    for timeout in [false, true] {
+        let writer = try Writer(root: root)
+        try Data([1]).write(to: writer.movie)
+        let id = try Take.directoryID(writer.movie.deletingLastPathComponent())
+        let folder = try writer.publish(fixture("The microphone disconnected."))
+        recorder.retire {
+            if !timeout { throw CaptureError.streamStopped }
+            try await captureDeadline("stop stream", timeout: .milliseconds(5)) { (_: PendingCapture<Void>) in }
+        }
+        #expect(!recorder.available)
+        let shutdown = try #require(recorder.shutdown)
+        try await Take.finishManifest(in: folder, identity: id, late: "The app quit during recording.", shutdown: shutdown)
+        #expect(recorder.available)
+        let manifest = try Reader().read(folder).manifest
+        let stop = timeout ? "Screen capture took too long to close." : "Screen capture did not close normally."
+        #expect(manifest.interruption == "The microphone disconnected. The app quit during recording. " + stop)
+    }
+    recorder.retire {}
+    #expect(await recorder.shutdown?.value == nil)
+    #expect(recorder.available)
+}
+
+@Test func savingWithoutCopyStillCompletesPractice() {
+    for next in [Stage.tryReplay, .drawReplay, .handsStopped, .copied] {
+        for copied in [false, true] {
+            var flow = SetupFlow()
+            flow.awaiting = next
+            #expect(flow.savedLesson(copied: copied) == (next == .copied && !copied ? .pasted : next))
+            #expect(flow.awaiting == nil)
+            #expect(flow.savedLesson(copied: copied) == nil)
+        }
+    }
+}
+
+// Both tests drive the same process-wide helper key pair.
+@Suite(.serialized) struct PasteOwnershipTests {
+    @Test @MainActor func pasteRequiresOwnedUUIDOrExactConcealedResult() {
+        #expect(FlowPaste.matches(owned: "A", active: "A", formatted: nil, concealed: nil))
+        #expect(!FlowPaste.matches(owned: "A", active: "B", formatted: "same", concealed: "same"))
+        #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: nil, concealed: "other"))
+        #expect(!FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "other"))
+        #expect(FlowPaste.matches(owned: "A", active: nil, formatted: "result", concealed: "result"))
+        let take = FlowPaste(pid: 42)
+        take.follow("A")
+        WisprFlow.nextGesture()
+        #expect(!take.waiting)
+        #expect(!WisprFlow.filterPaste(42, down: true))
+    }
+
+    @Test @MainActor func cachedHelperDecisionDefersClipboardWork() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let item = NSPasteboardItem()
+        #expect(item.setString("owned", forType: .string))
+        #expect(item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")))
+        board.clearContents()
+        #expect(board.writeObjects([item]))
+        let take = FlowPaste(pid: 17, board: board)
+        take.follow("owned-id")
+        take.formatted("owned")
+        take.refresh(nil)
+        var callback: String?
+        take.onAttempt = { _, text in callback = text }
+        #expect(!FlowPaste.filter(18, down: true))
+        #expect(FlowPaste.filter(17, down: true))
+        #expect(callback == nil)
+        #expect(take.attemptedAt == nil)
+        #expect(FlowPaste.filter(17, down: false))
+        #expect(!FlowPaste.filter(17, down: true))
+        let end = ContinuousClock.now + .seconds(1)
+        while callback == nil && .now < end { await Task.yield() }
+        #expect(callback == "owned")
+        #expect(take.attemptedAt == board.changeCount)
+    }
 }

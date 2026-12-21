@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import Recording
-import Shortcut
+@testable import Shortcut
 @testable import App
 
 @Test func releaseDuringStartupCannotResumeCapture() {
@@ -76,4 +76,14 @@ import Shortcut
     let events = try JSONDecoder().decode(Events.self, from: legacy)
     let encoded = try JSONEncoder().encode(events)
     #expect(!String(decoding: encoded, as: UTF8.self).contains("\"keys\""))
+}
+
+@Test func rearmingRestoresOnlyThePortsNeededNow() {
+    for recording in [true, false] {
+        let dormant = TapPolicy(paused: true, recording: recording)
+        #expect(!dormant.keyboard && !dormant.mouse)
+        let resumed = TapPolicy(paused: false, recording: recording)
+        #expect(resumed.keyboard)
+        #expect(resumed.mouse == recording)
+    }
 }

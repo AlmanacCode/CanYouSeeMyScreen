@@ -66,6 +66,7 @@ import AppKit
         let take = FlowTake(history: history, paste: paste)
         // Let a dispatched start settle even if the owner has cancelled.
         try await Task { try await take.begin(active, firstFn: firstFn) }.value
+        paste.observe()
         take.resultDeadline = resultDeadline
         current = take
         if locked { take.lock() }
@@ -164,6 +165,7 @@ import AppKit
     func cancel() async {
         guard !ended, let uuid else { return }
         ended = true
+        paste.collectingResult()
         await Task {
             defer { close() }
             do {
@@ -200,29 +202,25 @@ import AppKit
 
     private func close() {
         paste.stopPosting()
-        guard paste.needsText, let uuid else { return }
+        guard paste.waiting, let uuid else { return }
+        // Stop polling after the delivery budget. Time is never evidence
+        // that a helper event belongs to this recording.
+        Task { [weak paste] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            paste?.close()
+        }
+        guard paste.needsText else { return }
         // On timeout, keep looking for the owned row. The filter never
         // treats the time since release as evidence of ownership.
         Task { [paste, history] in
             do {
-                let deadline = ContinuousClock.now + .seconds(30)
-                while paste.needsText && .now < deadline {
-                    let active = try FlowPreferences.read().activeDictationSession
-                    if let active, active.uuid != uuid {
-                        paste.close()
-                        return
-                    }
+                while paste.needsText {
                     if let text = try await history.text(for: uuid) {
                         paste.formatted(text)
                         return
                     }
-                    if active == nil {
-                        paste.close()
-                        return
-                    }
                     try await Task.sleep(for: .milliseconds(12))
                 }
-                if paste.needsText { paste.close() }
             } catch {
                 paste.close()
                 NSLog("Wispr insertion: %@", error.localizedDescription)
@@ -233,12 +231,14 @@ import AppKit
     func finish() async throws -> Transcript {
         guard !ended, let uuid else { throw FlowFailure.interrupted }
         ended = true
+        paste.collectingResult()
         return try await Task { try await collect(uuid) }.value
     }
 
     private func collect(_ id: String) async throws -> Transcript {
         defer { close() }
         let active = try FlowPreferences.read().activeDictationSession
+        paste.refresh(active?.uuid)
         guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
         if active != nil { try await send("stop") }
         let deadline = ContinuousClock.now + resultDeadline

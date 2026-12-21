@@ -4,12 +4,12 @@ import CryptoKit
 import ImageIO
 
 public enum MediaError: String, Error {
-    case decode = "Could not read a frame from the recording."
-    case write = "Could not save the requested media."
+    case decode = "Choose another time or check that the movie plays."
+    case write = "Check free space and folder permissions before saving media."
     case target = "Choose a time inside the recording or an event from the timeline."
     case crop = "Choose a box inside the video in native pixels."
-    case pointer = "No pointer position is available at this time."
-    case audio = "This recording has no audio track."
+    case pointer = "Choose a time with a pointer or omit --focus."
+    case audio = "Choose a recording with an audio track."
     case range = "Choose a start and a later end inside the recording."
     case peaks = "Choose between one and five motion changes."
     case layout = "Choose between one and sixteen panels."
@@ -62,7 +62,19 @@ public struct Inspection: Sendable {
         }
     }
 
-    public var ready: Bool { FileManager.default.fileExists(atPath: movie.path) }
+    /// Probe the movie independently of the sidecars, including a real decode.
+    public static func movieReady(in folder: URL) async -> Bool {
+        let movie = folder.appending(path: RecordingFile.movie.rawValue)
+        let asset = AVURLAsset(url: movie)
+        do {
+            guard try await asset.load(.isPlayable),
+                  try await asset.load(.duration).seconds > 0 else { return false }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.maximumSize = CGSize(width: 64, height: 64)
+            _ = try await generator.image(at: .zero)
+            return true
+        } catch { return false }
+    }
 
     public func show() throws -> String {
         do { return try String(contentsOf: folder.appending(path: RecordingFile.readme.rawValue), encoding: .utf8) }

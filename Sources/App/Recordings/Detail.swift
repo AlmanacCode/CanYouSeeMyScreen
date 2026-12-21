@@ -10,6 +10,7 @@ extension RecordingPlayer: ClipPlayer {}
 
 extension Desk {
     func play(_ clip: Clip) {
+        guard owner.available(clip) else { return }
         focused = nil
         detail = clip
         if !clip.note.isEmpty {
@@ -131,7 +132,8 @@ extension Desk {
             }
         }
     }
-    func ask(_ items: [Clip]) {
+    func ask(_ candidates: [Clip]) {
+        let items = candidates.filter { !owner.retention.moving.contains($0.url) }
         guard !items.isEmpty else {
             notice = page == .storage ? "There are no recordings to delete." : "Select a recording to delete."
             return
@@ -175,15 +177,9 @@ extension Desk {
         }
     }
     func deleteConfirmed() {
-        let items = confirmation
+        owner.remove(confirmation)
         dismiss()
         choosing(false)
-        Task {
-            do { try await owner.remove(items) } catch {
-                owner.refresh()
-                notice = "Couldn’t delete every recording. Check the remaining folders in Finder."
-            }
-        }
     }
 }
 

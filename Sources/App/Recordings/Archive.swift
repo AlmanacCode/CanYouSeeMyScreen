@@ -10,6 +10,13 @@ struct Clip: Sendable {
     let bytes: Int
     var movie: URL { url.appending(path: RecordingFile.movie.rawValue) }
     var length: String { Coast.clock(duration.rounded()) }
+    // Indexing replaces the README, timing data and frames. The original files stay put.
+    struct Identity: Equatable, Sendable {
+        let folder: UInt64
+        let movie: UInt64
+        let movieBytes: Int
+    }
+    var identity: Identity?
     var note = ""
     var spokenNote: String { note.isEmpty ? "" : ". " + note }
     var size: String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
@@ -42,6 +49,9 @@ actor Archive {
     }
     private func read(_ url: URL) throws -> Clip {
         try validate(url)
+        guard let folderID = try url.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier else {
+            throw Failure.unsafe
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         func load<T: Decodable>(_ name: String) throws -> T {
@@ -60,9 +70,16 @@ actor Archive {
         guard (0...Double(Int32.max)).contains(manifest.duration) else { throw Failure.changed }
         let keys: Set<URLResourceKey> = [.fileSizeKey, .isSymbolicLinkKey, .isDirectoryKey]
         let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
+        var identity: Clip.Identity?
         let bytes = try files.reduce(0) { sum, file in
             let values = try file.resourceValues(forKeys: keys)
             guard values.isSymbolicLink == false else { throw Failure.unsafe }
+            if file.lastPathComponent == RecordingFile.movie.rawValue {
+                let movie = try file.resourceValues(forKeys: [.fileIdentifierKey, .isRegularFileKey])
+                guard movie.isRegularFile == true, let id = movie.fileIdentifier, let size = values.fileSize
+                else { throw Failure.unsafe }
+                identity = Clip.Identity(folder: folderID, movie: id, movieBytes: size)
+            }
             if values.isDirectory == true {
                 let directory = RecordingFile(rawValue: file.lastPathComponent)
                 guard directory == .frames || directory == .cache else { throw Failure.unsafe }
@@ -80,7 +97,8 @@ actor Archive {
         let note = [manifest.interruption, incomplete ? "Transcript incomplete." : nil, transcript.issue]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         return Clip(
-            url: url, date: manifest.date, duration: manifest.duration, text: transcript.text, bytes: bytes, note: note)
+            url: url, date: manifest.date, duration: manifest.duration, text: transcript.text,
+            bytes: bytes, identity: identity, note: note)
     }
     func list() throws -> (clips: [Clip], failed: Int) {
         var clips = [Clip]()
@@ -91,16 +109,21 @@ actor Archive {
         }
         return (clips.sorted { $0.date > $1.date }, failed)
     }
-    @discardableResult func delete(_ clip: Clip) throws -> URL {
+    @discardableResult func delete(_ clip: Clip) async throws -> URL {
         try validate(clip.url)
         guard clip.url.lastPathComponent.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(-[0-9]+)?/) != nil
         else { throw Failure.unsafe }
-        let names = Set(try FileManager.default.contentsOfDirectory(atPath: clip.url.path))
+        await Index.stop(clip.url)
+        try Task.checkCancellation()
+        // Read fresh resource values after yielding, including the folder identifier.
+        let folder = URL(fileURLWithPath: clip.url.path, isDirectory: true)
+        try validate(folder)
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
         guard names.isSuperset(of: Library.required), names.isSubset(of: Library.known)
         else { throw Failure.unsafe }
-        let current = try read(clip.url)
-        guard current.date == clip.date, current.bytes == clip.bytes, current.text == clip.text,
-            current.note == clip.note
+        let current = try read(folder)
+        guard let identity = clip.identity, current.identity == identity, current.date == clip.date,
+            current.text == clip.text, current.duration == clip.duration, current.note == clip.note
         else {
             throw Failure.changed
         }

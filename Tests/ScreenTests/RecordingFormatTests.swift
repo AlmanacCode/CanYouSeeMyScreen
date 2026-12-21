@@ -110,3 +110,73 @@ private func readImage(_ url: URL) throws -> CGImage {
     let point = Point(time: 0, display: 1, x: 100, y: 50, width: 800, height: 600)
     #expect(point.location(in: CGSize(width: 1920, height: 1080)) == CGPoint(x: 420, y: 90))
 }
+
+private func runInspector(_ verb: String, in folder: URL) throws -> String {
+    let process = Process()
+    process.executableURL = URL(filePath: ".build/debug/cysms").standardizedFileURL
+    process.currentDirectoryURL = folder.deletingLastPathComponent()
+    process.arguments = [verb, folder.lastPathComponent]
+    let output = Pipe()
+    process.standardOutput = output
+    try process.run()
+    let bytes = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0)
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+@Test func recordingFormatRepairsInterruptedIndexAndReportsIndependentStates() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? manager.removeItem(at: root) }
+    let writer = try Writer(root: root)
+    try await flashMovie(writer.movie)
+    let folder = try writer.publish(Recording(
+        manifest: Manifest(date: Date(), duration: 2, width: 320, height: 180),
+        transcript: Transcript(text: "Here", words: []),
+        events: Events(pointer: [], clicks: [], strokes: [])))
+    #expect(!Index.isComplete(folder))
+    #expect(try await Library.recover(root: root).isEmpty)
+    let deadline = ContinuousClock.now + .seconds(8)
+    while !Index.isComplete(folder), .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(Index.isComplete(folder))
+    await Index.stop(folder)
+    let moved = root.appending(path: "Relative folder with spaces")
+    try manager.moveItem(at: folder, to: moved)
+    try await Index.build(folder)
+    #expect(!manager.fileExists(atPath: folder.path))
+    try manager.removeItem(at: moved.appending(path: "frames/000.000.png"))
+    #expect(!Index.isComplete(moved))
+    #expect(try runInspector("show", in: moved).contains("index ready"))
+    #expect(Index.isComplete(moved))
+    try manager.removeItem(at: moved.appending(path: "README.md"))
+    #expect(try runInspector("status", in: moved) == "movie ready\nindex ready\n")
+    let movie = moved.appending(path: "recording.mp4")
+    let bytes = try Data(contentsOf: movie)
+    try Data([1, 2, 3]).write(to: movie)
+    #expect(try runInspector("status", in: moved) == "movie unavailable\nindex ready\n")
+    try bytes.write(to: movie)
+    try manager.removeItem(at: moved.appending(path: "events.json"))
+    #expect(try runInspector("status", in: moved) == "movie ready\nindex incomplete\n")
+}
+
+@Test func recordingFormatStopWaitsForActiveWriter() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (started, signal) = AsyncStream.makeStream(of: Bool.self)
+    let finished = folder.appending(path: "finished")
+    let writer = Task {
+        try await Index.work.run(folder) {
+            signal.yield(true)
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch is CancellationError {
+                try Data().write(to: finished)
+            }
+        }
+    }
+    for await _ in started { break }
+    await Index.stop(folder.appending(path: "."))
+    #expect(FileManager.default.fileExists(atPath: finished.path))
+    try await writer.value
+}

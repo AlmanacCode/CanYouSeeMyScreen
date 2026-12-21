@@ -29,7 +29,7 @@ public final class Overlay: NSPanel {
   }
 }
 
-public enum Mode { case idle, recording, locked, finishing, copied }
+public enum Mode { case idle, recording, locked, finishing, copied, unavailable }
 public final class Pill: NSView {
   public override var isFlipped: Bool { true }
   public var paint = Paint() {
@@ -110,7 +110,7 @@ public final class Pill: NSView {
     case .idle: target = cut
     case .recording: target = CGSize(width: cut.width + 156, height: h)
     case .locked: target = CGSize(width: cut.width + 198, height: h)
-    case .finishing, .copied: target = CGSize(width: width, height: cut.height + 72)
+    case .finishing, .copied, .unavailable: target = CGSize(width: width, height: cut.height + 72)
     }
     if next != .idle { visibleMode = next }
     fromDrop = flat && mode == .idle && !immediate && !reduced ? -target.height - 6 : 0
@@ -299,6 +299,10 @@ public final class Pill: NSView {
         edge - x
           + (visibleMode == .locked ? min(47, 29 + max(0, (w - cut.width - 156) * 0.48)) : 29),
         layout.height / 2 - 9)
+    case .unavailable:
+      ((notice ?? "") as NSString).draw(
+        in: CGRect(x: x + 20, y: y + 18, width: layout.width - 40, height: 42),
+        withAttributes: [.font: Coast.font(Coast.elapsedSize), .foregroundColor: Paint.foreground])
     case .finishing:
       text("Finishing…", 20, y + 24, Coast.copiedSize)
     case .copied:

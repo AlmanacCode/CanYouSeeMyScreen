@@ -104,11 +104,15 @@ import Testing
     await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
     try manager.removeItem(at: extra)
     let clips = try await archive.list().clips
+    // A frame published after the list was drawn changes size but not identity.
+    let frame = oldest.url.appending(path: RecordingFile.frames.rawValue).appending(path: "000.000.png")
+    try Data([1, 2, 3]).write(to: frame)
     let playing = clips[1].url
     let selected = clips[2].url
     let kept = try await retention.expire(clips, days: 0, in: archive) { [] }
     #expect(kept.isEmpty)
     let moved = try await retention.expire(clips, days: 7, in: archive) { [playing, selected] }
+    #expect(retention.moving.isEmpty)
     let item = try #require(moved.first)
     #expect(moved.count == 1)
     #expect(try Reader().read(item).transcript.text == "10")
@@ -130,4 +134,37 @@ import Testing
         events: .init(pointer: [], clicks: [], strokes: [])))
     let clip = try #require(try await Archive(root: root).list().clips.first)
     #expect(clip.note == "Your Mac went to sleep. Transcript incomplete. Wispr Flow was closed.")
+}
+
+@Test @MainActor func confirmedBatchExcludesRetentionAndReleasesOnFailure() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { do { try manager.removeItem(at: root) } catch { Issue.record(error) } }
+    let archive = Archive(root: root)
+    let retention = Retention()
+    for i in 0..<3 {
+        let writer = try Writer(root: root)
+        try Data().write(to: writer.movie)
+        _ = try writer.publish(.init(
+            manifest: .init(date: Date(timeIntervalSince1970: Double(60 * i)), duration: 1, width: 1, height: 1),
+            transcript: .init(text: String(i), words: []),
+            events: .init(pointer: [], clicks: [], strokes: [])))
+    }
+    let clips = try await archive.list().clips
+    try #require(clips.count == 3)
+    let batch = retention.reserve(clips)
+    #expect(retention.moving == Set(clips.map(\.url)))
+    #expect(retention.reserve(clips).isEmpty)
+    #expect(try await retention.expire(clips, days: 1, in: archive) { [] }.isEmpty)
+    let replaced = clips[0].movie
+    try Data().write(to: replaced, options: .atomic)
+    do {
+        _ = try await retention.moveReserved(batch, in: archive)
+        Issue.record("A replaced movie must stay in place.")
+    } catch let error as Retention.Failure {
+        #expect(error.localizedDescription.contains(clips[0].url.lastPathComponent))
+        #expect(error.cause is Archive.Failure)
+    }
+    #expect(retention.moving.isEmpty)
+    #expect(try await archive.list().clips.map(\.url) == clips.map(\.url))
 }

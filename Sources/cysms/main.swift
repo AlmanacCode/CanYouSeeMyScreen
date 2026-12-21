@@ -74,33 +74,51 @@ func run(_ args: [String]) async throws {
         print(help)
         return
     }
-    guard args.count >= 2 else { throw Failure.usage }
+    guard args.count >= 2, ["show", "status", "frame", "grid", "motion", "clip", "words", "audio"].contains(verb)
+    else { throw Failure.usage }
     let path = args[1]
+    let local = URL(filePath: (path as NSString).expandingTildeInPath).standardizedFileURL
     let folder: URL
-    if path == "latest" {
-        guard let latest = try reader.list().first else { throw Failure("No recordings yet.") }
+    if FileManager.default.fileExists(atPath: local.path) {
+        folder = local
+    } else if path == "latest" {
+        guard let latest = try reader.list().first else { throw Failure("Record a take before using latest.") }
         folder = latest
-    } else if path.contains("/") || path.hasPrefix("~") || path == "." {
-        folder = URL(filePath: (path as NSString).expandingTildeInPath).standardizedFileURL
     } else {
+        guard !path.contains("/"), !path.hasPrefix("~") else { throw Failure("Check the recording folder path.") }
         folder = Library.root.appending(path: path)
     }
-    let media = try Inspection(folder)
-    var options = Arguments(items: Array(args.dropFirst(2)))
-    if !media.ready && !["show", "words", "status"].contains(verb) {
-        throw Failure("The movie is unavailable, so use the listed frames or retry when ready.")
+    guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+        throw Failure("Choose an existing recording folder.")
     }
-    switch verb {
-    case "status":
+    var options = Arguments(items: Array(args.dropFirst(2)))
+    if verb == "status" {
         try options.check()
-        print(media.ready ? "ready" : "finalizing")
+        let playable = await Inspection.movieReady(in: folder)
+        if playable && !Index.isComplete(folder) {
+            // Report both states even when a missing sidecar prevents repair.
+            try? await Index.build(folder)
+        }
+        print(playable ? "movie ready" : "movie unavailable")
+        print(Index.isComplete(folder) ? "index ready" : "index incomplete")
+        return
+    }
+    if !Index.isComplete(folder) {
+        do { try await Index.build(folder) }
+        catch {
+            // Existing words and exact extractions remain useful if indexing fails.
+            if verb == "show" { throw Failure("Check the movie and recording files before retrying the index.") }
+        }
+    }
+    let media = try Inspection(folder)
+    switch verb {
     case "show":
         let grep = try options.value("--grep")
         try options.check()
         let text = try media.show()
         if let grep {
             let lines = text.split(separator: "\n").filter { $0.localizedCaseInsensitiveContains(grep) }
-            guard !lines.isEmpty else { throw Failure("No matching lines were found.") }
+            guard !lines.isEmpty else { throw Failure("Try a different search phrase.") }
             print(lines.joined(separator: "\n"))
         } else {
             print(text, terminator: "")

@@ -29,6 +29,12 @@ import Capture
 import Recording
 import Foundation
 
+enum TakeReport: Equatable {
+    case saved(folder: URL, copied: Bool)
+    case cancelled
+    case failed
+}
+
 /// The only destructive transition is requested before the writer is sealed.
 @MainActor enum Take {
     case recording
@@ -36,6 +42,34 @@ import Foundation
     case durable(CaptureResult)
     case published(URL)
     case discarded
+
+    // This is the only writer of post-publication interruption details.
+    // The directory lock held by Writer follows the rename. Verify identity
+    // before touching a path that could have been deleted and reused.
+    nonisolated static func finishManifest(in folder: URL, identity: UInt64, late: String?,
+                                           shutdown: Task<String?, Never>?) async throws {
+        let reasons = [late, await shutdown?.value].compactMap { $0 }
+        guard !reasons.isEmpty else { return }
+        guard try directoryID(folder) == identity else { throw CocoaError(.fileReadUnknown) }
+        let file = folder.appending(path: RecordingFile.manifest.rawValue)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var manifest = try decoder.decode(Manifest.self, from: Data(contentsOf: file))
+        var messages = [manifest.interruption].compactMap { $0 }
+        for reason in reasons where !messages.contains(reason) { messages.append(reason) }
+        manifest.interruption = messages.joined(separator: " ")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(manifest).write(to: file, options: .atomic)
+    }
+
+    nonisolated static func directoryID(_ folder: URL) throws -> UInt64 {
+        var info = stat()
+        guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return info.st_ino
+    }
 
     // A failed writer can leave complete fragments. A timed-out writer
     // may still mutate the file, so only launch recovery can claim it.

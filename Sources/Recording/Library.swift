@@ -133,14 +133,11 @@ extension Library {
                 }) else { continue }
                 if let url = try await writer.recover(files: Set(files.map(\.lastPathComponent))) {
                     recovered.append(url)
-                    Task.detached(priority: .utility) {
-                        do { try await Index.build(url) }
-                        catch { NSLog("Recovered recording index: %@", error.localizedDescription) }
-                    }
                 }
             } catch POSIXError.EAGAIN { continue }
             catch { failure = error }
         }
+        Task.detached(priority: .utility) { await Index.resume(in: root) }
         if let failure { throw failure }
         return recovered
     }

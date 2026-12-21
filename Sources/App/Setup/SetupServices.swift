@@ -19,10 +19,9 @@ import Transcription
     func agents() async -> Set<Int>
     func connect(_ index: Int) async throws
     func login() async throws
-    func recording() throws -> URL
     func start(
         _ event: @escaping (ShortcutEvent, UInt64) -> ShortcutEvent?,
-        pointer: @escaping (CGPoint) -> Void, report: @escaping (String) -> Void) async throws
+        pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void) async throws
     func listen(_ active: Bool)
     func stop()
     func finishBeforeQuit() async
@@ -94,7 +93,7 @@ import Transcription
     }
     func start(
         _ event: @escaping (ShortcutEvent, UInt64) -> ShortcutEvent?,
-        pointer: @escaping (CGPoint) -> Void, report: @escaping (String) -> Void
+        pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void
     ) async throws {
         if Dictation.Choice.selected == .apple
             && SFSpeechRecognizer.authorizationStatus() == .notDetermined
@@ -151,15 +150,6 @@ import Transcription
             coordinator.shortcut = original
         }
         coordinator.report = nil
-    }
-    func recording() throws -> URL {
-        guard
-            let line = coordinator.clipboard.string(forType: .string)?.split(separator: "\n").last,
-            line.hasPrefix("~/Movies/CanYouSeeMyScreen/"),
-            let name = line.split(separator: "/").last,
-            name != ".."
-        else { throw CocoaError(.fileReadUnknown) }
-        return coordinator.root.appending(path: String(name))
     }
 }
 

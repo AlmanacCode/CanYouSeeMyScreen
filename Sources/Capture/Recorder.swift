@@ -13,8 +13,8 @@ public struct CaptureResult: Sendable {
 }
 
 @MainActor public final class Recorder {
-    private var unresolved: SCStream?
-    public var available: Bool { unresolved == nil }
+    public private(set) var shutdown: Task<String?, Never>?
+    public private(set) var available = true
     public private(set) var settings = Settings()
     private var revision = 0
     private let samples = Samples()
@@ -63,6 +63,7 @@ public struct CaptureResult: Sendable {
     }
 
     public func prepare(display: CGDirectDisplayID, excluding windows: Set<CGWindowID>) async throws {
+        _ = await shutdown?.value
         guard available, !busy, !active else { throw CaptureError.busy }
         busy = true
         defer { busy = false }
@@ -120,6 +121,7 @@ public struct CaptureResult: Sendable {
         busy = true
         defer { busy = false }
         ended = false
+        shutdown = nil
         if display != id || stream == nil { try configure(id) }
         guard let stream, let filter, let configuration else { throw CaptureError.notRecording }
         warming?.cancel()
@@ -164,7 +166,9 @@ public struct CaptureResult: Sendable {
             microphone.stop()
             // A first frame may already be writing. Only stop() may finalize it.
             active = true
-            if case CaptureError.captureTimeout("start stream") = error { unresolved = stream }
+            // activate() already stops a late success. Never reuse this stream.
+            do { try stream.removeStreamOutput(sink, type: .screen) }
+            catch { NSLog("Display output removal: %@", error.localizedDescription) }
             self.stream = nil
             throw error
         }
@@ -199,27 +203,42 @@ public struct CaptureResult: Sendable {
         defer {
             active = false
             busy = false
-            stream = nil
         }
         microphone.stop()
-        // Quarantine the stream until ScreenCaptureKit acknowledges shutdown.
-        // The writer owns publication and never waits for this callback.
-        if let stream {
-            unresolved = stream
-            Task {
-                do {
-                    try await stream.deactivate()
-                    unresolved = nil
-                    try stream.removeStreamOutput(samples, type: .screen)
-                } catch {
-                    NSLog("Display shutdown: %@", error.localizedDescription)
-                    // A failed stop has no proof that capture ended.
-                    if let streamError = error as? SCStreamError, streamError.code == .attemptToStopStreamState {
-                        unresolved = nil
-                    }
+        if let closing = stream {
+            stream = nil
+            retire {
+                defer {
+                    do { try closing.removeStreamOutput(self.samples, type: .screen) }
+                    catch { NSLog("Display output removal: %@", error.localizedDescription) }
                 }
+                // deactivate uses the one-shot CaptureDeadline.
+                try await closing.deactivate()
             }
         }
         return try await samples.close(at: end, discard: discard)
+    }
+
+    // Keep the outcome with this take even if the next stream is ready
+    // before the writer completes. Only the main actor admits a new take.
+    func retire(_ stop: @escaping @MainActor () async throws -> Void) {
+        available = false
+        shutdown = Task {
+            defer { available = true }
+            do {
+                try await stop()
+                return nil
+            } catch {
+                NSLog("Display shutdown: %@", error.localizedDescription)
+                if let display {
+                    do { try configure(display) }
+                    catch { NSLog("Display preparation: %@", error.localizedDescription) }
+                }
+                if case CaptureError.captureTimeout = error {
+                    return "Screen capture took too long to close."
+                }
+                return "Screen capture did not close normally."
+            }
+        }
     }
 }
