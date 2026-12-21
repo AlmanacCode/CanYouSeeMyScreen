@@ -8,9 +8,11 @@ final class Warp {
   private let queue: MTLCommandQueue
   private let pipeline: MTLComputePipelineState
   private let input: MTLTexture
-  public init(_ image: CGImage, frame: CGRect, scale: CGFloat) throws {
-    let device = MTLCreateSystemDefaultDevice()!
-    queue = device.makeCommandQueue()!
+  // Metal pipeline states are immutable after compilation. The SDK does
+  // not yet mark the protocol Sendable. Command encoders stay on their owner.
+  struct Compiled: @unchecked Sendable { let pipeline: MTLComputePipelineState }
+  static let compiled = Result<Compiled, Error> {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw CocoaError(.featureUnsupported) }
     let source = """
       #include <metal_stdlib>
       using namespace metal;
@@ -30,8 +32,29 @@ final class Warp {
       }
       """
     let library = try device.makeLibrary(source: source, options: nil)
-    pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "fold")!)
-    input = try MTKTextureLoader(device: device).newTexture(cgImage: image, options: [.SRGB: false])
+    return Compiled(
+      pipeline: try device.makeComputePipelineState(function: library.makeFunction(name: "fold")!))
+  }
+  init(_ image: CGImage, frame: CGRect, scale: CGFloat) throws {
+    pipeline = try Self.compiled.get().pipeline
+    let device = pipeline.device
+    guard let commands = device.makeCommandQueue() else { throw CocoaError(.featureUnsupported) }
+    queue = commands
+    // The setup renderer already supplies premultiplied RGBA8 in sRGB.
+    // Upload the bytes directly, without an image decode or colour conversion.
+    let source = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .rgba8Unorm,
+      width: image.width, height: image.height, mipmapped: false)
+    source.storageMode = .shared
+    source.usage = .shaderRead
+    guard image.alphaInfo == .premultipliedLast, image.bitsPerPixel == 32,
+      let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+      let texture = device.makeTexture(descriptor: source)
+    else { throw CocoaError(.fileReadCorruptFile) }
+    texture.replace(
+      region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
+      withBytes: bytes, bytesPerRow: image.bytesPerRow)
+    input = texture
     // Byte-preserving warp, both textures are unorm with sRGB-encoded values.
     layer.colorspace = Paint.space
     layer.pixelFormat = .bgra8Unorm
@@ -46,19 +69,45 @@ final class Warp {
     guard let drawable = layer.nextDrawable(), let cmd = queue.makeCommandBuffer(),
       let enc = cmd.makeComputeCommandEncoder()
     else { return }
+    encode(enc, into: drawable.texture, at: t)
+    cmd.commit()
+    cmd.waitUntilScheduled()
+    if let presented {
+      drawable.addPresentedHandler { @Sendable drawable in presented(drawable.presentedTime) }
+    }
+    drawable.present()
+  }
+  private func encode(_ enc: MTLComputeCommandEncoder, into output: MTLTexture, at t: Double) {
     var value = Float(t)
     enc.setComputePipelineState(pipeline)
     enc.setTexture(input, index: 0)
-    enc.setTexture(drawable.texture, index: 1)
+    enc.setTexture(output, index: 1)
     enc.setBytes(&value, length: 4, index: 0)
     enc.dispatchThreads(
-      MTLSize(width: drawable.texture.width, height: drawable.texture.height, depth: 1),
+      MTLSize(width: output.width, height: output.height, depth: 1),
       threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
     enc.endEncoding()
-    cmd.commit()
-    cmd.waitUntilScheduled()
-    if let presented { drawable.addPresentedHandler { @Sendable drawable in presented(drawable.presentedTime) } }
-    drawable.present()
+  }
+  func still(_ t: Double) throws -> CGImage {
+    let w = Int(layer.drawableSize.width)
+    let h = Int(layer.drawableSize.height)
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+    descriptor.usage = .shaderWrite
+    descriptor.storageMode = .shared
+    guard let out = queue.device.makeTexture(descriptor: descriptor),
+      let command = queue.makeCommandBuffer(),
+      let encoder = command.makeComputeCommandEncoder(),
+      let c = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: Paint.space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw CocoaError(.fileWriteUnknown) }
+    encode(encoder, into: out, at: t)
+    command.commit()
+    command.waitUntilCompleted()
+    if let error = command.error { throw error }
+    out.getBytes(c.data!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+    return c.makeImage()!
   }
 }
 
@@ -69,6 +118,13 @@ final class SetupWindow: NSWindow {
   }
 }
 @MainActor public final class Flight {
+  public static func frames(_ image: CGImage, count: Int) throws -> [CGImage] {
+    let warp = try Warp(image, frame: CGRect(x: 0, y: 0, width: 800, height: 740), scale: 2)
+    return try (0..<count).map { i in
+      let t = Double(i) / Double(count - 1)
+      return try warp.still(t * t * (3 - 2 * t))
+    }
+  }
   public let window: NSWindow
   public let card = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 484))
   public let snapshot = CALayer()
@@ -104,15 +160,10 @@ final class SetupWindow: NSWindow {
   }
   public var presented: (@Sendable (Double) -> Void)?
   public var frameTimes: [Double] = []
-  public func prepare() {
-    let bitmap = card.bitmapImageRepForCachingDisplay(in: card.bounds)!
-    card.cacheDisplay(in: card.bounds, to: bitmap)
-    let original = bitmap.cgImage!
-    let context = CGContext(
-      data: nil, width: original.width, height: original.height, bitsPerComponent: 8,
-      bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    context.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
-    let image = context.makeImage()!
+  public func warm() {
+    Task.detached(priority: .utility) { _ = Warp.compiled }
+  }
+  private func prepare(_ image: CGImage) {
     snapshot.contents = image
     snapshot.bounds = card.bounds
     snapshot.anchorPoint = CGPoint(x: 0.5, y: 1)
@@ -125,13 +176,15 @@ final class SetupWindow: NSWindow {
         scale: window.backingScaleFactor)
     } catch { print("Metal unavailable", error) }
   }
-  @objc public func fly() {
+  public func fly(_ image: @autoclosure () -> CGImage) {
     guard began == nil else { return }
     if reduced {
       window.orderOut(nil)
+      link?.invalidate()
+      link = nil
       return
     }
-    if snapshot.contents == nil { prepare() }
+    prepare(image())
     window.ignoresMouseEvents = true
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -155,7 +208,8 @@ final class SetupWindow: NSWindow {
     CATransaction.setDisableActions(true)
     if t >= 1 {
       window.orderOut(nil)
-      link?.invalidate(); link = nil
+      link?.invalidate()
+      link = nil
       snapshot.removeFromSuperlayer()
       warp?.layer.removeFromSuperlayer()
       snapshot.transform = CATransform3DIdentity

@@ -17,7 +17,9 @@ public struct Word: Codable, Sendable, Equatable {
     public var text: String
     public var start: Double
     public var end: Double
-    public init(text: String, start: Double, end: Double) {
+    public var interpolated: Bool?
+    public init(text: String, start: Double, end: Double, interpolated: Bool? = nil) {
+        self.interpolated = interpolated
         self.text = text
         self.start = start
         self.end = end
@@ -27,7 +29,11 @@ public struct Word: Codable, Sendable, Equatable {
 public struct Transcript: Codable, Sendable, Equatable {
     public var text: String
     public var words: [Word]
-    public init(text: String, words: [Word]) {
+    public var engine: String?
+    public var issue: String?
+    public init(text: String, words: [Word], engine: String? = nil, issue: String? = nil) {
+        self.engine = engine
+        self.issue = issue
         self.text = text
         self.words = words
     }

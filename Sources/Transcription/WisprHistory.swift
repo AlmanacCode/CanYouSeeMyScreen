@@ -1,0 +1,78 @@
+import Foundation
+import SQLite3
+
+enum FlowFailure: String, Error {
+    case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable, busy, noPasteGuard, unconfirmed, historyUnavailable
+    case interrupted, timeout, noSpeech, deliveryFailed
+}
+
+struct FlowPreferences: Decodable {
+    struct Session: Decodable {
+        let uuid: String
+        let startTimestamp: Double
+    }
+    struct User: Decodable {
+        let email: String?
+        let localDataPolicy: String?
+    }
+    let user: User?
+    let activeDictationSession: Session?
+
+    static let folder = URL.homeDirectory.appending(path: "Library/Application Support/Wispr Flow")
+    static func read() throws -> Self {
+        struct Config: Decodable { let prefs: FlowPreferences }
+        do {
+            let data = try Data(contentsOf: folder.appending(path: "config.json"))
+            let result = try JSONDecoder().decode(Config.self, from: data).prefs
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let prefs = root["prefs"] as? [String: Any],
+                  prefs.keys.contains("activeDictationSession") else { throw FlowFailure.preferencesUnavailable }
+            return result
+        } catch { throw FlowFailure.preferencesUnavailable }
+    }
+}
+
+@MainActor final class WisprHistory {
+    private let db: OpaquePointer
+    private let statement: OpaquePointer
+
+    init() throws {
+        let path = FlowPreferences.folder.appending(path: "flow.sqlite").path
+        var connection: OpaquePointer?
+        guard sqlite3_open_v2(path, &connection, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              let connection else {
+            sqlite3_close(connection)
+            throw FlowFailure.historyUnavailable
+        }
+        var prepared: OpaquePointer?
+        let query = "SELECT status, formattedText FROM History WHERE transcriptEntityId = ?"
+        guard sqlite3_prepare_v2(connection, query, -1, &prepared, nil) == SQLITE_OK, let prepared else {
+            sqlite3_close(connection)
+            throw FlowFailure.schemaUnavailable
+        }
+        db = connection
+        statement = prepared
+    }
+
+    func close() {
+        sqlite3_finalize(statement)
+        sqlite3_close(db)
+    }
+
+    func text(for id: String) throws -> String? {
+        defer { sqlite3_reset(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE, SQLITE_BUSY: return nil
+        case SQLITE_ROW:
+            guard let raw = sqlite3_column_text(statement, 0) else { return nil }
+            let status = String(cString: raw)
+            if status == "no_audio" { throw FlowFailure.noSpeech }
+            guard status == "formatted", let text = sqlite3_column_text(statement, 1) else { return nil }
+            let result = String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !result.isEmpty else { throw FlowFailure.noSpeech }
+            return result
+        default: throw FlowFailure.historyUnavailable
+        }
+    }
+}

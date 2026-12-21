@@ -1,48 +1,154 @@
-# Wispr Flow as a transcription engine
+# Wispr Flow on the Mac
 
-**Recommendation: use Apple's on-device transcription.** The installed Wispr build ran a hands-free dictation via its links. It recorded a history row, but exposed no request ID or transcript result to the caller. Reading another app's history or intercepting its clipboard is a poor recording contract. Keep Fn+Control available and flag the possible conflict. Offer to change the binding if Wispr Command Mode is enabled or if a real onboarding gesture shows a collision. This recommends revisiting the current decision to default to Wispr.
+## What worked
 
-## What is installed
+**Measured, Flow 1.6.1898, terminal harness.** The missing join key was in
+`config.json`. While recording, `prefs.activeDictationSession.uuid` matched
+`History.transcriptEntityId`. The engine checks for an idle app, installs
+a session event tap, sends `wispr-flow://start-hands-free` without activation,
+and waits up to two seconds for a new session stamped after dispatch. The
+stop link is `wispr-flow://stop-hands-free`. The engine refuses to stop a
+different UUID. It reads only that key's formatted text through read-only
+SQLite, resetting the statement between polls. No history copy or preference
+write. [Session details](../quirks/wispr-session-uuid.md).
 
-Tested with Wispr Flow **1.6.1898**, bundle `com.electron.wispr-flow`, on macOS 27.2.1. Read-only inspection used the bundle and temporary copies of the application files. No Wispr settings were edited.
+**Measured.** With the built-in speakers and microphone, output 69, input 29,
+a 600 ms lead, normal-rate speech and 400 ms tail worked. A separate
+one-second lead probe caught “purple” on the clipboard. The earlier 2.55 s
+experiment did not isolate the cause of its miss.
 
-- `config.json` → `prefs.user.shortcuts`: `63 → ptt`, `49+63 → popo`, `59+63 → lens`. The bundle has **separate** enumeration values for `command` and `lens`. The bundle's `Wispr Lens down` handler explicitly enters Command Mode, starts listening when idle, and stops on key release when actively listening and unlocked. It checks the account entitlement and `commandModeEnabled` first. **That setting is false on this Mac.** For an eligible account, the disabled branch ignores the recording action and may show a disabled-mode notification. The Fn-only push-to-talk action is separate.
-- `popo` uses the default hands-free chord. Wispr documents Fn+Space as hands-free and Fn as push-to-talk. Its Command Mode documentation lists Fn+Control for voice editing and writing. The installed database has a `FlowLensHistory` table with conversation, app, screenshot and accessibility context columns. The physical shortcut's notification, the Fn-only overlap, and paste on a real release were not observed. The recording guard above comes from the installed handler and config. [Hands-free mode](https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free), [Command Mode](https://docs.wisprflow.ai/articles/4816967992-How-to-use-Command-Mode).
-- `.build/debug/shortcut-demo wispr` returned `Wispr AX windows status=0 count=2`. `CGGetEventTapList` showed the running companion `com.electron.wispr-flow.accessibility-mac-app` with a session active tap, enabled, mask `6001c00`. `nm -um` on the Swift companion showed imports of `CGEventTapCreate`, `IOHIDManagerRegisterInputValueCallback`, `RegisterEventHotKey`, and `IsSecureEventInputEnabled`. Both the event-tap and hardware-input code paths can exist in this app. The inventory does not show which one detects this binding.
-- The app registered the `wispr-flow` URL scheme. No standalone `.sdef` or Intents extension was found in the bundle scan. The `sdef` tool required full Xcode. `shortcuts list` reads the installed user's workflows. It cannot prove the absence of vendor-provided App Intents.
-- The legacy `~/Library/Logs/Wispr Flow/` directory was empty. A copy of the active companion's log tail under `~/Library/Caches/` had no dictation, paste, Lens or key-down/up markers. A unified log search restricted to the Wispr process found no matching hands-free or deep-link messages. Absence of a log message cannot establish absence of recording.
+**Measured.** The companion sent Command-V with its own process ID. The tap
+drops its V down and up, leaving ordinary user pastes alone. The probe's
+editor stayed empty. Two 800 ms waits lost the clipboard race. Waiting for
+two changes, capped at 1.8 s after formatting, kept all 20 app pastes intact
+one second later. [Restore details](../quirks/wispr-clipboard-restore.md).
 
-## Can our tap prevent double firing?
+## Run it from the repository root
 
-Run from `spikes/shortcut`:
-
-```sh
-.build/debug/shortcut-demo wispr
-zsh run-sink.zsh wait probe lock
-zsh run-sink.zsh wait 'probe block-synthetic' lock
-```
-
-On the blocking run, the head session tap returned `nil` for all ten tagged synthetic events. The HID-location passive tap still saw them. The tail session tap and the scratch editor saw zero of them. The installed companion held an active session tap, but the experiment did not show a physical Fn+Control reaching that tap or prove that blocking the session event prevents Wispr from seeing a hardware report.
-
-The app should not swallow all Fn and Control events just to try to suppress Wispr. It would interfere with unrelated shortcuts. When Wispr Command Mode is enabled, sharing the binding could produce a second capture or command UI, a paste, or a clipboard race. Even with the mode disabled, the shared Fn press could overlap with push-to-talk. The two apps cannot be promised clean coexistence on one chord based on these results. A separate chord avoids sharing the same complete gesture.
-
-## Can we drive it?
-
-| Route | What happened on this Mac |
-| --- | --- |
-| Synthetic keyboard | The probe saw posted Fn and Control at the active session tap. The scratch app received Control transitions. There was no verified Wispr Lens start, recognized output, or stop correlated with the injected chord. The hardware path may behave differently. |
-| Hands-free deep links | The installed Electron `app.asar` contains literal start/stop URLs, and the handler routes them to separate hands-free actions with state checks. The scratch app sent both via `NSWorkspace.open` with `activates = false`. LaunchServices returned `receiver=com.electron.wispr-flow result=true` for both. That acknowledges URL delivery. A dedicated repeat trial created exactly one new formatted history row with a 2.4 s duration and zero new Lens rows, during a 2.55 s start-to-stop interval. This confirms the route can trigger dictation on this build. |
-| Foreground insertion and clipboard | In the URL run with acoustic playback of a known phrase, the stop request followed start by **2.55 s**. The probe saw **two clipboard change-count increments**, **zero characters in the scratch field**, and **no known phrase**. The silent URL trial also saw two increments and an empty field. Output contents and clipboard ownership were not established by these counters. Wispr documents focused-field insertion and temporary clipboard restoration. [Hands-free mode](https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free). |
-| Local database | A temporary copy of `flow.sqlite` and its WAL exposed `History.asrText`, `formattedText`, `pastedText`, `timestamp`, `duration`, and `e2eLatency`. The repeat URL trial's new row had `e2eLatency=358`, 10 formatted characters and 11 `pastedText` characters. The field stayed empty and the row did not match the known phrase. The private latency field's unit and meaning were not established. Window inventory sampled during the run stayed at two AX windows and two visible window layers. The counts cannot tell whether the pill changed state in place. The schema supplies no documented caller request ID, per-word timing, or guarantee that history is on. |
-| AppleScript and Shortcuts | No app-owned transcription scripting interface was demonstrated. AppKit successfully read the app's AX window count, but that is UI access. It cannot provide a recording acknowledgment or structured transcript. |
+**Measured harness.** These tests speak aloud. Keep the scratch editor focused.
+They save and restore the general pasteboard. They leave Flow's own history
+alone, including the rows Flow creates. The pasted test folder is a string
+fixture. No movies are generated by this probe.
 
 ```sh
-zsh run-sink.zsh url
-zsh run-sink.zsh url '' '' speak
+swift build
+scripts/test.sh
+zsh Tests/Wispr/run.sh 22
+zsh Tests/Wispr/run.sh pair
+zsh Tests/Wispr/run.sh gesture 5
+zsh Tests/Wispr/run.sh gesture 180
+zsh Tests/Wispr/run.sh alignment
 ```
 
-The URL route has also been reported by independent desktop automation experiments. Both directions depend on Wispr's own recording state. A stop might act on a hands-free recording already in progress, and the installed app reserves the right to paste into the foreground. A supported integration would need an acknowledged start and stop, an owned recording ID, no-paste output, and a supported way to obtain text and timing. None of the examined routes provided that contract. [Independent URL experiment](https://nick-liu.com/posts/tahoe-hotkey-dead-end/).
+**Measured, 22 consecutive trials.** Each numbered line prints missing and
+extra distinct words ignoring case and punctuation, character count, seconds
+to engine return, clipboard change times, editor character count and paste
+equality. Word sets do not check word order. The cancellation publishes
+nothing, so its equality check against a hypothetical paste is false.
 
-## Audio handling
+| Cases | Right word set | Different | Empty | Editor insertions | Paste retained |
+|---|---:|---:|---:|---:|---:|
+| 1–14 | 14 | 0 | 0 | 0 | 14 |
+| 15, teal logo | 0 | 1 | 0 | 0 | 1 |
+| 16–20 | 5 | 0 | 0 | 0 | 5 |
+| 21, silence | — | — | 1 | 0 | path only |
+| 22, cancelled | — | — | 1 | 0 | no publication |
 
-Wispr says, “Wispr Flow processes dictated audio in the cloud to turn speech into text.” Cloud processing still applies when retention is off. The app cannot claim that all data stays on the Mac with this engine. [Wispr security and privacy overview](https://docs.wisprflow.ai/articles/3467817258-security-and-compliance-faq).
+**Measured.** Take 15 lost two expected words and added one. No previous
+transcript was reused. Silence hit the four-second deadline at 4.024 s.
+Cancellation stopped Flow and discarded its result. Flow can still retain
+that audio in its own history. First clipboard change median 479 ms, worst
+629 ms. This is a proxy for text arrival. Engine return including restoration
+median 1,494 ms, worst 1,644 ms, respectively 1,244 and 1,394 ms above the
+250 ms target. Capture finalization and publication are additional work.
+
+**Unverified UX proposal.** Show “Transcribing…” until publication, then
+“Copied”. The current coordinator hides the recording indicator while waiting.
+
+## Availability and privacy
+
+**Measured in code and fixtures.** Setup writes `transcriptionEngine` via
+`Dictation.Choice.selected`. Without a preference, installed Flow wins.
+Apple starts alongside it and receives every audio chunk. The recording
+stores the winning engine and any failure in transcript.json. Fake engines
+verified preparation, start and finish failures, a complete ten-chunk
+fallback and failure of both engines. The path still publishes with empty
+speech when both fail. The harness reported Speech authorization 0.
+
+**Unverified live states, implemented checks.** Missing app, stopped app,
+missing account email, local policy `never_store`, unsupported version,
+busy session, unavailable companion or tap, unreadable schema, unconfirmed
+start, changed UUID and timeout have distinct failure codes. A stopped
+app stays stopped. Cold launch is unmeasured. An email is only a sign-in
+hint. Enterprise overrides and expired sessions may instead time out.
+The build accepts only 1.6.1898 until the private contract is retested.
+
+**Documented.** [Flow privacy](https://docs.wisprflow.ai/articles/3467817258-security-and-compliance-faq)
+describes cloud audio processing. [Hands-free dictation](https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free)
+warns at 19 minutes, stops and transcribes at 20, then enforces another
+stop around 21 if needed. [MCP](https://docs.wisprflow.ai/articles/9551372685-connect-an-mcp-client-to-wispr-flow)
+covers Notetaker meetings.
+
+**Unverified.** No supported no-paste dictation result surfaced in the
+[developer overview](https://wisprflow.ai/developers), help search or bundle
+inspection. Internal extension callbacks and recording action URLs were
+visible. No callable third-party transcript API, CLI, App Intent, callback URL
+or reliable pill transcript was established. A simultaneous outside start,
+late paste after timeout, changed helper PID, or other clipboard writer
+can defeat this private integration.
+
+## Shortcuts and closely spaced takes
+
+**Measured.** The dedicated pair started the second session 1.0007 seconds
+after requesting stop on the first. Only the first contained “purple”, only
+the second contained “orange”, and the editor stayed empty. This exercised
+two engine sessions. The app still rejects a new chord while publishing.
+
+**Measured.** A posted Control-first chord, Space, release and the next chord
+produced down, lock, up over 180.8 seconds. The result included all seven
+color markers spoken throughout, with zero editor characters. This tests
+marker coverage, not verbatim accuracy. The harness issued engine calls
+alongside the real monitor and recorded its events separately.
+
+**Measured by bundle inspection.** Fn is push-to-talk, Fn+Space hands-free
+and Fn+Control Lens. The disabled Lens handler returns early and may notify.
+The separate push-to-talk handler can start listening first. The start link
+ignores non-idle states and stop requires a locked session. In a posted
+Fn-first probe with a 170 ms lead, the engine encountered a busy session.
+An Escape event in the scratch window cleared it. The engine does not take
+ownership of an existing dictation.
+
+**Unverified on hardware.** After permissions, focus a blank editor, hold
+Control then Fn, say “move the purple button”, release Fn then Control and
+wait for Copied. Expect an empty editor until you paste the words and path.
+Repeat Fn-first to check whether Flow wins the first key.
+
+## Timing and integration checks
+
+**Measured.** Replayed ten existing speech benchmark WAVs (five scripts,
+two voices) through Flow. Compared with the corresponding archived Apple
+on-device final results using a case-insensitive sequence diff on letters
+and digits. Missing tokens per clip were 12/47, 1/14, 2/7, 1/17, 2/10,
+9/47, 2/14, 2/7, 0/17 and 4/10. The diff took 0.042–0.329 ms. That leaves
+35/190 tokens without a direct Apple match across nine clips. This measures
+coverage, not actual timestamp error. The inputs differ because Flow heard
+speaker playback. The app saves no word times for Flow. Apple retains its
+own word times.
+
+**Measured.** `zsh Tests/Wispr/run.sh integration` drove down and up directly
+through the coordinator with real screen and microphone capture. It read
+the published temporary recording back, found engine wispr-flow and the
+spoken “purple”, and confirmed the complete paste a second later with the
+editor empty. Release to publication took 1.458 s. It removed its temporary
+recording. This check requires terminal capture permissions.
+
+**Measured.** The signed dev bundle passed strict codesign verification.
+`scripts/status.sh` reported missing Accessibility and Screen Recording,
+Microphone and Speech not requested. Signed-app dictation remains unverified.
+
+**Measured limitation.** The five-second Control-first posted hold emitted
+down then cancel, even though the separately driven engine returned its
+marker. No intervening key event reached the monitor. Combined session flags
+were 537133056, which includes Control (262144) but lacks Fn (8388608).
+The monitor reconciles those flags every 100 ms. A posted event cannot
+prove a hardware hold. The locked run pressed Space before that check.

@@ -38,10 +38,27 @@ enum Permissions {
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let coordinator = Coordinator()
+    private var setup: SetupController?
+    private var timing: SetupTiming?
     private var preparing = false
     private var installed = false
     private let demo = CommandLine.arguments.contains("--demo")
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !demo && (!UserDefaults.standard.bool(forKey: "setupComplete") || CommandLine.arguments.contains("--setup")) {
+            preparing = true
+            setup = SetupController(MacSetup(coordinator)) { [weak self] in
+                self?.setup = nil
+                self?.preparing = false
+                self?.refresh()
+            }
+            setup?.show(measuring: CommandLine.arguments.contains("--measure-setup"))
+            if CommandLine.arguments.contains("--measure-setup") {
+                print("setup ordered", CACurrentMediaTime())
+                if CommandLine.arguments.contains("--pace") { timing = SetupTiming(setup!) }
+                else { NSApp.terminate(nil) }
+                return
+            }
+        }
         coordinator.mount()
         if demo {
             Task { await runDemo() }
@@ -51,6 +68,7 @@ enum Permissions {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if setup != nil { return }
         preparing = true
         Task {
             await Permissions.request()
@@ -115,6 +133,12 @@ if CommandLine.arguments.contains("--status") {
     exit(0)
 }
 let app = NSApplication.shared
+do {
+    if try SetupView.gallery(CommandLine.arguments) { exit(0) }
+} catch {
+    FileHandle.standardError.write(Data("Could not render setup. Use --setup-states or --setup-state NAME --png PATH.\n".utf8))
+    exit(1)
+}
 app.setActivationPolicy(.accessory)
 let delegate = Delegate()
 app.delegate = delegate

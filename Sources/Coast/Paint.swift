@@ -45,7 +45,20 @@ public struct Paint {
     ("Rose", rgb(0xd17fa3)), ("Lilac", rgb(0xaa94dc)),
   ]
   public let drawing: NSColor
-  public init(choice: Int = 0) { drawing = Self.choices[choice].1 }
+  public static var selectedIndex: Int {
+    get {
+      let index = UserDefaults.standard.integer(forKey: "drawingColor")
+      return choices.indices.contains(index) ? index : 0
+    }
+    set {
+      if choices.indices.contains(newValue) {
+        UserDefaults.standard.set(newValue, forKey: "drawingColor")
+      }
+    }
+  }
+  public init(choice: Int = Self.selectedIndex) {
+    drawing = Self.choices[Self.choices.indices.contains(choice) ? choice : 0].1
+  }
   public var recordingGlow: NSColor { drawing.withAlphaComponent(0.28) }
   public var edge: NSColor { drawing }  // 193
   public var ring: NSColor { drawing }  // 199

@@ -16,3 +16,7 @@ experiments/probes/**/*.m4a
 experiments/probes/**/*.opus
 experiments/probes/**/.cache/
 .ruff_cache/
+# Per-state review captures are rebuilt by scripts/setup-sheets.sh; the paired sheets are kept.
+design/native/setup/*-chrome.png
+design/native/setup/*-native.png
+design/native/setup/flight-*.png

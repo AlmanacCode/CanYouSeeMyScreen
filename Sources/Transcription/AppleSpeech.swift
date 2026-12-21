@@ -44,7 +44,8 @@ private func handler(_ session: Dictation) -> @Sendable (SFSpeechRecognitionResu
             TranscriptWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration,
                            confidence: $0.confidence)
         } ?? []
-        session.receive(words, final: result?.isFinal == true || error != nil)
+        session.receive(words, final: result?.isFinal == true || error != nil,
+                        failure: error.map { String(($0 as NSError).code) })
     }
 }
 
@@ -57,6 +58,7 @@ private final class Dictation: @unchecked Sendable {
     let changes = AsyncStream.makeStream(of: TranscriptUpdate.self, bufferingPolicy: .bufferingNewest(1))
     let finished = AsyncStream.makeStream(of: Void.self)
     private let lock = NSLock()
+    private var failure: String?
     private var offset: Double?
     private var words = [TranscriptWord]()
     init(request: SFSpeechAudioBufferRecognitionRequest, locale: String) {
@@ -75,8 +77,9 @@ private final class Dictation: @unchecked Sendable {
         request.append(buffer)
     }
 
-    func receive(_ incoming: [TranscriptWord], final: Bool) {
+    func receive(_ incoming: [TranscriptWord], final: Bool, failure: String?) {
         lock.withLock {
+            self.failure = failure
             if let first = incoming.first {
                 let base = offset ?? 0
                 // After a pause Apple may send just the new sentence.
@@ -97,9 +100,10 @@ private final class Dictation: @unchecked Sendable {
         changes.continuation.finish()
     }
 
-    func result() -> Transcript {
-        lock.withLock {
-            Transcript(text: words.map(\.text).joined(separator: " "), words: words,
+    func result() throws -> Transcript {
+        try lock.withLock {
+            if let failure, words.isEmpty { throw TranscriptionError.engineFailed(code: failure) }
+            return Transcript(text: words.map(\.text).joined(separator: " "), words: words,
                        engine: "apple-local", locale: locale)
         }
     }
@@ -114,7 +118,7 @@ private actor LiveSession: TranscriptionSession {
     }
     func append(_ chunk: AudioChunk) { session.append(chunk) }
     func cancel() { session.task?.cancel(); session.task = nil; session.complete() }
-    func finish() async -> Transcript {
+    func finish() async throws -> Transcript {
         session.request.endAudio()
         let timeout = Task { [session] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -122,7 +126,7 @@ private actor LiveSession: TranscriptionSession {
         }
         for await _ in session.finished.stream {}
         timeout.cancel()
-        session.task?.cancel(); session.task = nil
-        return session.result()
+        defer { session.task?.cancel(); session.task = nil }
+        return try session.result()
     }
 }

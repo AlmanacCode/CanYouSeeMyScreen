@@ -2,13 +2,13 @@ import AppKit
 import AVFoundation
 import Capture
 import Recording
+import struct Recording.Transcript
 import Shortcut
 import Transcription
 
 @MainActor final class Coordinator {
     let indicator = Indicator()
     let recorder = Recorder()
-    let engine: any TranscriptionEngine = AppleSpeech()
     private(set) var phase = Phase.idle
     private var trace = Trace(start: 0)
     private var date = Date()
@@ -16,7 +16,14 @@ import Transcription
     private var operation: Task<Void, Never>?
     private var pending: Writer?
     private var audio: AsyncStream<AudioChunk>.Continuation?
-    private var speech: Task<Transcription.Transcript?, Never>?
+    private var firstFn: Date?
+    private var flow: WisprFlow?
+    private var paste: RecordingPaste?
+    private(set) var transcribing = false {
+        didSet { if transcribing != oldValue { onTranscribing?(transcribing) } }
+    }
+    var onTranscribing: ((Bool) -> Void)?
+    private var speech: Task<Transcript, Never>?
     private var issue: Error?
     private var switching: Task<Void, Never>?
     private var desiredDisplay: UInt32?
@@ -41,7 +48,6 @@ import Transcription
 
     func prepare() async throws {
         ready = false
-        try? await engine.prepare(locale: .current, vocabulary: [])
         try await recorder.prepare(display: indicator.display, excluding: indicator.excluded)
         ready = true
     }
@@ -78,13 +84,19 @@ import Transcription
         guard ready else { return }
         if phase == .finishing && event == .down { shortcut.interrupt(); return }
         if event == .warm {
-            if phase == .idle || phase == .copied { recorder.warm() }
+            if phase == .idle || phase == .copied {
+                let now = DispatchTime.now().uptimeNanoseconds
+                firstFn = Date().addingTimeInterval(-Double(now - min(now, time)) / 1e9)
+                recorder.warm()
+            }
             return
         }
         guard phase.accept(.shortcut(event)) else { return }
         switch event {
         case .down:
             copied?.cancel()
+            flow = Dictation.Choice.selected == .wispr ? WisprFlow(firstFn: firstFn) : nil
+            firstFn = nil
             generation += 1
             date = Date()
             trace = Trace(start: time)
@@ -97,9 +109,12 @@ import Transcription
             let display = indicator.display
             operation = Task { await begin(display: display) }
         case .lock:
+            flow?.lock()
             indicator.show(.locked)
             shortcut.stopRegion = indicator.stopRegion
         case .up, .cancel:
+            transcribing = event == .up
+            if transcribing && flow != nil { paste = RecordingPaste(clipboard) }
             shortcut.stopRegion = nil
             recorder.seal()
             if event == .cancel { speech?.cancel() }
@@ -128,15 +143,7 @@ import Transcription
             let (stream, feed) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingOldest(256))
             audio = feed
             let generation = generation
-            speech = Task { [engine] in
-                guard let session = try? await engine.start() else { return nil }
-                for await chunk in stream {
-                    if Task.isCancelled { await session.cancel(); return nil }
-                    await session.append(chunk)
-                }
-                if Task.isCancelled { await session.cancel(); return nil }
-                return try? await session.finish()
-            }
+            speech = Task { [flow] in await Dictation.record(stream, flow: flow) }
             try await recorder.start(url: writer.movie, display: display, at: clock(trace.start)) {
                 [weak self] samples, offset in
                 feed.yield(AudioChunk(samples: samples, startTime: offset))
@@ -178,6 +185,9 @@ import Transcription
             pending = nil
             audio = nil
             speech = nil
+            flow = nil
+            paste = nil
+            transcribing = false
             issue = nil
             desiredDisplay = nil
             trace = Trace(start: 0)
@@ -190,19 +200,20 @@ import Transcription
                 audio?.finish()
                 if let issue { throw issue }
                 if cancel { throw CancellationError() }
-                let transcript = await speech?.value
-                let text = transcript?.text ?? ""
-                let words = transcript?.words.map { Word(text: $0.text, start: $0.start, end: $0.end) } ?? []
+                let transcript = await speech?.value ?? .init(text: "", words: [], issue: "Dictation did not start")
+                if let reason = transcript.issue {
+                    NSLog("Transcription: %@", reason)
+                    if transcript.engine == nil { report?("transcription \(reason)") }
+                }
                 let settings = recorder.settings
                 let data = Recording(manifest: Manifest(date: date, duration: trace.seconds(time),
                                                         width: settings.width, height: settings.height),
-                                     transcript: .init(text: text, words: words), events: trace.events)
+                                     transcript: transcript, events: trace.events)
                 let folder = try await Task.detached { try pending.publish(data) }.value
                 self.pending = nil
-                clipboard.clearContents()
-                guard clipboard.setString(Library.paste(text, folder: folder), forType: .string) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
+                try (paste ?? RecordingPaste(clipboard)).publish(Library.paste(transcript.text, folder: folder),
+                                                                  wispr: transcript.engine == "wispr-flow")
+                transcribing = false
                 _ = phase.accept(.published)
                 indicator.show(.copied)
                 report?("copied")
@@ -214,6 +225,7 @@ import Transcription
         } catch {
             speech?.cancel()
             audio?.finish()
+            _ = await speech?.value
             if let pending {
                 do { try pending.discard() } catch { show(error) }
             }
