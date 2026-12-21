@@ -4,7 +4,16 @@ import AVFoundation
 /// Screenshot ownership passes once from the framework to the sample queue.
 private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
 
+public struct CaptureResult: Sendable {
+    public var interruption: String?
+    public var audioEndedAt: Double?
+    public var speechGap = false
+    public init() {}
+}
+
 @MainActor public final class Recorder {
+    private var unresolved: SCStream?
+    public var available: Bool { unresolved == nil }
     public private(set) var settings = Settings()
     private var revision = 0
     private let samples = Samples()
@@ -23,6 +32,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
 
     // A later edit supersedes an earlier one, even if it restores the current value.
     public func apply(_ new: Settings) async throws {
+        guard available else { throw CaptureError.busy }
         revision += 1
         let request = revision
         guard new != settings else { return }
@@ -52,7 +62,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
     }
 
     public func prepare(display: CGDirectDisplayID, excluding windows: Set<CGWindowID>) async throws {
-        guard !busy, !active else { throw CaptureError.busy }
+        guard available, !busy, !active else { throw CaptureError.busy }
         busy = true
         defer { busy = false }
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.screenPermission }
@@ -93,7 +103,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
     }
 
     public func warm() {
-        guard !busy, !active, content != nil, warming == nil else { return }
+        guard available, !busy, !active, content != nil, warming == nil else { return }
         microphone.start(samples)
         warming = Task {
             do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
@@ -105,7 +115,7 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
     public func start(url: URL, display id: CGDirectDisplayID, at start: CMTime,
                       audio: @escaping @Sendable ([Float], Double) -> Void,
                       failed: @escaping @Sendable (Error) -> Void) async throws {
-        guard !busy, !active else { throw CaptureError.busy }
+        guard available, !busy, !active else { throw CaptureError.busy }
         busy = true
         defer { busy = false }
         ended = false
@@ -145,7 +155,9 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
             active = true
         } catch {
             microphone.stop()
-            try? await sink.close(at: start, discard: true)
+            // A first frame may already be writing. Only stop() may finalize it.
+            active = true
+            if case CaptureError.captureTimeout("start stream") = error { unresolved = stream }
             self.stream = nil
             throw error
         }
@@ -173,18 +185,25 @@ private struct Snapshot: @unchecked Sendable { let image: CVPixelBuffer }
         samples.queue.async(execute: finish)
     }
 
-    public func stop(at end: CMTime, discard: Bool) async throws {
+    @discardableResult
+    public func stop(at end: CMTime, discard: Bool) async throws -> CaptureResult {
         guard active, !busy else { throw CaptureError.notRecording }
         busy = true
         defer {
             active = false
             busy = false
             stream = nil
-            if let display { try? configure(display) }
         }
         microphone.stop()
-        async let close: Void = samples.close(at: end, discard: discard)
-        try await stream?.deactivate()
-        try await close
+        async let close = samples.close(at: end, discard: discard)
+        var interruption: String?
+        do { try await stream?.deactivate() }
+        catch {
+            interruption = "Display stream stopped unexpectedly: " + error.localizedDescription
+            if case CaptureError.captureTimeout = error { unresolved = stream }
+        }
+        var result = try await close
+        if let interruption { result.interruption = interruption }
+        return result
     }
 }

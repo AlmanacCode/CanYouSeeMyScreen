@@ -97,7 +97,7 @@ import Recording
                 let result = try await take.finish()
                 let text = result.text.lowercased()
                 let value = Library.paste(result.text,folder: URL(fileURLWithPath:"/test-\(i)"))
-                try paste.publish(value,wispr:true)
+                try paste.publish(value,dictation: result.text, attemptedAt: engine.attemptedAt)
                 let elapsed = stop.duration(to:.now)
                 let count = board.changeCount
                 var gap: Duration = .zero

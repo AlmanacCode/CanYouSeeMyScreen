@@ -51,7 +51,7 @@ import Shortcut
         manifest: Manifest(date: Date(timeIntervalSince1970: 123456), duration: 1, width: 1920, height: 1080),
         transcript: Transcript(text: "Here", words: [Word(text: "Here", start: 0.2, end: 0.5)]),
         events: Events(pointer: [point], clicks: [Click(point: point, button: 0, down: true)],
-                       keys: [Key(time: 0.4, code: 49, down: true, flags: 0)], strokes: [Stroke(points: [point])]))
+                       strokes: [Stroke(points: [point])]))
     let reader = Reader()
     let first = try Writer(root: root)
     try Data([1]).write(to: first.movie)
@@ -67,4 +67,11 @@ import Shortcut
     let cancelled = try Writer(root: root)
     try cancelled.discard()
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
+}
+
+@Test func legacyKeyboardEventsAreIgnoredAndNeverReencoded() throws {
+    let legacy = Data(#"{"pointer":[],"clicks":[],"keys":[{"code":42}],"strokes":[]}"#.utf8)
+    let events = try JSONDecoder().decode(Events.self, from: legacy)
+    let encoded = try JSONEncoder().encode(events)
+    #expect(!String(decoding: encoded, as: UTF8.self).contains("\"keys\""))
 }

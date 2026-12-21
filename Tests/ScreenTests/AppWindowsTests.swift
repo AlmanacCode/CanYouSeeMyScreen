@@ -39,7 +39,7 @@ import Testing
                 manifest: .init(
                     date: Date(timeIntervalSince1970: Double(i * 61)), duration: 1, width: 1, height: 1),
                 transcript: .init(text: String(i), words: []),
-                events: .init(pointer: [], clicks: [], keys: [], strokes: [])))
+                events: .init(pointer: [], clicks: [], strokes: [])))
     }
     let start = ContinuousClock.now
     let result = try await archive.list()
@@ -87,7 +87,7 @@ import Testing
                 manifest: .init(
                     date: .now.addingTimeInterval(-86400 * Double(age)), duration: 1, width: 1, height: 1),
                 transcript: .init(text: String(age), words: []),
-                events: .init(pointer: [], clicks: [], keys: [], strokes: [])))
+                events: .init(pointer: [], clicks: [], strokes: [])))
     }
     let clips = try await archive.list().clips
     let playing = clips[1].url

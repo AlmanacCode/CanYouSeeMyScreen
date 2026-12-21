@@ -22,3 +22,35 @@ enum Phase: Equatable {
         return true
     }
 }
+
+import Capture
+import Recording
+import Foundation
+
+/// The only destructive transition is requested before the writer is sealed.
+@MainActor enum Take {
+    case recording
+    case sealing
+    case durable(CaptureResult)
+    case published(URL)
+    case discarded
+
+    mutating func finish(cancel: Bool, stop: (Bool) async throws -> CaptureResult,
+                         discard: () throws -> Void,
+                         publish: (CaptureResult) async throws -> URL) async throws -> URL? {
+        guard case .recording = self else { throw CaptureError.notRecording }
+        self = .sealing
+        if cancel {
+            do { _ = try await stop(true) }
+            catch { NSLog("Cancelled capture shutdown: %@", error.localizedDescription) }
+            try discard()
+            self = .discarded
+            return nil
+        }
+        let result = try await stop(false)
+        self = .durable(result)
+        let folder = try await publish(result)
+        self = .published(folder)
+        return folder
+    }
+}

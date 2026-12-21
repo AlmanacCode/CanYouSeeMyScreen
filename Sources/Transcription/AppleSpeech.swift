@@ -58,6 +58,7 @@ private final class Dictation: @unchecked Sendable {
     let changes = AsyncStream.makeStream(of: TranscriptUpdate.self, bufferingPolicy: .bufferingNewest(1))
     let finished = AsyncStream.makeStream(of: Void.self)
     private let lock = NSLock()
+    private var finalized = false
     private var failure: String?
     private var offset: Double?
     private var words = [TranscriptWord]()
@@ -79,7 +80,8 @@ private final class Dictation: @unchecked Sendable {
 
     func receive(_ incoming: [TranscriptWord], final: Bool, failure: String?) {
         lock.withLock {
-            self.failure = failure
+            finalized = final && failure == nil
+            self.failure = failure ?? self.failure
             if let first = incoming.first {
                 let base = offset ?? 0
                 // After a pause Apple may send just the new sentence.
@@ -103,8 +105,10 @@ private final class Dictation: @unchecked Sendable {
     func result() throws -> Transcript {
         try lock.withLock {
             if let failure, words.isEmpty { throw TranscriptionError.engineFailed(code: failure) }
-            return Transcript(text: words.map(\.text).joined(separator: " "), words: words,
+            var result = Transcript(text: words.map(\.text).joined(separator: " "), words: words,
                        engine: "apple-local", locale: locale)
+            if !finalized || failure != nil { result.partial = true }
+            return result
         }
     }
 }

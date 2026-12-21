@@ -8,7 +8,9 @@ import AppKit
     }
 
     private let firstFn: Date?
-    private weak var current: FlowTake?
+    var resultDeadline: Duration = .seconds(4)
+    public var attemptedAt: Int? { current?.attemptedAt }
+    private var current: FlowTake?
     private var locked = false
 
     public init(firstFn: Date? = nil) { self.firstFn = firstFn }
@@ -53,6 +55,7 @@ import AppKit
             let take = try FlowTake(history: history, pid: pid)
             // Once dispatched, even a cancelled start must settle so we can stop its UUID.
             try await Task { try await take.begin(active, firstFn: firstFn) }.value
+            take.resultDeadline = resultDeadline
             current = take
             if locked { take.lock() }
             return take
@@ -67,7 +70,11 @@ import AppKit
     nonisolated let updates = AsyncStream<TranscriptUpdate> { $0.finish() }
     private let history: WisprHistory
     private let paste: FlowPaste
-    private var uuid: String?
+    var attemptedAt: Int? { paste.attemptedAt }
+    private var uuid: String? {
+        didSet { if let uuid { paste.follow(uuid) } }
+    }
+    var resultDeadline: Duration = .seconds(4)
     private var adopted = false
     private var ended = false
 
@@ -179,9 +186,20 @@ import AppKit
 
     private func close() {
         history.close()
-        Task { [paste] in
-            try await Task.sleep(for: .milliseconds(45))
+        guard !paste.attempted, let uuid else {
             paste.close()
+            return
+        }
+        Task { [paste] in
+            defer { paste.close() }
+            let end = ContinuousClock.now + .seconds(8)
+            while .now < end && !paste.attempted {
+                let active = try FlowPreferences.read().activeDictationSession
+                if let active, active.uuid != uuid {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(30))
+            }
         }
     }
 
@@ -196,7 +214,7 @@ import AppKit
         let active = try FlowPreferences.read().activeDictationSession
         guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
         if active != nil { try await send("stop") }
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + resultDeadline
         while .now < deadline {
             if let text = try history.text(for: id) {
                 let settle = ContinuousClock.now + .milliseconds(100)

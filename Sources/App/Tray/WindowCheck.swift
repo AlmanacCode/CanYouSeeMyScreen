@@ -48,7 +48,7 @@ extension AppWindows {
             .init(
                 manifest: .init(date: .now, duration: 12, width: 1920, height: 1080),
                 transcript: .init(text: "Window check", words: []),
-                events: .init(pointer: [], clicks: [], keys: [], strokes: [])))
+                events: .init(pointer: [], clicks: [], strokes: [])))
         clips = try await archive.list().clips
         guard let clip = clips.first else { throw CocoaError(.fileReadUnknown) }
         view.reload()

@@ -1,11 +1,50 @@
+import Carbon
 import AppKit
 
-/// Filter only the running companion's Command-V. The callback never reads the pasteboard.
+/// A helper paste is eligible only while this UUID owns the gesture.
 @MainActor final class FlowPaste {
     private let pid: pid_t
     private var tail: CFMachPort?
     private var tap: CFMachPort?
-    private(set) var attempted = false
+    private(set) var attemptedAt: Int?
+    var uuid: String?
+    private var expired = false
+    private var observer: Task<Void, Error>?
+
+    func follow(_ id: String) {
+        uuid = id
+        observer = Task { [weak self] in
+            while let self, !Task.isCancelled && !attempted {
+                let active = try FlowPreferences.read().activeDictationSession
+                if let active, active.uuid != id {
+                    expired = true
+                    close()
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(80))
+            }
+        }
+    }
+    var attempted: Bool { attemptedAt != nil }
+
+    private func claim() -> Bool {
+        guard !expired, !attempted, let uuid else { return false }
+        do {
+            // Flow may clear the UUID before insertion. After that, require
+            // a concealed item and reject any observed successor session.
+            if let active = try FlowPreferences.read().activeDictationSession {
+                guard active.uuid == uuid else { return false }
+            } else {
+                guard NSPasteboard.general.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true
+                else { return false }
+            }
+            attemptedAt = NSPasteboard.general.changeCount
+            return true
+        } catch {
+            NSLog("Unable to verify Flow insertion: %@", String(describing: error))
+            return false
+        }
+    }
 
     init(pid: pid_t) throws {
         self.pid = pid
@@ -14,6 +53,7 @@ import AppKit
             eventsOfInterest: (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue),
             callback: { _, type, event, context in
                 let guardTap = Unmanaged<FlowPaste>.fromOpaque(context!).takeUnretainedValue()
+                guard !IsSecureEventInputEnabled() else { return Unmanaged.passUnretained(event) }
                 let source = event.getIntegerValueField(.eventSourceUnixProcessID)
                 let paste = event.getIntegerValueField(.keyboardEventKeycode) == 9 && event.flags.contains(.maskCommand)
                 let swallow = MainActor.assumeIsolated {
@@ -21,8 +61,7 @@ import AppKit
                         CGEvent.tapEnable(tap: tap, enable: true)
                     }
                     if source == guardTap.pid && paste {
-                        guardTap.attempted = true
-                        return true
+                        return type == .keyUp ? guardTap.attempted : guardTap.claim()
                     }
                     return false
                 }
@@ -34,6 +73,8 @@ import AppKit
     }
 
     func close() {
+        observer?.cancel()
+        observer = nil
         if let tap { CFMachPortInvalidate(tap) }
         if let tail { CFMachPortInvalidate(tail) }
         tail = nil

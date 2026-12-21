@@ -27,11 +27,6 @@ import Transcription
     }
 
     func run(seconds: Int, field: NSTextView) async throws {
-        monitor.onInput = { input in
-            if [.flagsChanged, .keyDown, .keyUp].contains(input.type) {
-                print("input", input.type.rawValue, [49,59,63].contains(input.key) ? Int(input.key) : -1, input.flags.rawValue)
-            }
-        }
         guard monitor.start() else { print("no tap"); return }
         defer { release(); monitor.stop() }
         release()

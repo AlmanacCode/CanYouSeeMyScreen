@@ -147,11 +147,10 @@ public struct ShortcutState {
         public let type: CGEventType
         public let timestamp: UInt64
         public let location: CGPoint
-        public let flags: CGEventFlags
-        public let key: CGKeyCode
-        public let repeated: Bool
         public let button: Int
     }
+    public var canStart: @MainActor () -> Bool = { true }
+    public var onInterruption: (@MainActor (String) -> Void)?
     public var onInput: (@MainActor (Input) -> Void)?
     private var drawing = false
     public var stopRegion: CGRect?
@@ -191,11 +190,10 @@ public struct ShortcutState {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: { _, type, event, context in
                 let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
-                let input = Input(type: type, timestamp: event.timestamp, location: event.location,
-                    flags: event.flags, key: CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)),
-                    repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-                    button: Int(event.getIntegerValueField(.mouseEventButtonNumber)))
-                let swallow = MainActor.assumeIsolated { monitor.receive(input) }
+                let pointer = Unmanaged.passUnretained(event).toOpaque()
+                let swallow = MainActor.assumeIsolated {
+                    monitor.receive(type, Unmanaged<CGEvent>.fromOpaque(pointer).takeUnretainedValue())
+                }
                 return swallow ? nil : Unmanaged.passUnretained(event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return false }
@@ -225,7 +223,7 @@ public struct ShortcutState {
     // The host can also bind its screen-lock/session lifecycle to these methods.
     public func suspend() {
         suspended = true
-        emit(state.cancel())
+        interrupt()
     }
 
     public func resume() {
@@ -236,7 +234,7 @@ public struct ShortcutState {
     public func stop() {
         precondition(Thread.isMainThread)
         tearDown()
-        emit(state.cancel())
+        interrupt()
         state = ShortcutState(shortcut: state.shortcut)
         suspended = false
         sleeping = false
@@ -267,21 +265,22 @@ public struct ShortcutState {
         tick()
     }
 
-    private func receive(_ event: Input) -> Bool {
-        let type = event.type
+    private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            emit(state.cancel())
+            interrupt("Keyboard monitoring stopped")
             reportedDisabled = type == .tapDisabledByUserInput
             if type == .tapDisabledByTimeout, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
-            emit(state.cancel())
+            interrupt("Secure input or session change")
             return false
         }
 
-        if timer != nil || [.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type) {
-            onInput?(event)
+        let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(type)
+        if !keyboard && (timer != nil || [.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)) {
+            onInput?(Input(type: type, timestamp: event.timestamp, location: event.location,
+                           button: Int(event.getIntegerValueField(.mouseEventButtonNumber))))
         }
         if type == .leftMouseDown {
             dragging = drawing
@@ -295,17 +294,30 @@ public struct ShortcutState {
             if type == .leftMouseUp { dragging = false }
             return true
         }
-        guard [.keyDown, .keyUp, .flagsChanged].contains(type) else { return false }
-        if type == .flagsChanged && event.key == 63 &&
+        guard keyboard else { return false }
+        let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if type == .flagsChanged && key == 63 &&
             event.flags.intersection(Shortcut.modifiers) == .maskSecondaryFn && timer == nil {
             onEvent(.warm, event.timestamp)
         }
-        let result = state.handle(type, flags: event.flags, key: event.key, repeated: event.repeated)
+        var next = state
+        let result = next.handle(type, flags: event.flags, key: key, repeated: repeated)
+        if result.event == .down && !canStart() { return false }
+        state = next
         emit(result.event, at: event.timestamp)
         return result.swallow
     }
 
-    public func interrupt() { emit(state.cancel()) }
+    public func interrupt(_ reason: String = "Shortcut interrupted") {
+        dragging = false
+        guard state.cancel() != nil else { return }
+        timer?.invalidate()
+        timer = nil
+        drawing = false
+        if let onInterruption { onInterruption(reason) }
+        else { onEvent(.up, DispatchTime.now().uptimeNanoseconds) }
+    }
 
     private func reconcileWhileActive() {
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -317,12 +329,15 @@ public struct ShortcutState {
     private func tick() {
         guard let tap, !reportedDisabled, !paused, !IsSecureEventInputEnabled(),
               CGEvent.tapIsEnabled(tap: tap) else {
-            emit(state.cancel())
+            interrupt(sleeping ? "Sleep" : sessionInactive ? "Session inactive" : "Input monitoring unavailable")
             return
         }
         let flags = CGEventSource.flagsState(.combinedSessionState)
         let keyDown = state.shortcut.key.map { CGEventSource.keyState(.combinedSessionState, key: $0) } ?? false
-        emit(state.reconcile(flags: flags, keyDown: keyDown))
+        var next = state
+        if next.reconcile(flags: flags, keyDown: keyDown) == .cancel {
+            interrupt("Shortcut release missed")
+        } else { state = next }
     }
 
     private func emit(_ event: ShortcutEvent?, at timestamp: UInt64 = DispatchTime.now().uptimeNanoseconds) {

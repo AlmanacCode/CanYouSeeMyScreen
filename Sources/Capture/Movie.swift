@@ -41,6 +41,8 @@ final class Movie {
     var origin: CMTime?
     var lastVideo: CMTime?
     var lastAudioEnd: CMTime?
+    var lostAudio = false
+    var speechGap = false
     var finalImage: CVPixelBuffer?
     var error: Error?
     init(url: URL, settings: Settings, onAudio: @escaping @Sendable ([Float], Double) -> Void) throws {
@@ -114,7 +116,7 @@ final class Movie {
     }
 
     func microphone(_ sample: CMSampleBuffer) {
-        guard let audio, error == nil else { return }
+        guard let audio, !lostAudio, error == nil else { return }
         let pts = sample.presentationTimeStamp
         guard pts.isNumeric else { return }
         do {
@@ -135,7 +137,8 @@ final class Movie {
             guard status == noErr else { throw CaptureError.cannotReadAudio }
             guard audio.append(sample) else { throw writer.error ?? CaptureError.writerFailed }
             lastAudioEnd = pts + sample.duration
-            try? feedSpeech(buffer, at: (pts - origin).seconds)
+            do { try feedSpeech(buffer, at: (pts - origin).seconds) }
+            catch { speechGap = true }
         } catch { self.error = error }
     }
 
@@ -169,8 +172,7 @@ final class Movie {
     }
 
     func finish(at end: CMTime) throws {
-        if let error { throw error }
-        guard lastVideo != nil, lastAudioEnd != nil else { throw CaptureError.empty }
+        guard lastVideo != nil else { throw CaptureError.empty }
         writer.endSession(atSourceTime: end)
         video.markAsFinished()
         audio?.markAsFinished()

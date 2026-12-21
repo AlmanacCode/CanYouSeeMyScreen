@@ -8,7 +8,6 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
     var inputClock: CMClock?
     var gate: CMTime?
     var movie: Movie?
-    private var finalizing: AVAssetWriter?
     var buffered: [CMSampleBuffer] = []
     var selected: ObjectIdentifier?
     var failed: (@Sendable (Error) -> Void)?
@@ -54,8 +53,8 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
         let id = ObjectIdentifier(stream)
         queue.async {
             guard id == self.selected else { return }
-            self.movie?.error = error
-            self.reportFailure()
+            self.failed?(error)
+            self.failed = nil
         }
     }
 
@@ -73,41 +72,81 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
         if let error = movie?.error { failed?(error); failed = nil }
     }
 
-    func close(at end: CMTime, discard: Bool) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+    @MainActor func close(at end: CMTime, discard: Bool) async throws -> CaptureResult {
+        try await captureDeadline("finish movie") { pending in
             queue.async {
                 self.reset()
-                guard let movie = self.movie else { done.resume(); return }
+                guard let movie = self.movie else {
+                    pending.resolve(.failure(CaptureError.empty))
+                    return
+                }
                 self.movie = nil
+                if discard {
+                    if movie.writer.status == .writing { movie.writer.cancelWriting() }
+                    pending.resolve(.success(CaptureResult()))
+                    return
+                }
                 do {
-                    if discard { throw CancellationError() }
                     let tick = CMTime(value: 1, timescale: Settings().fps)
                     if let last = movie.lastVideo, let image = movie.finalImage, end - last > tick + tick {
                         movie.frame(image, at: end - tick)
                     }
                     try movie.finish(at: end)
-                    let writer = movie.writer
-                    self.finalizing = writer
-                    writer.finishWriting {
-                        self.queue.async {
-                            guard let writer = self.finalizing else { return }
-                            self.finalizing = nil
-                            if writer.status == .completed { done.resume() }
-                            else { done.resume(throwing: writer.error ?? CaptureError.writerFailed) }
+                    let final = FinalMovie(movie)
+                    final.writer.finishWriting {
+                        if final.writer.status == .completed {
+                            pending.resolve(.success(final.result))
+                        } else {
+                            pending.resolve(.failure(final.writer.error ?? CaptureError.writerFailed))
                         }
                     }
                 } catch {
-                    if movie.writer.status == .writing { movie.writer.cancelWriting() }
-                    if discard { done.resume() } else { done.resume(throwing: error) }
+                    pending.resolve(.failure(error))
                 }
             }
         }
     }
 }
 
+// One completion owns one writer, including after a deadline has fired.
+private final class FinalMovie: @unchecked Sendable {
+    let writer: AVAssetWriter
+    let result: CaptureResult
+    init(_ movie: Movie) {
+        writer = movie.writer
+        var info = CaptureResult()
+        info.speechGap = movie.speechGap
+        info.interruption = movie.error?.localizedDescription
+        if movie.lostAudio || movie.lastAudioEnd == nil {
+            if let end = movie.lastAudioEnd, let origin = movie.origin {
+                info.audioEndedAt = max(0, (end - origin).seconds)
+            } else { info.audioEndedAt = 0 }
+        }
+        result = info
+    }
+}
+
 /// startRunning can block. Only control touches the capture session.
 final class Microphone: @unchecked Sendable {
     private let session = AVCaptureSession()
+    private var observers = [NSObjectProtocol]()
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func observe(_ device: AVCaptureDevice, sink: Samples) {
+        let center = NotificationCenter.default
+        for observer in observers { center.removeObserver(observer) }
+        observers = [AVCaptureDevice.wasDisconnectedNotification, AVCaptureSession.runtimeErrorNotification,
+                     AVCaptureSession.wasInterruptedNotification].map { name in
+            let object: AnyObject = name == AVCaptureDevice.wasDisconnectedNotification ? device : session
+            return center.addObserver(forName: name, object: object, queue: nil) { [weak sink] _ in
+                guard let sink else { return }
+                sink.queue.async { sink.movie?.lostAudio = true }
+            }
+        }
+    }
     private let control = DispatchQueue(label: "screen.microphone", qos: .userInitiated)
     func prepare(_ sink: Samples, deviceID: String? = nil) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
@@ -117,6 +156,7 @@ final class Microphone: @unchecked Sendable {
                     guard let device = preferred ?? AVCaptureDevice.default(for: .audio) else {
                         throw CaptureError.microphonePermission
                     }
+                    self.observe(device, sink: sink)
                     if (self.session.inputs.first as? AVCaptureDeviceInput)?.device.uniqueID != device.uniqueID {
                         let input = try AVCaptureDeviceInput(device: device)
                         let output = AVCaptureAudioDataOutput()

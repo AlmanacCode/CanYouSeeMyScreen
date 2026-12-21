@@ -1,6 +1,9 @@
 import Foundation
 
 public struct Manifest: Codable, Sendable, Equatable {
+    public var interruption: String?
+    public var audioEndedAt: Double?
+    public var partial: Bool?
     public var date: Date
     public var duration: Double
     public var width: Int
@@ -30,6 +33,7 @@ public struct Transcript: Codable, Sendable, Equatable {
     public var text: String
     public var words: [Word]
     public var engine: String?
+    public var partial: Bool?
     public var issue: String?
     public init(text: String, words: [Word], engine: String? = nil, issue: String? = nil) {
         self.engine = engine
@@ -67,19 +71,6 @@ public struct Click: Codable, Sendable, Equatable {
     }
 }
 
-public struct Key: Codable, Sendable, Equatable {
-    public var time: Double
-    public var code: UInt16
-    public var down: Bool
-    public var flags: UInt64
-    public init(time: Double, code: UInt16, down: Bool, flags: UInt64) {
-        self.time = time
-        self.code = code
-        self.down = down
-        self.flags = flags
-    }
-}
-
 public struct Stroke: Codable, Sendable, Equatable {
     public var points: [Point]
     public init(points: [Point]) {
@@ -90,12 +81,10 @@ public struct Stroke: Codable, Sendable, Equatable {
 public struct Events: Codable, Sendable, Equatable {
     public var pointer: [Point]
     public var clicks: [Click]
-    public var keys: [Key]
     public var strokes: [Stroke]
-    public init(pointer: [Point], clicks: [Click], keys: [Key], strokes: [Stroke]) {
+    public init(pointer: [Point], clicks: [Click], strokes: [Stroke]) {
         self.pointer = pointer
         self.clicks = clicks
-        self.keys = keys
         self.strokes = strokes
     }
 }

@@ -39,6 +39,7 @@ import Speech
         print("Speech",SFSpeechRecognizer.authorizationStatus().rawValue)
         try await Task.sleep(for:.seconds(2))
         guard app.isActive else { print("focus missing"); return }
+        if CommandLine.arguments.contains("adjacent") { try await Branch.adjacent(field); return }
         if CommandLine.arguments.contains("branch") { try await Branch.probe(field); return }
         #if INTEGRATION
         if CommandLine.arguments.contains("integration") {
@@ -123,7 +124,7 @@ import Speech
             let delay = -stop.timeIntervalSinceNow
             let paste = Library.paste(text,folder:URL.homeDirectory.appending(path:"Movies/CanYouSeeMyScreen/test-\(index)"))
             if index != 21 {
-                try publication.publish(paste, wispr: !text.isEmpty)
+                try publication.publish(paste, dictation: text, attemptedAt: engine.attemptedAt)
             }
             try await Task.sleep(for:.seconds(3))
             monitor.cancel()

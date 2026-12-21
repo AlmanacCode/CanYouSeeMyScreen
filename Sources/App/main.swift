@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Speech
 import Shortcut
+import Recording
 
 enum Permissions {
     static func status() -> String {
@@ -44,10 +45,32 @@ enum Permissions {
     private var preparing = false
     private var installed = false
     private let demo = CommandLine.arguments.contains("--demo")
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard coordinator.phase.live || coordinator.phase == .finishing else { return .terminateNow }
+        Task {
+            await coordinator.terminate()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let path = CommandLine.arguments.firstIndex(of: "--check-windows"), CommandLine.arguments.indices.contains(path + 1) {
             Task { await windows.runCheck(URL(fileURLWithPath: CommandLine.arguments[path + 1])) }
             return
+        }
+        if !demo {
+            Task {
+                do {
+                    let recovered = try await Library.recover()
+                    if !recovered.isEmpty {
+                        let alert = NSAlert()
+                        alert.messageText = "Recovered interrupted recordings"
+                        alert.informativeText = "Saved \(recovered.count) in your recordings folder."
+                        alert.runModal()
+                    }
+                } catch { coordinator.show(error) }
+            }
         }
         if !demo && (!UserDefaults.standard.bool(forKey: "setupComplete") || CommandLine.arguments.contains("--setup")) {
             preparing = true

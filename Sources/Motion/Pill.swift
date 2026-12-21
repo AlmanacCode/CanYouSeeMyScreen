@@ -40,7 +40,7 @@ public final class Overlay: NSPanel {
   }
 }
 
-public enum Mode { case idle, recording, locked, copied, panel }
+public enum Mode { case idle, recording, locked, finishing, copied, panel }
 public final class Pill: NSView {
   public override var isFlipped: Bool { true }
   public var paint = Paint() {
@@ -57,6 +57,7 @@ public final class Pill: NSView {
       }
     }
   }
+  public var notice: String?
   public private(set) var mode = Mode.idle
   private var size = CGSize.zero, originSize = CGSize.zero, target = CGSize.zero
   private var since = 0.0, second = -1
@@ -121,7 +122,7 @@ public final class Pill: NSView {
     case .idle: target = cut
     case .recording: target = CGSize(width: cut.width + 156, height: h)
     case .locked: target = CGSize(width: cut.width + 198, height: h)
-    case .copied: target = CGSize(width: width, height: cut.height + 72)
+    case .finishing, .copied: target = CGSize(width: width, height: cut.height + 72)
     case .panel: target = CGSize(width: width, height: cut.height + 205)
     }
     if liveTray { target = CGSize(width: width, height: cut.height + (flat ? 243 : 205)) }
@@ -337,6 +338,8 @@ public final class Pill: NSView {
         edge - x
           + (visibleMode == .locked ? min(47, 29 + max(0, (w - cut.width - 156) * 0.48)) : 29),
         layout.height / 2 - 9)
+    case .finishing:
+      text("Finishing…", 20, y + 24, Coast.copiedSize)
     case .copied:
       if !flat {
         Paint.copiedDot.setFill()
@@ -344,7 +347,7 @@ public final class Pill: NSView {
         text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
       }
       photo(0, y + 15)
-      text("Copied", 95, y + 5, Coast.copiedSize)
+      text(notice.map { "Copied · " + $0 } ?? "Copied", 95, y + 5, Coast.copiedSize)
       text(rows.first?.title ?? "", 95, y + 25, Coast.elapsedSize, Paint.detail)
       text(
         "Screen recording · " + (rows.first?.metadata.components(separatedBy: " · ").last ?? ""),

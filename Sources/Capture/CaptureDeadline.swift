@@ -52,7 +52,10 @@ private struct Catalog: @unchecked Sendable { let content: SCShareableContent }
                 if let error { pending.resolve(.failure(error)) }
                 else if !pending.resolve(.success(())) {
                     // The system started the stream after our request had expired.
-                    Task { @MainActor in try? await self.deactivate() }
+                    Task { @MainActor in
+                        do { try await self.deactivate() }
+                        catch { NSLog("Late stream shutdown failed: %@", error.localizedDescription) }
+                    }
                 }
             }
         }

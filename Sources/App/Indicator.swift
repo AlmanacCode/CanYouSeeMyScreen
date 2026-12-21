@@ -102,7 +102,8 @@ extension NSScreen {
         onDisplay?(id)
     }
 
-    func show(_ next: Mode) {
+    func show(_ next: Mode, notice: String? = nil) {
+        current.pill.notice = notice
         if next == .recording { began = CACurrentMediaTime(); level = 0 }
         mode = next
         current.pill.recordStart = began

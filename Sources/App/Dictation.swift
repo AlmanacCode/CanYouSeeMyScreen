@@ -75,7 +75,9 @@ import Transcription
                     throw TranscriptionError.engineFailed(code: "noSpeech")
                 }
                 let words = result.words.map { Word(text: $0.text, start: $0.start, end: $0.end) }
-                return .init(text: result.text, words: words, engine: result.engine)
+                var transcript = Transcript(text: result.text, words: words, engine: result.engine)
+                transcript.partial = result.partial
+                return transcript
             } catch {
                 return .init(text: "", words: [], issue: "\(id): \(error)")
             }

@@ -4,7 +4,7 @@ import Recording
 import Shortcut
 
 struct Trace {
-    private(set) var events = Events(pointer: [], clicks: [], keys: [], strokes: [])
+    private(set) var events = Events(pointer: [], clicks: [], strokes: [])
     let start: UInt64
     func seconds(_ time: UInt64) -> Double { Double(max(time, start) - start) / 1e9 }
 
@@ -22,10 +22,6 @@ struct Trace {
     mutating func add(_ input: ShortcutMonitor.Input, display: UInt32, drawing: Bool) {
         let p = point(Pointer(location: input.location, time: input.timestamp, display: display))
         switch input.type {
-        case .keyDown, .keyUp, .flagsChanged:
-            let down = input.type == .flagsChanged
-                ? CGEventSource.keyState(.combinedSessionState, key: input.key) : input.type == .keyDown
-            events.keys.append(Key(time: p.time, code: input.key, down: down, flags: input.flags.rawValue))
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
             let down = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(input.type)
             events.clicks.append(Click(point: p, button: input.button, down: down))
