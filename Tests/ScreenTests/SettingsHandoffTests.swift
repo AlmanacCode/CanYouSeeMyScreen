@@ -568,7 +568,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         trip.services.afterReopening = true
         await trip.open()
         await trip.run(1.4)
-        #expect(trip.setup.card.message == SetupController.reopenCue)
+        #expect(trip.setup.card.instruction == .reopen)
         await trip.run(8)
         #expect(trip.setup.stage == .screen)
         trip.expectCard()

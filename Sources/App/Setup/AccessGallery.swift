@@ -55,12 +55,7 @@ import Coast
             {
                 card.appIcon = icon
             }
-            card.message = SetupPermission.guidance
-            card.detail = permission.detail(found: name == "guideFound")
-            if name == "guideReopen" {
-                card.message = SetupController.reopenCue
-                card.detail = SetupController.laterCue
-            }
+            card.instruction = name == "guideReopen" ? .reopen : permission.instruction(found: name == "guideFound")
             return shape(page, card, card.bounds.size, pageInk: 0, cardInk: 1, scale: scale)
         }
         let view = SetupView(frame: Canvas.bounds)

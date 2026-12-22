@@ -77,10 +77,9 @@ extension SetupController {
         }
         // macOS offers Quit & Reopen itself. Point at that, and keep ours for later.
         let reopen = !live && freshScreen == true
-        follow(
-            permission.rawValue,
-            reopen ? Self.reopenCue : SetupPermission.guidance,
-            { reopen ? Self.laterCue : permission.detail(found: $1) })
+        follow(permission.rawValue) { found in
+            reopen ? .reopen : permission.instruction(found: found)
+        }
         if permission == .screen && !live {
             if UserDefaults.standard.bool(forKey: Self.directKey) {
                 UserDefaults.standard.removeObject(forKey: Self.directKey)
@@ -137,7 +136,7 @@ extension SetupController {
     }
     func pollLogin() {
         guard guide != nil, handoff.away else { return }
-        follow("Login Items & Extensions", SetupPermission.guidance, { _, _ in "Turn on the switch to open at login." })
+        follow("Login Items & Extensions") { _ in .login }
         if switchedOn != nil {
             // Moving on also brings the window back.
             if landed() { advance() }

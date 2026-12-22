@@ -2,49 +2,88 @@ import AppKit
 import Coast
 
 extension SetupView {
-    // Keep the same object on screen when access changes. A check springs onto its corner.
+    // Drive the drawing from the window's display clock. The waveform keeps its phase
+    // when the prompt becomes a confirmation, even if the system sheet hid the window.
+    var animatingWave: Bool {
+        !reduced && stage.permission == .microphone && !showingSkill
+    }
+
     func permissionArt(_ permission: SetupPermission, success: Bool) {
-        let t = reduced ? 10 : successTime
-        let pulse = success ? sin(min(t / 0.42, 1) * .pi) : 0
-        let radius = (success ? 52.0 : 38.0) + 4 * pulse
-        let center = CGPoint(x: 400, y: success ? 174 : 117)
-        let blue = NSColor(srgbRed: 0.52, green: 0.74, blue: 1, alpha: 1)
+        let t = reduced ? 2 : successTime
+        let ink = NSColor(srgbRed: 0.86, green: 0.95, blue: 1, alpha: 1)
+        let blue = NSColor(srgbRed: 0.58, green: 0.79, blue: 1, alpha: 1)
         Canvas.group {
-            let ctx = Canvas.context
-            ctx.translateBy(x: center.x, y: center.y)
-            if success {
-                for i in 0..<12 {
-                    let angle = Double(i) * .pi / 6 + 0.11
-                    let distance = 78 + 16 * pulse + Double(i % 3) * 8
-                    let size = (i.isMultiple(of: 3) ? 13.0 : 6.0) * (1 + pulse * 0.3)
-                    let x = cos(angle) * distance, y = sin(angle) * distance
-                    let color = i.isMultiple(of: 3) ? NSColor.white : blue
-                    Canvas.icon("sparkle", CGRect(x: x-size/2, y: y-size/2, width: size, height: size), color)
+            let c = Canvas.context
+            c.translateBy(x: 400, y: success ? 172 : 112)
+            let scale = success ? 1.0 : 0.84
+            c.scaleBy(x: scale, y: scale)
+            c.setStrokeColor(ink.cgColor)
+            c.setLineWidth(3.5)
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            c.setShadow(offset: .zero, blur: 8, color: blue.withAlphaComponent(0.38).cgColor)
+            func outline(_ rect: CGRect, _ radius: CGFloat) {
+                c.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                c.strokePath()
+            }
+            switch permission {
+            case .microphone:
+                outline(CGRect(x: -17, y: -58, width: 34, height: 58), 17)
+                c.addArc(center: CGPoint(x: 0, y: -16), radius: 29, startAngle: 0, endAngle: .pi, clockwise: false)
+                c.move(to: CGPoint(x: 0, y: 13))
+                c.addLine(to: CGPoint(x: 0, y: 25))
+                c.move(to: CGPoint(x: -13, y: 25))
+                c.addLine(to: CGPoint(x: 13, y: 25))
+                c.strokePath()
+                c.setLineWidth(2.3)
+                c.setShadow(offset: .zero, blur: 0, color: nil)
+                for i in -10...10 {
+                    let x = Double(i)
+                    let phase = reduced ? 0 : elapsed * 5
+                    let wave = 0.52 + 0.27 * sin(phase + x * 2.4) + 0.21 * sin(phase * 1.7 - x)
+                    let h = 1 + (1 - abs(x) / 11) * 18 * wave
+                    c.move(to: CGPoint(x: x * 4.6, y: 48 - h))
+                    c.addLine(to: CGPoint(x: x * 4.6, y: 48 + h))
                 }
-            }
-            let tile = CGRect(x: -radius, y: -radius, width: 2*radius, height: 2*radius)
-            Canvas.group {
-                ctx.setShadow(offset: .zero, blur: 32, color: blue.withAlphaComponent(0.4).cgColor)
-                Canvas.box(tile, radius * 0.52, Paint.guide)
-            }
-            let path = NSBezierPath(roundedRect: tile, xRadius: radius * 0.52, yRadius: radius * 0.52)
-            NSGradient(starting: NSColor(srgbRed: 0.23, green: 0.43, blue: 0.72, alpha: 1),
-                       ending: NSColor(srgbRed: 0.055, green: 0.15, blue: 0.31, alpha: 1))?.draw(in: path, angle: 90)
-            Canvas.box(tile, radius * 0.52, .clear, blue.withAlphaComponent(0.75), 1.4)
-            let symbol = Coast.symbol(permission.symbol, color: .white)
-            let configuration = NSImage.SymbolConfiguration(pointSize: radius, weight: .medium)
-                .applying(.init(paletteColors: [.white]))
-            let image = symbol.withSymbolConfiguration(configuration) ?? symbol
-            let scale = radius * 1.25 / max(image.size.width, image.size.height)
-            let w = image.size.width * scale, h = image.size.height * scale
-            image.draw(in: CGRect(x: -w/2, y: -h/2, width: w, height: h), from: .zero,
-                       operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            if success {
-                let r = (19 + 3 * pulse) * Layout.curve(t / 0.22)
-                guard r > 0 else { return }
-                let seal = CGRect(x: 43-r, y: 41-r, width: 2*r, height: 2*r)
-                Canvas.box(seal, r, Paint.success, Paint.guide, 2)
-                Canvas.icon("checkmark", seal.insetBy(dx: r*0.45, dy: r*0.45), Paint.guide)
+                c.strokePath()
+            case .screen:
+                outline(CGRect(x: -74, y: -52, width: 148, height: 91), 12)
+                c.move(to: CGPoint(x: 0, y: 39))
+                c.addLine(to: CGPoint(x: 0, y: 53))
+                c.move(to: CGPoint(x: -25, y: 53))
+                c.addLine(to: CGPoint(x: 25, y: 53))
+                c.strokePath()
+                if success {
+                    c.clip(to: CGRect(x: -59, y: -49, width: 118 * Layout.ease(t / 0.72), height: 84))
+                    c.setStrokeColor(blue.cgColor)
+                    c.setLineWidth(5)
+                    c.move(to: CGPoint(x: -55, y: 8))
+                    c.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: -34, y: -28), control2: CGPoint(x: -18, y: 21))
+                    c.addCurve(to: CGPoint(x: 55, y: -29), control1: CGPoint(x: 18, y: -21), control2: CGPoint(x: 22, y: -4))
+                    c.strokePath()
+                }
+            case .direct:
+                for x in [-1.0, 1.0] {
+                    for y in [-1.0, 1.0] {
+                        c.move(to: CGPoint(x: 44*x, y: 24*y))
+                        c.addLine(to: CGPoint(x: 44*x, y: 46*y))
+                        c.addLine(to: CGPoint(x: 22*x, y: 46*y))
+                    }
+                }
+                c.strokePath()
+                c.strokeEllipse(in: CGRect(x: -25, y: -25, width: 50, height: 50))
+                let r = success ? 9 + 9 * sin(.pi * min(t / 0.7, 1)) : 9
+                c.setFillColor(ink.cgColor)
+                c.fillEllipse(in: CGRect(x: -r, y: -r, width: 2*r, height: 2*r))
+            case .shortcut:
+                for (index, key) in ["fn", "control"].enumerated() {
+                    let press = success ? sin(.pi * min(1, max(0, (t - Double(index) * 0.15) / 0.42))) : 0
+                    let center = index == 0 ? -46.0 : 46.0
+                    let rect = CGRect(x: center - 42, y: -42 + 6 * press, width: 84, height: 84)
+                    let fill = success ? blue.withAlphaComponent(0.25 + 0.22 * press) : Paint.guide.withAlphaComponent(0.4)
+                    Canvas.box(rect, 15, fill, ink, 3)
+                    Canvas.text(key, TypeStyle(index == 0 ? 24 : 19, 600), center, rect.midY, ink)
+                }
             }
         }
     }

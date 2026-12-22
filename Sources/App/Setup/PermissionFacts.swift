@@ -8,21 +8,12 @@ enum SetupPermission: String, CaseIterable {
     case direct = "Let it record directly"
     case shortcut = "Accessibility"
 
-    var symbol: String {
-        switch self {
-        case .microphone: "mic.fill"
-        case .screen: "display"
-        case .direct: "record.circle"
-        case .shortcut: "keyboard.fill"
-        }
-    }
-
     var confirmation: String {
         switch self {
-        case .microphone: "Microphone on"
+        case .microphone: "Microphone connected"
         case .screen: "Screen recording allowed"
-        case .direct: "Screen capture checked"
-        case .shortcut: "Shortcut enabled"
+        case .direct: "Your screen is visible"
+        case .shortcut: "Shortcut ready"
         }
     }
 
@@ -59,11 +50,19 @@ enum SetupPermission: String, CaseIterable {
         return self == .microphone && refused ? .refused : .ask
     }
 
-    static let guidance = "Can You See My Screen"
-    func detail(found: Bool) -> String {
-        if found || self == .microphone { return "Turn on the switch next to the app." }
-        return "Turn on the switch. If the app is missing, drag this card into the list."
+    func instruction(found: Bool) -> GuideInstruction {
+        if self == .microphone || found { return .enable }
+        return .drag
     }
+}
+
+enum GuideInstruction: String {
+    case drag = "Drag this\ninto the list"
+    case enable = "Turn on Can You See My Screen"
+    case reopen = "Choose\n“Quit & Reopen”"
+    case login = "Turn on Open at Login"
+
+    var spokenLabel: String { rawValue.replacingOccurrences(of: "\n", with: " ") }
 }
 
 enum PermissionDecision { case advance, allowed, restart, refused, ask }

@@ -18,9 +18,11 @@ import Testing
     #expect(
         SetupPermission.screen.decision(live: false, fresh: false, refused: false, requested: true)
             == .ask)
-    #expect(SetupPermission.screen.detail(found: false).contains("drag this card"))
-    #expect(!SetupPermission.screen.detail(found: true).contains("drag"))
-    #expect(!SetupPermission.microphone.detail(found: false).contains("drag"))
+    for permission in [SetupPermission.screen, .shortcut] {
+        #expect(permission.instruction(found: false) == .drag)
+        #expect(permission.instruction(found: true) == .enable)
+    }
+    #expect(SetupPermission.microphone.instruction(found: false) == .enable)
 }
 
 @Test func permissionCheckpointAndHistory() {

@@ -118,7 +118,9 @@ enum Action: Hashable {
         }
         if let permission = stage.permission, allowed.contains(permission) {
             permissionArt(permission, success: true)
-            spokenText(permission.confirmation, .title, 400, 296)
+            Canvas.group(reduced ? 1 : Layout.ease(successTime / 0.30)) {
+                spokenText(permission.confirmation, .title, 400, 252)
+            }
             return
         }
         switch stage {
@@ -129,18 +131,18 @@ enum Action: Hashable {
             Canvas.privacy()
         case .mic:
             prompt(
-                "Allow microphone", ["This records what you say."], "Allow microphone",
+                "Allow microphone", ["Record your voice as you show your screen."], "Allow microphone",
                 Layout.micWidth)
         case .refused:
             prompt("Microphone is off", ["Turn it on in System Settings to record what you say."])
         case .screen:
             prompt(
-                "Screen & System Audio Recording",
-                ["Turn on Can You See My Screen in System Settings."])
+                "Share your screen",
+                ["Add the app to Screen & System Audio Recording."])
         case .direct:
             if flow.sampled {
                 prompt(
-                    "Your screen is visible", ["If macOS asks, choose Allow before continuing."],
+                    "Screen capture works", ["If macOS asks, choose Allow before continuing."],
                     "Continue", Layout.actionWidth)
             } else {
                 prompt(
@@ -156,7 +158,7 @@ enum Action: Hashable {
                 ],
                 "Reopen", Layout.actionWidth)
         case .keys:
-            prompt("Allow the keyboard shortcut", ["This lets the shortcut work in any app."])
+            prompt("Allow the shortcut", ["Use the recording shortcut in any app."])
         case .voice, .apple:
             spokenText("Choose transcription", .title, 400, 116.5)
             let subtitle = stage == .voice

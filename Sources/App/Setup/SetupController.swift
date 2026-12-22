@@ -245,7 +245,7 @@ import Shortcut
             render(now)
             let animating =
                 swap != nil || !shape.settled || view.rise < 1 || recording
-                || view.revealingPaste || (!view.reduced && (view.elapsed < 2 || view.flow.confirming))
+                || view.revealingPaste || view.animatingWave || (!view.reduced && (view.elapsed < 2 || view.flow.confirming))
             let rate: Float =
                 animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
             if link?.preferredFrameRateRange.preferred != rate {
@@ -290,7 +290,7 @@ import Shortcut
             view.needsDisplay = true
         }
         if !view.reduced
-            && (view.revealingPaste || (view.elapsed < 2 && (stage.practice || stage == .ready || recording)))
+            && (view.animatingWave || view.revealingPaste || (view.elapsed < 2 && (stage.practice || stage == .ready || recording)))
         {
             view.needsDisplay = true
         }
