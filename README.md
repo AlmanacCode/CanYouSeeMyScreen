@@ -6,7 +6,7 @@ Can You See My Screen? is a local macOS menu-bar app for showing a coding agent 
 
 Requires macOS 15 or later on Apple silicon.
 
-Version 0.2.0 is a [source release](#build-from-source). For releases with a notarized installer, follow these steps.
+Version 0.3.0 is a [source release](#build-from-source). For releases with a notarized installer, follow these steps.
 
 1. Download the latest `CanYouSeeMyScreen-<version>.dmg` from Releases.
 2. Open the disk image and drag **Can You See My Screen** into `/Applications`.
@@ -63,9 +63,27 @@ Connecting an agent during Setup or in Settings installs two items:
 - The `see-my-screen` skill (written to `~/.agents/skills/see-my-screen/SKILL.md` for Codex, and to each connected agent's skills directory such as `~/.claude/skills/see-my-screen/SKILL.md` for Claude Code, `~/.cursor/skills/see-my-screen/SKILL.md` for Cursor, and so on).
 - The `cysms` command-line helper at `~/.local/bin/cysms`.
 
-When you paste a recording into a connected agent, the skill directs it to read `README.md` in the recording folder first, inspect the relevant full-size PNGs in `frames/`, and run `cysms` when it needs another frame, a native-pixel crop, a short clip or the moments around a gesture.
+The skill opens the exact recording you shared. The first command returns the transcript, timed evidence and one local image sheet. It spreads views across the recording so a busy opening cannot consume every frame. Blue traces show strokes, amber shows recent pointer movement, and the ring marks the pointer. A loop suggests a region to check. It cannot establish what the speaker meant.
 
-Run `~/.local/bin/cysms REC "the sidebar" --context` to see the surrounding speech, clicks, drawing count and paths to ordered frames. Replace REC with the exact recording folder. If the phrase occurs more than once, choose a timestamp instead, as in `~/.local/bin/cysms REC 12.5 --context`. The live indicator and recording controls can be absent from the movie.
+Replace REC with the folder, its @ reference or the take name. Use the full path when two locations could have the same name.
+
+```sh
+cysms REC                         # overview
+cysms REC find "the sidebar"      # every spoken match
+cysms REC show "the sidebar"      # sequence around a unique match
+cysms REC show 10..14             # sample an interval and look for screen changes
+cysms REC compare 9 41            # full views side by side
+cysms REC clicks 5..10            # before, during and after clicks
+cysms REC gestures                # likely loops and bounding boxes
+cysms REC changes                 # scan the movie for large changes or flashes
+cysms REC frame 12.5 pointer      # native detail, or use X,Y,W,H in video pixels
+cysms REC clip 10..14             # MP4 excerpt
+cysms REC inspect                 # timing, audio, display and index checks
+```
+
+Add `--json` for machine-readable results. Open paths under `files` in order. Sheet timestamps are in `imageTimes`. Use `--plain` to remove annotations added by the CLI. Ink already in the movie stays visible. Sheets are JPEG previews. Use `frame` for lossless PNG detail. The live tray and recording indicator may be excluded, and the movie cannot prove what reached the clipboard.
+
+**Upgrading from 0.2** — This release changes command syntax. Use `show` in place of `--context`, `find` for phrase timestamps, `frame` for individual images and `clip` in place of `--video`. Reconnect agents in Settings to install the updated skill and CLI. Locally edited skills are protected. Older recordings work without recapture. See the [CLI evaluation](docs/research/cli-0.3.md).
 
 Supported agents detected automatically: Codex, Claude Code, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, and Windsurf.
 

@@ -17,17 +17,20 @@ func clock(_ seconds: Double) -> CMTime {
     CMTime(seconds: seconds, preferredTimescale: 1_000_000)
 }
 
-func savePNG(_ image: CGImage, to url: URL) throws {
+func saveImage(_ image: CGImage, to url: URL) throws {
     let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+    let sheet = url.pathExtension == "jpg"
+    let type = sheet ? "public.jpeg" : "public.png"
+    guard let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else {
         throw MediaError.write
     }
-    CGImageDestinationAddImage(destination, image, nil)
+    let quality = [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary
+    CGImageDestinationAddImage(destination, image, sheet ? quality : nil)
     guard CGImageDestinationFinalize(destination) else { throw MediaError.write }
     try (data as Data).write(to: url, options: .atomic)
 }
 
-private func canvas(_ width: Int, _ height: Int) throws -> CGContext {
+func canvas(_ width: Int, _ height: Int) throws -> CGContext {
     guard let color = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: color, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
@@ -36,8 +39,8 @@ private func canvas(_ width: Int, _ height: Int) throws -> CGContext {
 }
 
 extension Point {
-    func location(in size: CGSize) -> CGPoint? {
-        guard width > 0, height > 0 else { return nil }
+    public func location(in size: CGSize) -> CGPoint? {
+        guard width > 0, height > 0, x >= 0, x < width, y >= 0, y < height else { return nil }
         let scale = min(size.width / width, size.height / height)
         let location = CGPoint(x: size.width / 2 + (x - width / 2) * scale,
                                y: size.height / 2 + (y - height / 2) * scale)
@@ -73,7 +76,7 @@ public struct Inspection: Sendable {
         }
     }
 
-    private func cache(_ key: String, ext: String = "png") throws -> URL {
+    func cache(_ key: String, ext: String = "png") throws -> URL {
         try directory(.cache)
         let hash = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         return folder.appending(path: RecordingFile.cache.rawValue).appending(path: "\(hash).\(ext)")
@@ -89,11 +92,20 @@ public struct Inspection: Sendable {
 
     /// Accept the endpoint as printed by the millisecond-precision brief.
     public func resolveTime(_ time: Double) -> Double {
-        time > duration && time == Double(seconds(duration)) ? duration : time
+        if time == Double(seconds(duration)) { return duration }
+        // A printed millisecond can precede the actual mouse-down by half a
+        // millisecond. Resolve the label back to the recorded event.
+        if let hit = take.events.clicks.first(where: {
+            $0.down && abs($0.point.time - time) <= 0.0005 && time == Double(seconds($0.point.time))
+        }) { return hit.point.time }
+        return time
     }
 
-    private func pointer(_ time: Double) -> Point? {
-        take.events.pointer.last { $0.time <= time }
+    func pointer(_ time: Double) -> Point? {
+        let moved = take.events.pointer.last { $0.time <= time }
+        guard let click = take.events.clicks.last(where: { $0.point.time <= time }) else { return moved }
+        if let moved, moved.time > click.point.time { return moved }
+        return click.point
     }
 
     func focus(at point: Point?) throws -> CGRect {
@@ -168,13 +180,13 @@ public struct Inspection: Sendable {
                 urls.append(folder.appending(path: row.path))
                 continue
             }
-            let point = exact ? row.point ?? pointer(t) : pointer(t)
+            let point = focus ? pointer(t) : (exact ? row.point ?? pointer(t) : pointer(t))
             let rect = focus ? try self.focus(at: point) : box
             let url = try cache("caption \(state.source.base64EncodedString()) \(t) \(String(describing: rect)) \(plain)")
             if !FileManager.default.fileExists(atPath: url.path) {
                 let image = try await render(generator, at: t, number: i + 1, caption: brief.caption(at: t),
                                              point: point, box: rect, plain: plain)
-                try savePNG(image, to: url)
+                try saveImage(image, to: url)
             }
             urls.append(url)
         }

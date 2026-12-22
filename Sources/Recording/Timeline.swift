@@ -13,7 +13,7 @@ struct Moment: Codable {
 }
 
 struct Brief {
-    static let instructions = "Start with the listed frames. For a missing transition, use `cysms . 0..2` with the relevant seconds. Add `--video` for motion."
+    static let instructions = "Run `cysms .` for a visual overview or open the listed frames. Use `cysms . show 0..2` for a transition or `cysms . clip 0..2` for motion."
     static func budget(_ duration: Double) -> Int { max(1, Int(min(12, duration / 6).rounded())) }
 
     let take: Recording
@@ -52,7 +52,8 @@ struct Brief {
     }
 
     func caption(at time: Double) -> String {
-        guard let sentence = sentences.min(by: { distance($0, time) < distance($1, time) }),
+        let containing = sentences.first { words[$0.lowerBound].start <= time && time < words[$0.upperBound - 1].end }
+        guard let sentence = containing ?? sentences.min(by: { distance($0, time) < distance($1, time) }),
               distance(sentence, time) < 2 else { return "" }
         return words[sentence].map(\.text).joined(separator: " ")
     }
@@ -74,66 +75,94 @@ struct Brief {
         return result
     }
 
+    // A short click demonstration can be all motion and still hide the
+    // response. Scan up to one second per available overview tile.
+    var scanClicks: Bool {
+        take.manifest.duration <= 12 && take.events.clicks.contains(where: \.down)
+    }
+
     func select(_ changes: [Change]) -> [Moment] {
         let duration = take.manifest.duration
         let last = max(0, duration - 0.001)
-        let drawings = take.events.strokes.compactMap { $0.points.last }
-        let count = min(12, max(Self.budget(duration), drawings.count))
-        var chosen = [Moment]()
-        func add(_ t: Double, _ reason: String, point: Point? = nil) {
-            let time = min(last, max(0, t))
-            guard chosen.count < count, !chosen.contains(where: {
-                let gap = abs($0.time - time)
-                if reason == "drew" && $0.action == "drew" { return gap < 0.001 }
-                return gap < (reason == "clicked" ? 1.5 : 1)
-            }) else { return }
-            chosen.append(Moment(time: time, action: reason, point: point))
-        }
-        for point in drawings { add(point.time + 0.05, "drew", point: point) }
-        let pauses = rests
-        let sentenceEnds = sentences.map { words[$0.upperBound - 1].end }
-        let flashes = changes.compactMap { change in change.reverted.map { ($0 + change.time) / 2 } }
-        let pointing = words.filter {
-            $0.interpolated != true && ["this", "that", "here", "these", "those"].contains(
-                $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters))
-        }.map { ($0.start + $0.end) / 2 }
-        // Give each part of the recording a chance before filling any gaps.
+        let events = take.events
+        let count = min(12, max(Self.budget(duration), events.strokes.count))
         let step = duration / Double(count)
-        for slot in 0..<count where chosen.count < count {
+        let size = CGSize(width: take.manifest.width, height: take.manifest.height)
+        let pauses = rests
+        let pointing: Set<String> = ["this", "that", "here", "these", "those", "there"]
+        let comparisons: Set<String> = ["compare", "versus", "instead", "before", "after"]
+        let references = words.compactMap { word -> Moment? in
+            guard word.interpolated != true else { return nil }
+            let key = word.text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            guard pointing.contains(key) || comparisons.contains(key) else { return nil }
+            let time = (word.start + word.end) / 2
+            let pointed = pointing.contains(key) && (events.pointer.first?.time ?? .infinity) <= time
+            return Moment(time: time, action: pointed ? "pointed" : "")
+        }
+        let sentenceEnds = sentences.map { words[$0.upperBound - 1].end }
+
+        // Allocate time first. Even a long burst of marks can only spend its own interval.
+        var frames = [Moment]()
+        for slot in 0..<count {
             let lo = step * Double(slot)
-            let hi = lo + step
+            let hi = step * Double(slot + 1)
             let center = (lo + hi) / 2
-            if chosen.contains(where: { $0.time >= lo && $0.time < hi }) { continue }
-            func closest(_ times: [Double]) -> Double? {
-                times.filter { $0 >= lo && $0 <= hi }.min { abs($0 - center) < abs($1 - center) }
+            var best: (moment: Moment, score: Double)?
+            func consider(_ t: Double, _ action: String, _ score: Double, point: Point? = nil) {
+                let time = min(last, max(0, t))
+                guard time >= lo, time < hi || slot == count - 1 else { return }
+                if let previous = frames.last, time - previous.time < min(1, step / 2) { return }
+                if let best {
+                    if score < best.score { return }
+                    if score == best.score && abs(time - center) >= abs(best.moment.time - center) { return }
+                }
+                best = (Moment(time: time, action: action, point: point), score)
             }
-            if let t = closest(pointing), take.events.pointer.first?.time ?? .infinity <= t {
-                add(t, "pointed")
-            } else if !estimated, let t = closest(sentenceEnds) {
-                add(t, "")
-            } else if let t = closest(flashes) {
-                add(t, "brief flash")
-            } else if estimated {
-                // Favor a stable pointer near the middle without clustering adjacent slots.
-                let rest = pauses.map { min($0.upperBound - 0.1, max($0.lowerBound + 0.1, center)) }
-                    .min { abs($0 - center) < abs($1 - center) }
-                if let rest, abs(rest - center) <= step / 4 {
-                    add(rest, "rested the pointer")
+            // Only a confirmed flash outranks every stroke. A click with a visible
+            // result can beat a stray mark. Timed references beat bare clicks.
+            let nearby = references.filter { $0.time >= lo - 1 && $0.time <= hi }
+            for stroke in events.strokes {
+                guard let start = stroke.points.first, let end = stroke.points.last else { continue }
+                let time = min(last, end.time + 0.05)
+                guard time >= lo, time < hi else { continue }
+                // Up to one point each for sustained motion, enclosure and matching speech.
+                let motion = min(1, (end.time - start.time) / 2)
+                let loop = stroke.region(in: size)?.score ?? 0
+                let spoken = nearby.contains { $0.time >= start.time && $0.time <= time }
+                consider(time, "drew", 3 + motion + loop + (spoken ? 1 : 0), point: end)
+            }
+            for change in changes {
+                if let end = change.reverted {
+                    consider((change.time + end) / 2, "brief flash", 7)
                 } else {
-                    add(center, "")
+                    consider(change.time + 0.05, "", 1)
                 }
             }
-        }
-        for t in pointing where take.events.pointer.first?.time ?? .infinity <= t { add(t, "pointed") }
-        for t in sentenceEnds { add(t, "") }
-        for t in flashes { add(t, "brief flash") }
-        for click in take.events.clicks where click.down {
-            if let change = changes.first(where: { (0...0.6).contains($0.time - click.point.time) }) {
-                add(change.time + 0.05, "clicked", point: click.point)
+            for click in events.clicks where click.down {
+                let t = click.point.time
+                let change = changes.first { (0...0.6).contains($0.time - t) }
+                consider((change?.time ?? t) + 0.05, "clicked", change == nil ? 2 : 4, point: click.point)
             }
+            for cue in nearby { consider(cue.time, cue.action, 2.5) }
+            if !estimated {
+                for t in sentenceEnds { consider(t, "", 1) }
+            }
+            for pause in pauses {
+                let t = min(pause.upperBound - 0.1, max(pause.lowerBound + 0.1, center))
+                if abs(t - center) <= step / 4 { consider(t, "rested the pointer", 0) }
+            }
+            let frame = best?.moment ?? Moment(time: min(last, center))
+            if frames.last?.path != frame.path { frames.append(frame) }
         }
-        if chosen.isEmpty { add(changes.first?.time ?? duration / 2, "") }
-        return chosen.sorted { $0.time < $1.time }
+        // A single-tile take can contain both a completed gesture and a
+        // transient response. Keep the action as well as its result.
+        if count == 1, frames.first?.action == "brief flash",
+           let point = events.strokes.first?.points.last {
+            let action = Moment(time: min(last, point.time + 0.05), action: "drew", point: point)
+            if action.path != frames.first?.path { frames.append(action) }
+            frames.sort { $0.time < $1.time }
+        }
+        return frames
     }
 
     func moments(_ frames: [Moment]) -> [Moment] {
@@ -201,7 +230,7 @@ struct Brief {
             lines.append("\(i + 1). " + parts.joined(separator: " · "))
         }
         if frames.isEmpty && words.isEmpty { lines.append("No speech recorded.") }
-        lines += ["", "For another moment, run `cysms . \(seconds(min(2, take.manifest.duration / 2)))` in this folder.", ""]
+        lines += ["", "For another moment, run `cysms . show \(seconds(min(2, take.manifest.duration / 2)))` in this folder.", ""]
         return lines.joined(separator: "\n")
     }
 }

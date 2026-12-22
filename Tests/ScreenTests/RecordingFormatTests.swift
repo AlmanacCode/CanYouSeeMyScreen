@@ -145,6 +145,7 @@ private func runInspector(_ args: [String], in folder: URL) throws -> String {
     await Index.stop(folder)
     let old = try Inspection.show(folder)
     #expect(old.contains("brief flash"))
+    #expect(try runInspector([], in: folder).contains("brief flash"))
     let previous = try IndexState.read(folder).rows.filter(\.hasFrame)
     let extra = folder.appending(path: "frames/999.999.png")
     try Data([42]).write(to: extra)
@@ -168,13 +169,47 @@ private func runInspector(_ args: [String], in folder: URL) throws -> String {
     #expect(!manager.fileExists(atPath: folder.path))
     try manager.removeItem(at: moved.appending(path: "frames/000.200.png"))
     #expect(!Index.isComplete(moved))
-    #expect(try runInspector([], in: moved) == current)
+    let overview = try runInspector([], in: moved)
+    #expect(overview.contains("Try this"))
     #expect(Index.isComplete(moved))
-    #expect(try runInspector(["Try this"], in: moved) == "0.000\n")
-    #expect(try runInspector(["#1"], in: moved).contains("000.200.png"))
-    let crop = try runInspector(["0:01", "5,5,70,80", "--plain"], in: moved)
-    #expect(try readImage(URL(filePath: crop.trimmingCharacters(in: .newlines))).width == 70)
-    #expect(try runInspector(["0..1"], in: moved).split(separator: "\n").count == 3)
+    #expect(try runInspector(["find", "Try this"], in: moved).contains("0.000s match"))
+    #expect(try runInspector(["frame", "#1"], in: moved).contains("000.200.png"))
+    let crop = try runInspector(["frame", "0:01", "5,5,70,80", "--plain"], in: moved)
+    let path = try #require(crop.split(separator: "\n").last)
+    #expect(try readImage(URL(filePath: String(path))).width == 70)
+}
+
+@Test func inspectorUsesRecordingTimesAndLatestPointer() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try Writer(root: root)
+    try await flashMovie(writer.movie)
+    let motion = Point(time: 0, display: 1, x: 40, y: 30, width: 320, height: 180)
+    let click = Point(time: 0.400133, display: 1, x: 240, y: 90, width: 320, height: 180)
+    let folder = try writer.publish(Recording(
+        manifest: Manifest(date: Date(), duration: 1.9998, width: 320, height: 180),
+        transcript: Transcript(text: "Here. Stop.", words: [
+            Word(text: "Here", start: 0.1, end: 0.5), Word(text: "Stop", start: 0.5, end: 0.7)
+        ]),
+        events: Events(pointer: [motion], clicks: [Click(point: click, button: 0, down: true)], strokes: [])), subtitles: false)
+    try await Index.build(folder)
+    #expect(try runInspector(["clicks", "0..0.400"], in: folder).contains("0.400s left"))
+    // Both times show the same black movie frame. The ring should move to the click.
+    let media = try Inspection(folder)
+    let detail = try await media.frames([0.2, 0.5], focus: true)
+    #expect(try Data(contentsOf: detail[0]) != Data(contentsOf: detail[1]))
+    #expect(try runInspector(["find", "Stop"], in: folder).contains("0.500s match Stop."))
+
+    // The CLI displays the end as 2.000s. It must accept that value back.
+    let output = try runInspector(["show", "0..2.000", "--json"], in: folder)
+    struct View: Decodable { let files: [String]; let moments: [Evidence] }
+    let view = try JSONDecoder().decode(View.self, from: Data(output.utf8))
+    #expect(view.moments.first?.time == 0 && view.moments.last?.time == 1.9998)
+    #expect(view.files.count == 1)
+    #expect(try readImage(URL(filePath: view.files[0])).width <= 1920)
+
+    try FileManager.default.removeItem(at: folder.appending(path: "recording.mp4"))
+    #expect(try runInspector(["inspect"], in: folder).contains("Movie missing"))
 }
 
 @Test func recordingFormatStopWaitsForActiveWriter() async throws {

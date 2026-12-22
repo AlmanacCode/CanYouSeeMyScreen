@@ -145,10 +145,14 @@ public enum Index {
         let source = try IndexState.fingerprint(folder)
         let media = try Inspection(folder)
         let brief = Brief(media.take)
-        // A drawing or reliably timed sentence can already fill a short take.
+        // Quiet intervals need pixel evidence. Skip a full decode only when
+        // every interval already has a timed action or nearby speech.
         let certain = brief.select([])
-        let filled = certain.count >= Brief.budget(media.duration) &&
-            certain.allSatisfy { $0.action == "drew" || (!brief.estimated && !brief.words.isEmpty) }
+        let filled = !brief.scanClicks && certain.count >= Brief.budget(media.duration) &&
+            certain.allSatisfy {
+                ["drew", "clicked", "pointed"].contains($0.action) ||
+                    (!brief.estimated && !brief.caption(at: $0.time).isEmpty)
+            }
         let changes = filled ? [] : try await Change.scan(media.movie, range: 0...media.duration)
         let frames = filled ? certain : brief.select(changes)
         let rows = brief.moments(frames)
@@ -160,7 +164,7 @@ public enum Index {
             let image = try await media.render(generator, at: frame.time, number: i + 1,
                                                 caption: brief.caption(at: frame.time), point: frame.point)
             try checkFolder()
-            try savePNG(image, to: folder.appending(path: frame.path))
+            try saveImage(image, to: folder.appending(path: frame.path))
         }
         try checkFolder()
         guard try IndexState.fingerprint(folder) == source else { return }
@@ -179,7 +183,7 @@ public enum Index {
             }
         }
         try checkFolder()
-        let state = IndexState(source: source, rows: rows)
+        let state = IndexState(source: source, rows: rows, selectionVersion: 3)
         try JSONEncoder().encode(state).write(to: folder.appending(path: RecordingFile.index.rawValue), options: .atomic)
     }
 }

@@ -4,6 +4,7 @@ import Foundation
 struct IndexState: Codable {
     let source: Data
     let rows: [Moment]
+    var selectionVersion: Int?
 
     static func fingerprint(_ folder: URL) throws -> Data {
         var hash = SHA256()
