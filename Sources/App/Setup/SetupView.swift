@@ -19,6 +19,7 @@ enum Action: Hashable {
     var stage: Stage { flow.stage }
     var reduced = false
     var elapsed = 10.0
+    var successTime = 10.0
     var insertedAt = -1.0
     var firstNewLine = 0
     var revealingPaste: Bool {
@@ -73,7 +74,7 @@ enum Action: Hashable {
             if renderSky { drawButtons() }
             Canvas.group(opacity) {
                 content()
-                let heading = stage.heading(allowed: allowed)
+                let heading = stage.section
                 if !heading.isEmpty { spokenText(heading, Layout.status, 400, 21.6) }
                 navigation()
                 if let focus, let r = targets.first(where: { $0.0 == focus })?.1 {
@@ -116,10 +117,8 @@ enum Action: Hashable {
             return
         }
         if let permission = stage.permission, allowed.contains(permission) {
-            let label = showForward ? "Next" : (permission == .direct ? "Continue" : nil)
-            prompt(
-                permission.confirmation, ["You’re ready for the next step."],
-                label, Layout.actionWidth)
+            permissionArt(permission, success: true)
+            spokenText(permission.confirmation, .title, 400, 296)
             return
         }
         switch stage {
@@ -141,11 +140,11 @@ enum Action: Hashable {
         case .direct:
             if flow.sampled {
                 prompt(
-                    "Screen capture works", ["Finish any macOS prompt, then continue."],
+                    "Your screen is visible", ["If macOS asks, choose Allow before continuing."],
                     "Continue", Layout.actionWidth)
             } else {
                 prompt(
-                    "Test screen capture", ["If macOS asks, choose Allow. Nothing is saved."],
+                    "Test screen capture", ["macOS may ask you to allow capture. Nothing is saved."],
                     "Test capture", Layout.actionWidth)
             }
         case .reopen:
@@ -235,13 +234,7 @@ enum Action: Hashable {
         _ width: CGFloat = Layout.permissionWidth
     ) {
         if let permission = stage.permission {
-            let icon = allowed.contains(permission) ? "checkmark.circle" : permission.symbol
-            let image = Coast.symbol(icon, color: allowed.contains(permission) ? Paint.success : .white)
-            let scale = 40 / max(image.size.width, image.size.height)
-            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-            image.draw(in: CGRect(x: 400 - size.width / 2, y: 133 - size.height / 2,
-                                  width: size.width, height: size.height), from: .zero, operation: .sourceOver,
-                       fraction: 1, respectFlipped: true, hints: nil)
+            permissionArt(permission, success: false)
         }
         let offset = lines.count == 2 ? 12.25 : 0
         spokenText(title, .title, 400, 201.3 - offset)

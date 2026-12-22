@@ -18,18 +18,18 @@ import Testing
     #expect(
         SetupPermission.screen.decision(live: false, fresh: false, refused: false, requested: true)
             == .ask)
-    #expect(SetupPermission.screen.detail("2 of 11", found: false).contains("Drag"))
-    #expect(SetupPermission.screen.detail("2 of 11", found: true) == "2 of 11")
-    #expect(SetupPermission.microphone.detail("1 of 11", found: false) == "1 of 11")
+    #expect(SetupPermission.screen.detail(found: false).contains("drag this card"))
+    #expect(!SetupPermission.screen.detail(found: true).contains("drag"))
+    #expect(!SetupPermission.microphone.detail(found: false).contains("drag"))
 }
 
 @Test func permissionCheckpointAndHistory() {
     let all = Set(SetupPermission.allCases)
     // Allowing screen recording closes the app. Whoever reopens it, setup goes on from there.
-    #expect(SetupPermission.resume(.screen, granted: [.microphone, .screen]) == .direct)
-    #expect(SetupPermission.resume(.reopen, granted: [.microphone, .screen]) == .direct)
+    #expect(SetupPermission.resume(.screen, granted: [.microphone, .screen]) == .screen)
+    #expect(SetupPermission.resume(.reopen, granted: [.microphone, .screen]) == .screen)
     #expect(SetupPermission.resume(.reopen, granted: [.microphone]) == .screen)
-    #expect(SetupPermission.resume(.reopen, granted: all) == .voice)
+    #expect(SetupPermission.resume(.reopen, granted: all) == .screen)
     #expect(SetupPermission.resume(.trySay, granted: all) == .tryHold)
     for p in all {
         #expect(SetupPermission.resume(.login, granted: all.subtracting([p])) == p.stage)

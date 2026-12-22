@@ -122,8 +122,8 @@ struct SetupShape {
 }
 
 extension SetupController {
-    static let reopenCue = "Choose Quit & Reopen."
-    static let laterCue = "Chose Later? Close System Settings."
+    static let reopenCue = "Choose “Quit & Reopen”"
+    static let laterCue = "If you chose Later, close System Settings to continue."
 
     /// Keeps the card beside System Settings, wherever the person puts it.
     func follow(
@@ -143,6 +143,7 @@ extension SetupController {
         if guide.frame != settings { settingsMoved = now }
         guide.look(on: page, in: settings, desk: handoff.desk,
             ring: !handoff.prompt && handoff.front != .other)
+        if card.message != message && shape.settled && shape.out { card.emphasize() }
         card.message = message
         card.detail = detail(stage.section, guide.row != nil)
         guard !handoff.prompt else { return }
@@ -170,10 +171,12 @@ extension SetupController {
     /// check, so the shape still arrives if the display is unplugged on the way.
     @objc func reshape() {
         guard !dressed || !shape.settled else { return }
+        let arriving = shape.cardInk < 1
         shape.step(to: clock(), reduced: view.reduced)
         wear()
         if handoff.card != nil { handoff.card = flight.window.frame }
         dressed = shape.settled
+        if arriving && shape.cardInk == 1 { card.emphasize() }
         if dressed {
             stopShape()
         } else if shapeClock == nil, let screen = flight.window.screen ?? .main {

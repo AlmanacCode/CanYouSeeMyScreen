@@ -5,6 +5,7 @@ This document covers building, signing, notarising, and distributing a release D
 ## Prerequisites
 
 - macOS 15 or later with Xcode Command Line Tools (`swift`, `iconutil`, `codesign`, `hdiutil`, `xcrun notarytool`, `xcrun stapler`, `spctl`).
+- Python 3 with venv and pip for the Finder layout. Packaging installs dmgbuild in an isolated build folder. After changing design/installer/background.html, run `node scripts/render-installer.mjs` on macOS with Chrome installed and commit both generated PNGs.
 - A **Developer ID Application** certificate installed in your login keychain.
 - Apple notarisation credentials (either an Apple ID with an app-specific password, or an App Store Connect API key).
 

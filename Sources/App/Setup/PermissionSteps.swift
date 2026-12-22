@@ -80,7 +80,7 @@ extension SetupController {
         follow(
             permission.rawValue,
             reopen ? Self.reopenCue : SetupPermission.guidance,
-            { reopen ? Self.laterCue : permission.detail($0, found: $1) })
+            { reopen ? Self.laterCue : permission.detail(found: $1) })
         if permission == .screen && !live {
             if UserDefaults.standard.bool(forKey: Self.directKey) {
                 UserDefaults.standard.removeObject(forKey: Self.directKey)
@@ -111,13 +111,7 @@ extension SetupController {
         switch decision {
         case .advance:
             guard landed() else { return }
-            comeBack()
-            view.allowed.insert(permission)
-            view.flow.confirming = true
-            view.focus = nil
-            view.notice = nil
-            view.needsDisplay = true
-            if shape.atHome { switchedOn = clock() }
+            confirm(permission)
         case .restart:
             // The macOS offer sits on System Settings, so ours waits until that has closed.
             guard handoff.settings == nil, !handoff.prompt,
@@ -143,7 +137,7 @@ extension SetupController {
     }
     func pollLogin() {
         guard guide != nil, handoff.away else { return }
-        follow("Login Items & Extensions", SetupPermission.guidance, { progress, _ in progress })
+        follow("Login Items & Extensions", SetupPermission.guidance, { _, _ in "Turn on the switch to open at login." })
         if switchedOn != nil {
             // Moving on also brings the window back.
             if landed() { advance() }
@@ -157,6 +151,16 @@ extension SetupController {
             probe = nil
             if enabled { switchedOn = clock() }
         }
+    }
+    private func confirm(_ permission: SetupPermission) {
+        comeBack()
+        view.allowed.insert(permission)
+        view.flow.confirming = true
+        view.successTime = 0
+        view.focus = nil
+        view.notice = nil
+        view.needsDisplay = true
+        switchedOn = shape.atHome ? clock() : nil
     }
     func completePermission() {
         if stage == .keys, let interrupted {
@@ -186,7 +190,7 @@ extension SetupController {
             if view.flow.sampled {
                 guard !handoff.desk.promptVisible else { return }
                 UserDefaults.standard.set(true, forKey: Self.directKey)
-                advance()
+                confirm(.direct)
                 return
             }
             requesting = true

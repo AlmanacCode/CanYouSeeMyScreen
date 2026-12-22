@@ -8,7 +8,7 @@ import Coast
         "copyOnly": .ready, "silentChat": .pasted, "micAllowed": .mic, "screenAllowed": .screen, "directAllowed": .direct,
         "keysAllowed": .keys, "directRetry": .direct, "lessonRetry": .tryHold,
         "guideMissing": .screen, "guideFound": .screen, "guideMic": .refused, "guideKeys": .keys,
-        "guideReopen": .screen,
+        "guideReopen": .screen, "guideNarrow": .screen,
     ]
     /// What the setup window shows at one moment of the trip to System Settings.
     static func shape(
@@ -46,7 +46,8 @@ import Coast
     static func render(_ name: String, scale: CGFloat) -> CGImage? {
         guard let stage = states[name] else { return nil }
         if name.hasPrefix("guide"), let permission = stage.permission {
-            let card = PermissionCard(frame: CGRect(origin: .zero, size: PermissionCard.size))
+            let size = name == "guideNarrow" ? PermissionCard.tall : PermissionCard.size
+            let card = PermissionCard(frame: CGRect(origin: .zero, size: size))
             let page = SetupView(frame: Canvas.bounds)
             page.stageFixture(stage, time: 10)
             if Bundle.main.bundleURL.pathExtension != "app",
@@ -55,8 +56,7 @@ import Coast
                 card.appIcon = icon
             }
             card.message = SetupPermission.guidance
-            card.detail = permission.detail(
-                stage.section, found: name == "guideFound")
+            card.detail = permission.detail(found: name == "guideFound")
             if name == "guideReopen" {
                 card.message = SetupController.reopenCue
                 card.detail = SetupController.laterCue

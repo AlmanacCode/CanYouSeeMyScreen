@@ -13,7 +13,7 @@ enum SetupPermission: String, CaseIterable {
         case .microphone: "mic.fill"
         case .screen: "display"
         case .direct: "record.circle"
-        case .shortcut: "keyboard"
+        case .shortcut: "keyboard.fill"
         }
     }
 
@@ -43,14 +43,9 @@ enum SetupPermission: String, CaseIterable {
     }
 
     static func resume(_ saved: Stage, granted: Set<Self>) -> Stage {
-        var stage =
-            allCases.first { $0.stage.index < saved.index && !granted.contains($0) }?.stage
+        // A relaunch can be the first time we see a grant. Show its confirmation.
+        allCases.first { $0.stage.index < saved.index && !granted.contains($0) }?.stage
             ?? saved.checkpoint
-        // Allowing screen recording can be what closed the app, so that step is already done.
-        while let permission = stage.permission, granted.contains(permission) {
-            stage = Stage.steps[stage.index + 1][0]
-        }
-        return stage
     }
 
     func decision(live: Bool, fresh: Bool?, refused: Bool, requested: Bool) -> PermissionDecision {
@@ -64,11 +59,10 @@ enum SetupPermission: String, CaseIterable {
         return self == .microphone && refused ? .refused : .ask
     }
 
-    static let guidance = "Switch on Can You See My Screen."
-    /// Asking macOS normally adds the app to the list, but we can only see its row once
-    /// Accessibility is on. So dragging is the fallback, never the instruction.
-    func detail(_ progress: String, found: Bool) -> String {
-        found || self == .microphone ? progress : progress + ". Not in the list? Drag this icon in."
+    static let guidance = "Can You See My Screen"
+    func detail(found: Bool) -> String {
+        if found || self == .microphone { return "Turn on the switch next to the app." }
+        return "Turn on the switch. If the app is missing, drag this card into the list."
     }
 }
 
@@ -83,13 +77,6 @@ extension Stage {
         case .login: return "Finish setup"
         default: return ""
         }
-    }
-
-    func heading(allowed: Set<SetupPermission>) -> String {
-        guard let previous = SetupPermission.allCases.first(where: { $0.stage.index + 1 == index }),
-            allowed.contains(previous)
-        else { return section }
-        return "✓ " + previous.confirmation + "    ·    " + section
     }
 
     var permission: SetupPermission? {

@@ -73,8 +73,6 @@ import Shortcut
             view.flow.stage = transcription(SetupPermission.resume(stage, granted: currentGrants))
             // Setup is under way until its last step, whoever reopens the app.
             UserDefaults.standard.set(false, forKey: "setupComplete")
-            pollPermission()
-            watchPermissions()
         }
         logStep(.welcome, stage, "event resume")
         window.title = "Can you see my screen?"
@@ -118,6 +116,10 @@ import Shortcut
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(appChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if !measuring {
+            pollPermission()
+            watchPermissions()
+        }
         resumeLessons()
         Task {
             try? await Task.sleep(for: .seconds(HandoffTiming.arrive))
@@ -134,7 +136,14 @@ import Shortcut
             view.needsDisplay = true
         }
     }
-    @objc func resigned() { services.listen(false) }
+    @objc func resigned() {
+        // Focus gates new lessons. An active hold still needs its release or hands-free stop.
+        if recording {
+            setupLog.notice("Setup lost focus during capture; keeping the stop shortcut active")
+        } else {
+            services.listen(false)
+        }
+    }
     @objc func appChanged() { handoff.update() }
     @objc func returned() {
         flight.window.makeKey()
@@ -150,7 +159,7 @@ import Shortcut
         if from.permission != nil || next.permission != nil { view.allowed = grants }
         link?.preferredFrameRateRange = .default
         if !measuring { persist(interrupted ?? next) }
-        if !recording { services.listen(view.reduced && next.waiting) }
+        if !recording { services.listen(view.reduced && next.waiting && flight.window.isKeyWindow) }
         view.notice = nil
         view.showingSkill = false
         view.focus = nil
@@ -236,7 +245,7 @@ import Shortcut
             render(now)
             let animating =
                 swap != nil || !shape.settled || view.rise < 1 || recording
-                || view.revealingPaste || (!view.reduced && view.elapsed < 2)
+                || view.revealingPaste || (!view.reduced && (view.elapsed < 2 || view.flow.confirming))
             let rate: Float =
                 animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
             if link?.preferredFrameRateRange.preferred != rate {
@@ -269,6 +278,10 @@ import Shortcut
             if view.flow.updateKeys(CGEventSource.flagsState(.combinedSessionState)) {
                 view.needsDisplay = true
             }
+        }
+        if view.flow.confirming, !view.reduced, let switchedOn, view.successTime < 1 {
+            view.successTime = max(0, now - switchedOn)
+            view.needsDisplay = true
         }
         let previous = view.elapsed
         view.elapsed = now - entered

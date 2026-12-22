@@ -183,7 +183,8 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         _ accepts: @escaping (ShortcutEvent) -> Bool, pointer: @escaping (CGPoint) -> Void,
         report: @escaping (TakeReport) -> Void
     ) async throws {}
-    func listen(_ active: Bool) {}
+    var listening = true
+    func listen(_ active: Bool) { listening = active }
     func stop() {}
     func finishBeforeQuit() async {}
 }
@@ -368,8 +369,11 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         #expect(trip.setup.stage == .direct)
         #expect(!trip.setup.view.allowed.contains(.direct))
         trip.setup.handle(.advance, 0)
-        #expect(trip.setup.stage == .keys)
         #expect(trip.setup.grants.contains(.direct))
+        await trip.run(1.4)
+        #expect(trip.setup.stage == .direct && trip.setup.view.flow.confirming)
+        await trip.run(0.3)
+        #expect(trip.setup.stage == .keys)
     }
 
     @Test func aSwitchTurnedStraightBackOffKeepsTheCard() async {
@@ -579,7 +583,17 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         trip.expectWindow()
     }
 
-    @Test func aRelaunchResumesAfterScreenRecording() throws {
+    @Test func leavingHandsFreeKeepsTheStopShortcut() {
+        let trip = Trip(.handsStop)
+        trip.setup.recording = true
+        trip.setup.resigned()
+        #expect(trip.services.listening)
+        #expect(trip.setup.shortcut(.up))
+        #expect(!trip.services.listening)
+        #expect(trip.setup.view.flow.awaiting == .handsStopped)
+    }
+
+    @Test func aRelaunchResumesAfterScreenRecording() async throws {
         let trip = Trip(.screen)
         let suite = "setup-test-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -591,7 +605,12 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
             trip.setup.restore(defaults: defaults)
             #expect(!defaults.bool(forKey: SetupController.directKey))
             let granted: Set<SetupPermission> = [.microphone, .screen]
-            #expect(SetupPermission.resume(trip.setup.stage, granted: granted) == .direct)
+            #expect(SetupPermission.resume(trip.setup.stage, granted: granted) == .screen)
+            trip.services.screen = true
+            trip.setup.pollPermission()
+            #expect(trip.setup.view.flow.confirming)
+            await trip.run(2.2)
+            #expect(trip.setup.stage == .direct)
         }
     }
 

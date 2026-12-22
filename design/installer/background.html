@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body {margin:0; width:800px; height:482px; overflow:hidden; font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+background:radial-gradient(ellipse at 78% 130%,#395882 0%,transparent 54%),radial-gradient(ellipse at 16% 35%,#163358,transparent 58%),linear-gradient(150deg,#061124,#0c203c 70%,#162e4d);color:white}
+svg,canvas {position:absolute; inset:0; width:800px; height:482px}
+p {position:absolute; transform:translate(-50%,-50%); margin:0; font-size:42px;font-weight:620;letter-spacing:-1.7px;display:flex;align-items:center;gap:12px;white-space:nowrap}
+b {border:2.5px solid #8cb5f3; color:#a9caff; border-radius:50%; font-size:26px;line-height:38px;text-align:center;width:38px;font-weight:600;letter-spacing:0}
+</style>
+<canvas width="1600" height="964"></canvas>
+<script>
+const ctx=document.querySelector('canvas').getContext('2d')
+let seed=421
+function random(){seed=seed*16807%2147483647;return seed/2147483647}
+ctx.scale(2,2)
+for(let i=0;i<530;i++){
+  const x=random()*800,y=random()*482,r=.24+random()**4*1.1
+  ctx.fillStyle='rgba(192,219,255,'+(.08+random()*.51)+')'
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()
+}
+for(const [x,y,r] of [[66,86,4],[329,54,4],[732,197,5],[113,377,5],[685,414,3],[385,284,3],[533,63,2]]){
+  ctx.fillStyle='#c3dcff';ctx.shadowColor='#77aaff';ctx.shadowBlur=14
+  ctx.beginPath();ctx.moveTo(x-r,y);ctx.quadraticCurveTo(x,y,x,y-r*1.35);ctx.quadraticCurveTo(x,y,x+r,y);ctx.quadraticCurveTo(x,y,x,y+r*1.35);ctx.quadraticCurveTo(x,y,x-r,y);ctx.fill()
+}
+</script>
+<svg viewBox="0 0 800 482" fill="none" stroke-linecap="round" stroke-linejoin="round"><defs><linearGradient id="ink"><stop stop-color="#7099d5" stop-opacity=".22"/><stop offset=".4" stop-color="#7099d5"/><stop offset="1" stop-color="#91bbfb"/></linearGradient></defs>
+<path d="M294 171 Q387 194 505 164" stroke="url(#ink)" stroke-width="7"/><path d="M480 151 L506 164 L486 186" stroke="#91bbfb" stroke-width="6"/>
+<path d="M528 377 C601 384 649 349 624 271" stroke="url(#ink)" stroke-width="7"/><path d="M610 298 L624 270 L649 290" stroke="#91bbfb" stroke-width="6"/></svg>
+<p style="left:400px;top:125px"><b>1</b>Drag</p>
+<p style="left:360px;top:376px"><b>2</b>Double-click</p>

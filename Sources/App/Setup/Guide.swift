@@ -3,14 +3,14 @@ import Coast
 
 /// The words and the app's icon on the card. The card itself is the setup window.
 @MainActor final class PermissionCard: NSView, NSDraggingSource {
-    static let size = CGSize(width: 380, height: 76)
+    static let size = CGSize(width: 416, height: 108)
     // For the narrow strip beside Settings on a small display.
-    static let tall = CGSize(width: 212, height: 148)
+    static let tall = CGSize(width: 220, height: 224)
     /// Dims the picture behind the words, whatever the hour of its sky.
-    static let shade = Paint.guide.withAlphaComponent(0.34)
+    static let shade = NSColor(srgbRed: 0.03, green: 0.09, blue: 0.18, alpha: 0.86)
     private var stacked: Bool { bounds.width < Self.size.width }
     var icon: CGRect {
-        CGRect(x: stacked ? bounds.midX - 25 : 14, y: 13, width: 50, height: 50)
+        CGRect(x: stacked ? bounds.midX - 38 : 10, y: stacked ? 8 : 16, width: 76, height: 76)
     }
     var appIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
     var message = "" { didSet { if message != oldValue { changed() } } }
@@ -33,37 +33,50 @@ import Coast
     // A drag from the card must not bring setup forward and take System Settings' focus.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        appIcon.draw(
-            in: icon, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
-            hints: nil)
-        guard stacked else {
-            Canvas.text(message, .init(15, 600), 78, bounds.midY - 10, left: true)
-            Canvas.text(detail, .init(12.5, 520), 78, bounds.midY + 12, Paint.words, left: true)
-            return
+    private var bounce: Task<Void, Never>?
+    private var lift = 0.0
+
+    func emphasize() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        bounce?.cancel()
+        bounce = Task { [weak self] in
+            let start = CACurrentMediaTime()
+            while !Task.isCancelled, let self {
+                let t = min(1, (CACurrentMediaTime() - start) / 0.65)
+                lift = 9 * abs(sin(2 * .pi * t)) * (1 - t)
+                needsDisplay = true
+                if t >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
         }
-        let centered = NSMutableParagraphStyle()
-        centered.alignment = .center
-        let text = NSMutableAttributedString(
-            string: message + "\n",
-            attributes: [.font: Coast.font(15, 600), .foregroundColor: NSColor.white])
-        text.append(
-            NSAttributedString(
-                string: detail,
-                attributes: [.font: Coast.font(12.5, 520), .foregroundColor: Paint.words]))
-        text.addAttribute(
-            .paragraphStyle, value: centered, range: NSRange(location: 0, length: text.length))
-        text.draw(
-            with: CGRect(x: 12, y: 74, width: bounds.width - 24, height: 68),
-            options: .usesLineFragmentOrigin)
+    }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        appIcon.draw(in: icon.offsetBy(dx: 0, dy: -lift), from: .zero, operation: .sourceOver,
+                     fraction: 1, respectFlipped: true, hints: nil)
+        let style = NSMutableParagraphStyle()
+        style.alignment = stacked ? .center : .left
+        style.paragraphSpacing = 4
+        let text = NSMutableAttributedString(string: message + "\n", attributes: [
+            .font: Coast.font(19, 670), .foregroundColor: NSColor.white, .paragraphStyle: style])
+        text.append(NSAttributedString(string: detail, attributes: [
+            .font: Coast.font(15, 500), .foregroundColor: NSColor(white: 1, alpha: 0.87),
+            .paragraphStyle: style]))
+        let x = stacked ? 10.0 : 95.0
+        let width = bounds.width - x - 12
+        let height = ceil(text.boundingRect(with: CGSize(width: width, height: 200),
+                                            options: .usesLineFragmentOrigin).height)
+        text.draw(with: CGRect(x: x, y: stacked ? 87 : round((bounds.height - height) / 2),
+                               width: width, height: height + 2), options: .usesLineFragmentOrigin)
     }
     override func mouseDown(with event: NSEvent) {
         NSApp.preventWindowOrdering()
-        guard icon.contains(convert(event.locationInWindow, from: nil)),
-            Bundle.main.bundleURL.pathExtension == "app"
-        else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point), Bundle.main.bundleURL.pathExtension == "app" else { return }
         let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
-        item.setDraggingFrame(icon, contents: appIcon)
+        item.setDraggingFrame(CGRect(x: point.x - 38, y: point.y - 38, width: 76, height: 76), contents: appIcon)
         beginDraggingSession(with: [item], event: event, source: self)
     }
     func draggingSession(

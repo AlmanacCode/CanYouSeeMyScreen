@@ -22,7 +22,10 @@ extension SetupController {
             view.insertedAt = -1
             view.notice = nil
         }
-        if event == .up || event == .cancel { recording = false }
+        if event == .up || event == .cancel {
+            recording = false
+            if !flight.window.isKeyWindow { services.listen(false) }
+        }
         if before != stage {
             logStep(before, stage, "event " + String(describing: event))
             entered = clock()

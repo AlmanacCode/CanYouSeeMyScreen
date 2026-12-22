@@ -25,17 +25,15 @@ fi
 
 APP=$(scripts/bundle.sh --release)
 OUT="$ROOT/.build/dist"
-STAGE="$OUT/stage"
 DMG="$OUT/CanYouSeeMyScreen-${SHORT_VERSION}.dmg"
 
-rm -rf "$STAGE" "$DMG"
-mkdir -p "$STAGE"
-trap 'rm -rf "$STAGE"' EXIT
-
+mkdir -p "$OUT"
+rm -f "$DMG"
 t0=$EPOCHREALTIME
-ditto "$APP" "$STAGE/${APP:t}"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "Can You See My Screen" -srcfolder "$STAGE" -fs APFS -format ULFO "$DMG"
+# dmgbuild writes Finder's icon positions and Retina background without launching Finder.
+python3 -m venv "$ROOT/.build/dmg-tools"
+"$ROOT/.build/dmg-tools/bin/python" -m pip install --quiet --disable-pip-version-check 'dmgbuild==1.6.7' >&2
+"$ROOT/.build/dmg-tools/bin/dmgbuild" -s scripts/installer.py -D "app=$APP" "Can You See My Screen" "$DMG" >&2
 codesign --force --timestamp --identifier dev.almanac.cysms.dmg --sign "$IDENTITY" "$DMG"
 codesign --verify --strict "$DMG"
 t1=$EPOCHREALTIME
