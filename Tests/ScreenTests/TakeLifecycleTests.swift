@@ -430,7 +430,7 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(!delivery.matchesPrevious(nil))
 }
 
-@Test @MainActor func clipboardClearAndFillShareOneRevision() async throws {
+@Test @MainActor func clipboardClearAndFillShareOneRevision() throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     board.clearContents()
@@ -438,18 +438,17 @@ private func fixture(_ reason: String?) -> Recording {
     let delivery = RecordingPaste(board)
     try delivery.publish("message")
     let version = board.changeCount
-    let watcher = Task {
-        await delivery.watch(version: version, text: "dictation", message: "message", log: TakeLog())
+    func check(_ owned: Int) -> Int? {
+        delivery.checkClipboard(owned: owned, text: "dictation", message: "message", log: TakeLog())
     }
-    defer { watcher.cancel() }
     let cleared = board.clearContents()
-    try await Task.sleep(for: .milliseconds(180))
+    #expect(check(version) == version)
     #expect(board.setString("before", forType: .string))
     #expect(board.changeCount == cleared)
-    try await Task.sleep(for: .milliseconds(200))
+    let restored = try #require(check(version))
     #expect(board.string(forType: .string) == "message")
     board.clearContents()
     board.setString("new user copy", forType: .string)
-    try await Task.sleep(for: .milliseconds(150))
+    #expect(check(restored) == nil)
     #expect(board.string(forType: .string) == "new user copy")
 }

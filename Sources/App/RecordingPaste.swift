@@ -158,37 +158,44 @@ import os
         return pasted
     }
 
-    func watch(version: Int, text: String, message: String, log: TakeLog) async {
+    private func watch(version: Int, text: String, message: String, log: TakeLog) async {
         var owned = version
         let deadline = ContinuousClock.now + .seconds(2)
         while .now < deadline {
             do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
-            let revision = board.changeCount
-            guard revision != owned else { continue }
-            // changeCount tracks ownership. A clear and the following write
-            // can share one revision. Only cache revisions we wrote ourselves.
-            let value = board.string(forType: .string)
-            guard let types = board.types, board.changeCount == revision else { continue }
-            if value == message { continue }
-            if value == nil && types.contains(.string) { continue }
-            if types.isEmpty && (previous != nil || previousImage != nil) { continue }
-            let restored = matchesPrevious(value) || Self.shouldRestore(
-                value, empty: types.isEmpty, previous: previous, text: text, message: message)
-            guard board.changeCount == revision else { continue }
-            guard restored else {
-                log.write("paste", "preserved newer copy hasText=\(value != nil) priorImage=\(previousImage != nil)")
-                return
-            }
-            do {
-                try write(message, replacing: revision, old: value)
-                owned = board.changeCount
-                log.write("paste", "clipboard restored")
-            } catch {
-                log.write("paste", "clipboard restore failed")
-                return
-            }
+            guard let next = checkClipboard(owned: owned, text: text, message: message, log: log) else { return }
+            owned = next
         }
         log.write("paste", "watch finished messagePresent=\(board.string(forType: .string) == message)")
+    }
+
+    /// Returns the revision we own, or nil when the watcher should stop.
+    func checkClipboard(owned: Int, text: String, message: String, log: TakeLog) -> Int? {
+        let revision = board.changeCount
+        guard revision != owned else { return owned }
+        // changeCount tracks ownership. A clear and the following write
+        // can share one revision. Only cache revisions we wrote ourselves.
+        let value = board.string(forType: .string)
+        guard let types = board.types, board.changeCount == revision else { return owned }
+        if value == message { return owned }
+        if value == nil && types.contains(.string) { return owned }
+        if types.isEmpty && (previous != nil || previousImage != nil) { return owned }
+        let restored = matchesPrevious(value) || Self.shouldRestore(
+            value, empty: types.isEmpty, previous: previous, text: text, message: message)
+        guard board.changeCount == revision else { return owned }
+        guard restored else {
+            log.write("paste", "preserved newer copy hasText=\(value != nil) priorImage=\(previousImage != nil)")
+            return nil
+        }
+        do {
+            try write(message, replacing: revision, old: value)
+            let written = board.changeCount
+            log.write("paste", "clipboard restored")
+            return written
+        } catch {
+            log.write("paste", "clipboard restore failed")
+            return nil
+        }
     }
 
     private func write(_ paste: String, replacing revision: Int, old: String?) throws {
