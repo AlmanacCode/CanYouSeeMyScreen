@@ -277,6 +277,12 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
     let folder = try await shelf.add(take(6, "Yeah", words: spoken([("Yeah", 1)])), tone: 5)
     let text = try await Overview.read(folder)
     #expect(text.contains(/WARNING: (4\.9|5\.\d)s of active audio detected, but only 1 word transcribed/))
+    var missing = take(6, "", words: [])
+    missing.transcript.issue = "Allow Speech Recognition in System Settings."
+    let failed = try await shelf.add(missing, tone: 5)
+    let report = try await Overview.read(failed)
+    #expect(report.contains("Allow Speech Recognition in System Settings."))
+    #expect(!report.contains("(silent)") && !report.contains("non-English"))
     // A quiet recording with one word is a normal one.
     let quiet = try await shelf.add(take(6, "Yeah", words: spoken([("Yeah", 1)])), tone: 1)
     #expect(try await !Overview.read(quiet).contains("WARNING"))

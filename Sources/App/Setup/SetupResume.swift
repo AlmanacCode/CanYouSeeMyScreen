@@ -25,6 +25,10 @@ extension SetupController {
             view.flow.stage = state.checkpoint
             if state == .voice && !services.wispr { view.flow.stage = .apple }
         }
+        // Only a later checkpoint can vouch for finishing the capture prompt.
+        if stage.index <= Stage.direct.index {
+            defaults.removeObject(forKey: Self.directKey)
+        }
     }
     func startLessons() async throws {
         guard services.keys else { throw CocoaError(.fileReadNoPermission) }

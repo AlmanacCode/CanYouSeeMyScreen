@@ -186,6 +186,40 @@ do {
     exit(1)
 }
 app.setActivationPolicy(.accessory)
+// Both builds receive the same global keys and share one Wispr session.
+// Acquire before recovery, onboarding or any shortcut listener can start.
+@MainActor func claimRecorder() throws {
+    let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true)
+        .appending(path: "CanYouSeeMyScreen", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let fd = open(directory.appending(path: "recorder.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    // The process holds this descriptor until exit, including while saving its last recording.
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        if errno == EWOULDBLOCK { exit(0) }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    // An older build may have started without a lock.
+    let release = "dev.almanac.cysms"
+    let other = Bundle.main.bundleIdentifier == release ? release + ".dev" : release
+    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: other)
+        .first(where: { !$0.isTerminated && $0.isFinishedLaunching }) {
+        let alert = NSAlert()
+        alert.messageText = "\(running.localizedName ?? "Another build") is already running."
+        alert.informativeText = "Finish any recording and quit that app before starting this one."
+        alert.runModal()
+        exit(0)
+    }
+}
+if CommandLine.arguments.allSatisfy({ !["--check-windows", "--demo", "--measure-setup"].contains($0) }) {
+    do { try claimRecorder() } catch {
+        let alert = NSAlert(error: error)
+        alert.messageText = "Couldn’t reserve the recording shortcut."
+        alert.runModal()
+        exit(1)
+    }
+}
 let delegate = Delegate()
 app.delegate = delegate
 app.run()

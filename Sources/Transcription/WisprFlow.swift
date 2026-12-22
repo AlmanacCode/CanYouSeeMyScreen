@@ -80,7 +80,8 @@ import AppKit
         return .stop
     }
 
-    fileprivate private(set) var premature = false
+    private let began = ProcessInfo.processInfo.systemUptime
+    fileprivate private(set) var prematureEnd: TimeInterval?
     public var interceptedPaste: Bool { registration?.seen == true }
     private let gesture = FlowPaste.gesture
     public var superseded: Bool { gesture != FlowPaste.gesture }
@@ -203,8 +204,8 @@ import AppKit
         registration = paste
         paste.observed = { [weak self] in
             guard let self else { return }
-            premature = !released
-            log(premature ? "helper arrived during capture" : "helper intercepted")
+            if !released { prematureEnd = ProcessInfo.processInfo.systemUptime - began }
+            log(!released ? "helper arrived during capture" : "helper intercepted")
         }
         return paste
     }
@@ -456,7 +457,6 @@ struct FlowSession {
                     owner.log("row \(status)")
                 }
                 owner.insertion.observe(row)
-                if owner.premature { throw FlowFailure.interrupted }
                 if owner.insertion == .empty {
                     if row.result == nil { throw FlowFailure.interrupted }
                 }
@@ -465,7 +465,15 @@ struct FlowSession {
                     continue
                 }
                 if let text = row.result {
-                    return Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
+                    var transcript = Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
+                    // The helper can finish before the recording. Only keep words
+                    // from our own session, and never stretch them across the rest.
+                    if let end = owner.prematureEnd {
+                        guard !text.isEmpty else { throw FlowFailure.interrupted }
+                        transcript.partial = true
+                        transcript.partialEnd = end
+                    }
+                    return transcript
                 }
             }
             try await Task.sleep(for: .milliseconds(8))

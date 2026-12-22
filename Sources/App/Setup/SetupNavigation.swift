@@ -2,13 +2,20 @@ import AppKit
 import Coast
 
 extension SetupView {
+    var showForward: Bool {
+        guard flow.revisiting, !flow.confirming else { return false }
+        if let permission = stage.permission { return allowed.contains(permission) }
+        return stage.waiting || stage == .manual || stage == .bridge || !stage.lesson
+            || stage.replay || stage == .done || stage == .handsStopped
+    }
     static let navigationWidth: CGFloat = 67
     func navigation() {
         for (item, title, x) in [
             (Action.back, "‹  Back", CGFloat(632)), (.forward, stage.forwardLabel + "  ›", 707),
         ] {
+            if item == .forward && !showForward { continue }
             let r = CGRect(x: x, y: 10, width: Self.navigationWidth, height: 25)
-            let enabled = item == .back ? stage != .welcome : stage.canForward
+            let enabled = item != .back || stage != .welcome
             Canvas.group(enabled ? 1 : 0.4) {
                 Canvas.box(
                     r, Coast.corner, Paint.guide.withAlphaComponent(pressed == item ? 0.65 : 0.32),
@@ -56,7 +63,7 @@ extension SetupController {
             view.needsDisplay = true
             return
         }
-        guard back || stage.canForward else { return }
+        guard back || view.showForward else { return }
         if back {
             let from = stage
             guard

@@ -31,6 +31,9 @@ import Transcription
             var value = transcript
             let problem: TakeFailure? = audioEndedAt == 0 ? .noAudio : failure
             value.issue = problem?.message(usedApple: value.engine == Choice.apple.rawValue && !value.text.isEmpty)
+            if value.engine == Choice.wispr.rawValue, value.partial == true, problem != .noAudio {
+                value.issue = "Wispr stopped early. " + (value.issue ?? "Check the recording for the rest.")
+            }
             return value
         }
 
@@ -68,6 +71,15 @@ import Transcription
         guard primary != nil else { return await apple.finish() }
         let backup = Task { await apple.finish() }
         var result = await flow.finish()
+        if result.transcript.partial == true {
+            var fallback = await backup.value
+            if !fallback.transcript.text.isEmpty {
+                fallback.failure = .wispr(.interrupted)
+                return fallback
+            }
+            result.failure = fallback.failure
+            return result
+        }
         if result.failure != nil || result.transcript.text.isEmpty {
             var fallback = await backup.value
             if let failure = result.failure, fallback.failure != .permission && fallback.failure != .unavailable {
@@ -112,6 +124,9 @@ import Transcription
                 let words = result.words.map { Word(text: $0.text, start: $0.start, end: $0.end) }
                 var transcript = Transcript(text: result.text, words: words, engine: result.engine)
                 transcript.partial = result.partial
+                if let end = result.partialEnd, words.isEmpty {
+                    transcript.words = Dictation.align(result.text, to: [], duration: end)
+                }
                 return Result(transcript: transcript)
             } catch {
                 let problem: TakeFailure

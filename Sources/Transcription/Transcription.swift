@@ -52,6 +52,8 @@ public struct Transcript: Sendable, Equatable, Codable {
     public var words: [TranscriptWord]
     public var engine: String
     public var partial: Bool?
+    /// Upper bound for estimated word times when dictation ended before capture.
+    public var partialEnd: TimeInterval?
     public var locale: String
     public init(text: String, words: [TranscriptWord], engine: String, locale: String) {
         self.text = text; self.words = words; self.engine = engine; self.locale = locale

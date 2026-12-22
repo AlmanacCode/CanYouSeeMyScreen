@@ -13,6 +13,7 @@ private struct Fixture: TranscriptionEngine {
     var gate: AsyncStream<Void>?
     var appleFailure: TranscriptionError?
     var empty = false
+    var partialEnd: Double?
     func availability(locale: Locale) -> TranscriptionAvailability { .ready }
     func prepare(locale: Locale, vocabulary: [String]) throws {
         if let unavailable { throw unavailable }
@@ -35,6 +36,12 @@ private struct Fixture: TranscriptionEngine {
             if let gate = engine.gate { for await _ in gate {} }
             if engine.failure == .finish { throw Failure.finish }
             if engine.empty { return Transcript(text: " ", words: [], engine: engine.id, locale: "en") }
+            if let end = engine.partialEnd {
+                var transcript = Transcript(text: "first words", words: [], engine: engine.id, locale: "en")
+                transcript.partial = true
+                transcript.partialEnd = end
+                return transcript
+            }
             let words = [TranscriptWord(text: "chunks", start: 1, end: 2, confidence: 1)]
             return Transcript(text: "\(count) chunks", words: words, engine: engine.id, locale: "en")
         }
@@ -179,4 +186,26 @@ private struct Fixture: TranscriptionEngine {
     let silent = await Dictation.record(AsyncStream { $0.finish() },
         primary: Fixture(id: "wispr-flow", empty: true), local: Fixture(id: "apple-local", empty: true))
     #expect(silent.resolved(audioEndedAt: nil).issue == nil)
+}
+
+@Test @MainActor func earlyWisprKeepsOnlyThePrefixWhenAppleCannotRecover() async {
+    let wispr = Fixture(id: "wispr-flow", partialEnd: 10)
+    func record(_ local: Fixture) async -> Dictation.Result {
+        let stream = AsyncStream<AudioChunk> { feed in
+            feed.yield(.init(samples: [0.4], startTime: 61))
+            feed.finish()
+        }
+        return await Dictation.record(stream, primary: wispr, local: local)
+    }
+    let prefix = await record(Fixture(id: "apple-local", appleFailure: .permissionDenied)).resolved(audioEndedAt: nil)
+    #expect(prefix.text == "first words")
+    #expect(prefix.partial == true)
+    #expect(prefix.words.last?.end == 10)
+    #expect(prefix.words.allSatisfy { $0.interpolated == true })
+    #expect(prefix.issue == "Wispr stopped early. Allow Speech Recognition in System Settings.")
+
+    let complete = await record(Fixture(id: "apple-local")).resolved(audioEndedAt: nil)
+    #expect(complete.text == "1 chunks")
+    #expect(complete.partial != true)
+    #expect(complete.issue == FlowFailure.interrupted.guidance(usedApple: true))
 }

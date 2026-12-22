@@ -56,7 +56,7 @@ extension Preferences {
             close()
             return
         }
-        guard !owner.coordinator.phase.live else { return }
+        guard indicator.acceptsMenu else { return }
         content.issue = nil
         Coast.playOpenSound()
         open()
@@ -307,6 +307,11 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
         }
     }
     private func empty() {
+        if owner.coordinator.indicator.mode == .recording {
+            Notch.text("Recording", 21, top + 26, 14, 590, Self.bright)
+            Notch.text("Release the keys to save.", 21, top + 47, 12.5, 430, Self.quiet)
+            return
+        }
         if showsKeys { keys(); return }
         if owner.prefs.hasRecorded {
             Notch.text("No recent recordings", 21, top + 26, 14, 590, Self.bright)
@@ -321,7 +326,8 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
         }
     }
     private func list() {
-        Notch.text("Recent recordings", 21, top + 20, 12.5, 520, Self.faint)
+        let heading = owner.coordinator.indicator.mode == .recording ? "Recording · Recent recordings" : "Recent recordings"
+        Notch.text(heading, 21, top + 20, 12.5, 520, Self.faint)
         for clip in rows {
             let r = row(clip), copy = copyFrame(clip), leaving = owner.retention.moving.contains(clip.url)
             if over(r) && !leaving { Canvas.box(r, 10, Notch.ink(0x1c1c1e)) }

@@ -210,7 +210,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         // Every step before this one is done.
         services.screen = stage.index > Stage.screen.index
         services.keys = stage.index > Stage.keys.index
-        UserDefaults.standard.set(services.screen, forKey: SetupController.directKey)
+        UserDefaults.standard.set(stage.index > Stage.direct.index, forKey: SetupController.directKey)
         UserDefaults.standard.removeObject(forKey: SetupController.choiceKey)
         setup = SetupController(services, desk: desk) {}
         setup.flight.window.setFrameOrigin(CGPoint(x: 356, y: 230))
@@ -324,10 +324,52 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         #expect(trip.moves == 0)
         #expect(trip.setup.stage == .keys)
         await trip.run(1.4)
-        #expect(trip.setup.stage == .apple)
+        #expect(trip.setup.stage == .keys)
+        #expect(trip.setup.view.flow.confirming)
         #expect(!trip.setup.handoff.away)
         trip.expectWindow()
+        await trip.run(2)
+        #expect(trip.setup.stage == .apple)
+        trip.expectWindow()
         #expect(trip.stride < 45)
+    }
+
+    @Test func microphoneConfirmsBeforeAdvancingAndBackStaysPut() async {
+        let trip = Trip(.mic, reduced: true)
+        trip.services.microphone = .notDetermined
+        trip.setup.handle(.advance, 0)
+        await trip.setup.permissionRequest?.value
+        trip.services.microphone = .authorized
+        trip.setup.pollPermission()
+        #expect(trip.setup.view.allowed.contains(.microphone))
+        #expect(!trip.setup.view.showForward)
+        trip.setup.handle(.advance, 0)
+        await trip.run(1.45)
+        #expect(trip.setup.stage == .mic)
+        await trip.run(0.1)
+        #expect(trip.setup.stage == .screen)
+        trip.setup.navigate(back: true)
+        await trip.run(2)
+        #expect(trip.setup.stage == .mic)
+        #expect(trip.setup.view.showForward)
+        trip.setup.navigate(back: false)
+        #expect(trip.setup.stage == .screen)
+    }
+
+    @Test func aSampleAloneCannotCompleteDirectCapture() async {
+        let trip = Trip(.direct, reduced: true)
+        trip.setup.view.flow.sampled = true
+        trip.desk.promptVisible = true
+        trip.setup.handle(.advance, 0)
+        await trip.run(2)
+        #expect(!trip.setup.grants.contains(.direct))
+        trip.desk.promptVisible = false
+        await trip.run(2)
+        #expect(trip.setup.stage == .direct)
+        #expect(!trip.setup.view.allowed.contains(.direct))
+        trip.setup.handle(.advance, 0)
+        #expect(trip.setup.stage == .keys)
+        #expect(trip.setup.grants.contains(.direct))
     }
 
     @Test func aSwitchTurnedStraightBackOffKeepsTheCard() async {
@@ -347,7 +389,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
             let away = Trip()
             await away.open()
             await away.run(moment)
-            away.setup.navigate(back: false)  // Asks for the same switch again.
+            away.setup.navigate(back: false)  // Forward is unavailable on a first visit.
             await away.setup.permissionRequest?.value
             await away.run(1.2)
             away.expectCard("next while shrinking, \(moment)")
@@ -368,11 +410,12 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
                 await trip.run(1.2)
                 trip.services.keys = true
                 await trip.run(HandoffTiming.settle + 0.2 + moment)
-                #expect(trip.setup.stage == .apple)
+                #expect(trip.setup.stage == .keys)
                 trip.setup.navigate(back: goesBack)
-                while trip.setup.requesting { await Task.yield() }
-                await trip.run(1.5)
-                #expect(trip.setup.stage == (goesBack ? .keys : .agents))
+                await trip.run(1.2)
+                #expect(trip.setup.stage == (goesBack ? .direct : .keys))
+                await trip.run(2.5)
+                #expect(trip.setup.stage == (goesBack ? .direct : .apple))
                 trip.expectWindow("while growing, \(moment)")
                 #expect(trip.stride < 45)
             }
@@ -385,7 +428,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
             await trip.open()
             await trip.run(moment)
             trip.services.keys = true
-            await trip.run(2.5)
+            await trip.run(4.5)
             #expect(trip.setup.stage == .apple)
             trip.expectWindow()
             #expect(trip.stride < 45)
@@ -448,7 +491,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         #expect(trip.moves == 0)
         #expect(trip.desk.order == .below)
         trip.services.keys = true
-        await trip.run(1.5)
+        await trip.run(3.5)
         #expect(trip.setup.stage == .apple)
         trip.expectWindow()
     }
@@ -479,6 +522,8 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         #expect(trip.moves == 1)
         await trip.run(0.3)
         #expect(trip.moves == 2)
+        #expect(trip.setup.stage == .keys)
+        await trip.run(1.6)
         #expect(trip.setup.stage == .apple)
         trip.expectWindow()
     }
@@ -491,7 +536,7 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         #expect(trip.moves == 0)
         #expect(trip.desk.order == .below)
         trip.desk.promptVisible = false
-        await trip.run(1.2)
+        await trip.run(1.4)
         trip.expectCard()
         trip.desk.promptVisible = true
         await trip.run(0.3)
@@ -540,9 +585,11 @@ private let middle = CGRect(x: 395, y: 250, width: 723, height: 600)
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         for saved in [Stage.screen, .reopen] {
+            defaults.set(true, forKey: SetupController.directKey)
             trip.setup.persist(saved, defaults: defaults)
             trip.setup.view.flow = SetupFlow()
             trip.setup.restore(defaults: defaults)
+            #expect(!defaults.bool(forKey: SetupController.directKey))
             let granted: Set<SetupPermission> = [.microphone, .screen]
             #expect(SetupPermission.resume(trip.setup.stage, granted: granted) == .direct)
         }

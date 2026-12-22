@@ -41,6 +41,9 @@ extension SetupController {
         // Keep up while the person drags System Settings, and end the settle on time.
         let pause = guide != nil && now - settingsMoved < 0.5 ? 1.0 / 30 : 0.175
         guard let switchedOn else { return pause }
+        if view.flow.confirming {
+            return min(pause, max(0.01, switchedOn + HandoffTiming.confirmation - now))
+        }
         return min(pause, max(0.01, switchedOn + HandoffTiming.settle - now))
     }
     func pollPermission() {
@@ -50,6 +53,28 @@ extension SetupController {
         if stage == .login { pollLogin() }
         guard let permission = stage.permission else { return }
         let live = grants.contains(permission)
+        if view.flow.confirming {
+            if live {
+                guard shape.atHome else { return }
+                let now = clock()
+                if switchedOn == nil { switchedOn = now }
+                if let switchedOn, now - switchedOn >= HandoffTiming.confirmation {
+                    completePermission()
+                }
+                return
+            }
+            view.flow.confirming = false
+            switchedOn = nil
+        }
+        if permission == .direct && !services.screen {
+            if view.flow.sampled {
+                view.flow.sampled = false
+                view.needsDisplay = true
+            }
+            if view.allowed.contains(.direct) {
+                UserDefaults.standard.removeObject(forKey: Self.directKey)
+            }
+        }
         // macOS offers Quit & Reopen itself. Point at that, and keep ours for later.
         let reopen = !live && freshScreen == true
         follow(
@@ -75,7 +100,8 @@ extension SetupController {
         let decision = permission.decision(
             live: live, fresh: live ? nil : freshScreen,
             refused: services.microphone != .notDetermined,
-            requested: guide != nil || (!view.allowed.contains(permission) && permission != .direct)
+            requested: permission != .direct
+                && (guide != nil || !view.allowed.contains(permission) || !view.flow.revisiting)
         )
         if view.allowed.contains(permission) != live && decision != .advance {
             if live { view.allowed.insert(permission) } else { view.allowed.remove(permission) }
@@ -86,7 +112,12 @@ extension SetupController {
         case .advance:
             guard landed() else { return }
             comeBack()
-            completePermission()
+            view.allowed.insert(permission)
+            view.flow.confirming = true
+            view.focus = nil
+            view.notice = nil
+            view.needsDisplay = true
+            if shape.atHome { switchedOn = clock() }
         case .restart:
             // The macOS offer sits on System Settings, so ours waits until that has closed.
             guard handoff.settings == nil, !handoff.prompt,
@@ -137,8 +168,12 @@ extension SetupController {
         }
     }
     func authorize() {
-        guard let permission = stage.permission else { return }
+        guard let permission = stage.permission, !view.flow.confirming else { return }
         if grants.contains(permission) {
+            if permission != .direct && (!view.flow.revisiting || !view.allowed.contains(permission)) {
+                pollPermission()
+                return
+            }
             stopGuide()
             completePermission()
             return
@@ -148,18 +183,27 @@ extension SetupController {
                 move(.screen)
                 return
             }
+            if view.flow.sampled {
+                guard !handoff.desk.promptVisible else { return }
+                UserDefaults.standard.set(true, forKey: Self.directKey)
+                advance()
+                return
+            }
             requesting = true
-            handoff.begin()  // A macOS prompt, with no card.
-            Task {
-                defer {
-                    requesting = false
-                    if handoff.away { comeBack() }
-                }
+            // Keep setup in place under the prompt. There is no trip to Settings here.
+            permissionRequest = Task {
+                defer { requesting = false }
                 do {
                     try await ScreenProbe.direct(on: flight.window.screen?.id ?? CGMainDisplayID())
-                    UserDefaults.standard.set(true, forKey: Self.directKey)
-                    advance()
+                    guard !Task.isCancelled else { return }
+                    guard services.screen else {
+                        move(.screen)
+                        return
+                    }
+                    view.flow.sampled = true
+                    view.needsDisplay = true
                 } catch {
+                    guard !Task.isCancelled else { return }
                     view.notice = Self.directRetry
                     view.needsDisplay = true
                     if !services.screen { move(.screen) }

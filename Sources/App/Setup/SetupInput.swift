@@ -2,20 +2,22 @@ import AppKit
 import Coast
 
 extension SetupView {
+    // Settings can stay active even after the setup window is back in front.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     func hit(_ e: NSEvent) -> Action? {
         let p = convert(e.locationInWindow, from: nil)
         return targets.first { $0.1.contains(p) }?.0
     }
     override func mouseDown(with event: NSEvent) {
         pressed = hit(event)
-        if pressed == nil && convert(event.locationInWindow, from: nil).y < 42 {
+        if pressed == nil {
             window?.performDrag(with: event)
             return
         }
         window?.makeFirstResponder(self)
         focus = nil
         needsDisplay = true
-
     }
     override func mouseUp(with event: NSEvent) {
         defer {

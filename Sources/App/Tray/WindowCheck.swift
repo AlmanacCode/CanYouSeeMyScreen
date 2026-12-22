@@ -103,6 +103,18 @@ extension AppWindows {
             try await Task.sleep(for: .milliseconds(350))
             guard !tray.isOpen, !tray.panel.isVisible else { throw CocoaError(.featureUnsupported) }
         }
+        let indicator = coordinator.indicator
+        indicator.show(.recording)
+        tray.toggle()
+        guard tray.isOpen, indicator.mode == .recording else { throw CocoaError(.featureUnsupported) }
+        tray.close()
+        guard indicator.mode == .recording else { throw CocoaError(.featureUnsupported) }
+        tray.toggle()
+        indicator.show(.locked)
+        tray.toggle()
+        guard !tray.isOpen, indicator.stopRegion != nil else { throw CocoaError(.featureUnsupported) }
+        indicator.show(.idle)
+        print("Held recording kept the menu. Hands-free kept click-to-stop.")
         tray.repair(.screen)
         try await Task.sleep(for: .milliseconds(320))
         try traverse(tray.content)

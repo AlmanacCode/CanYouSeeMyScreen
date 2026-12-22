@@ -78,9 +78,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: swift-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**/*.swift') }}
+          key: swift-release-${{ github.repository }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**/*.swift') }}
           restore-keys: |
-            swift-release-${{ runner.os }}-${{ runner.arch }}-
+            swift-release-${{ github.repository }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run test suite
         run: scripts/test.sh

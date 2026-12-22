@@ -91,7 +91,9 @@ extension Desk {
                     let source = AVAssetImageGenerator(asset: AVURLAsset(url: clip.movie))
                     source.maximumSize = large ? .init(width: 1480, height: 1480) : .init(width: 560, height: 560)
                     source.appliesPreferredTrackTransform = true
-                    // The end of the longest line drawn shows what the recording is about.
+                    // The grid and notch need the first frame immediately. Only a detail
+                    // view needs the timeline and an accurate seek to the longest stroke.
+                    if !large { return try await source.image(at: .zero).image }
                     let strokes = (try? Reader().read(clip.url).events.strokes) ?? []
                     let time = strokes.max { $0.points.count < $1.points.count }?.points.last?.time ?? 0
                     source.requestedTimeToleranceBefore = .init(seconds: 0.1, preferredTimescale: 600)
@@ -114,9 +116,9 @@ extension Desk {
         pictures.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4))
     }
     func photo(_ clip: Clip, _ rect: CGRect) { photo(clip, rect, corner: Coast.corner) }
-    func photo(_ clip: Clip, _ rect: CGRect, corner: CGFloat) {
+    func photo(_ clip: Clip, _ rect: CGRect, corner: CGFloat, large: Bool = true) {
         let small = still(clip, large: false)
-        if let image = (rect.width > 300 ? still(clip, large: true) : nil) ?? small {
+        if let image = (large && rect.width > 300 ? still(clip, large: true) : nil) ?? small {
             Canvas.cover(image, rect, corner: corner)
         } else {
             Canvas.box(rect, corner, Paint.control)

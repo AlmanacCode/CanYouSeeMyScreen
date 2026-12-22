@@ -186,8 +186,11 @@ enum SetupSettings {
 
 @MainActor extension SetupSettings {
     static func open(_ permission: SetupPermission) async throws {
-        try await Task.sleep(for: .milliseconds(220))
-        while promptShowing() { try await Task.sleep(for: .milliseconds(180)) }
+        if permission == .shortcut {
+            // Accessibility can post its registration prompt asynchronously.
+            try await Task.sleep(for: .milliseconds(220))
+            while promptShowing() { try await Task.sleep(for: .milliseconds(180)) }
+        }
         try Task.checkCancellation()
         let url = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_"

@@ -55,23 +55,32 @@ extension SetupView {
         }
         button("Next", drawing ? 396.4 : 416.5, height: Layout.reviewButtonHeight, arrow: true)
     }
+    static let handsStopDelay = 2.3
+
     func hands() {
         Canvas.card(Layout.tryCard)
+        let stop = stage == .handsStop && elapsed >= Self.handsStopDelay
         let cue: String
         switch stage {
-        case .handsLocked: cue = "Let go of the keys. You’re still recording."
-        case .handsStop: cue = "Say “My hands are free.” Press function to stop."
+        case .handsLocked: cue = "Great work! You can let go of all three keys."
+        case .handsStop: cue = stop ? "Press function to stop." : "Hands off the keys. Say “My hands are free.”"
         case .handsStopped: cue = "Recording stopped."
         case .handsHeld: cue = "Keep holding both keys and tap space."
         default: cue = "Hold function and control, then tap space."
         }
         let released = stage == .handsStop || stage == .handsStopped
         Canvas.keyboard(
-            y: Layout.deckY, keys: released ? [] : flow.keys, paint: paint,
+            y: Layout.deckY,
+            keys: released ? [] : (stage == .handsLocked || stage == .handsHeld ? [.maskSecondaryFn, .maskControl] : flow.keys),
+            paint: paint,
             space: stage == .handsLocked ? .held : released ? nil : .hot,
-            highlight: released ? (stage == .handsStop ? .maskSecondaryFn : []) : [.maskSecondaryFn, .maskControl])
-        spokenText(stage == .handsStop ? "Recording hands-free" : "Record hands-free", Layout.tryTitle, 400, 310.2)
-        spokenText(cue, Layout.lessonBody, 400, 346.4, Paint.instruction)
+            highlight: released ? (stop ? .maskSecondaryFn : []) : [.maskSecondaryFn, .maskControl])
+        let locked = stage == .handsLocked || stage == .handsStop
+        spokenText(locked ? "Recording hands-free" : "Record hands-free", Layout.tryTitle, 400, 310.2)
+        let fade = stage == .handsStop ? min(elapsed, abs(elapsed - Self.handsStopDelay)) : elapsed
+        Canvas.group(reduced ? 1 : Layout.curve(fade / 0.18)) {
+            spokenText(cue, Layout.lessonBody, 400, 346.4, Paint.instruction)
+        }
         if stage == .handsStopped { button("Next", 414, arrow: true) }
     }
     func practice() {

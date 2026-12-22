@@ -19,7 +19,7 @@ public func stamp(_ seconds: Double, tenths: Bool = false) -> String {
 /// `overview.jpg` and `README.md`: what `see REC` shows, saved in the folder when a recording ends.
 public enum Overview {
     /// Raise this when the pictures or the words change, and every recording gets a new overview.
-    private static let version = 1
+    private static let version = 2
     static let work = OverviewWork()
 
     /// What `see REC` prints. Makes the overview first if there is none, or it no longer matches.
@@ -151,6 +151,9 @@ extension Activity {
     /// Only what is wrong. A healthy recording has no notes.
     fileprivate func notes(_ footage: Footage) async throws -> [String] {
         var notes = [footage.warning].compactMap { $0 }
+        if let issue = take.transcript.issue, !issue.isEmpty {
+            notes.append("NOTE: Transcription: " + String(plainText(issue).prefix(300)))
+        }
         let words = take.transcript.words
         let count = max(words.count, take.transcript.text.split(whereSeparator: \.isWhitespace).count)
         if let audio = footage.audio {
@@ -159,7 +162,7 @@ extension Activity {
                 let active = try await footage.activeAudio()
                 if active >= 4, Double(count) / active < 0.45 {
                     notes.append(String(format: "WARNING: %.1fs of active audio detected, but only ", active)
-                        + "\(plural(count, "word")) transcribed — speech may be missing or non-English "
+                        + "\(plural(count, "word")) transcribed "
                         + "(raw audio: \(footage.movie.path)).")
                 }
             }
@@ -239,7 +242,7 @@ extension Activity {
                 }
             }
             let said = speech.text(from: moment.event - 1.5, to: moment.event + 2)
-            parts.append(said.isEmpty ? "(silent)" : "\"\(said)\"")
+            parts.append(said.isEmpty ? "(no transcript here)" : "\"\(said)\"")
             return row(moment.time, moment.kind.rawValue, parts)
         }
         let others = switches.filter { change in !moments.contains { $0.kind == change.kind && $0.event == change.time } }

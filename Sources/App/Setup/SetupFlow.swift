@@ -32,13 +32,24 @@ enum Stage: String, CaseIterable {
     var practice: Bool { index == Stage.bridge.index && self != .bridge }
     var chat: Bool { [Self.receiving, .manual, .pasted, .done].contains(self) }
     var acceptsPaste: Bool { self == .juniperHeld || (chat && self != .done) }
-    var canForward: Bool { self != .ready && self != .tryHold }
-    var forwardLabel: String { waiting && self != .tryHold || self == .manual ? "Skip" : "Next" }
+    var forwardLabel: String { "Next" }
     var waiting: Bool { [Self.tryHold, .drawAsk, .juniperHold, .handsHold].contains(self) }
 }
 
 struct SetupFlow {
-    var stage: Stage = .welcome
+    var stage: Stage = .welcome {
+        didSet {
+            guard stage != oldValue else { return }
+            furthest = max(furthest, oldValue.index, stage.index)
+            confirming = false
+            sampled = false
+        }
+    }
+    private(set) var furthest = 0
+    var revisiting: Bool { stage.index < furthest }
+    var confirming = false
+    /// A frame arrived. Only the person can confirm they finished the macOS prompt.
+    var sampled = false
     var available = Set<Int>()
     var selected = [Int]()
     var explicit = [Int]()

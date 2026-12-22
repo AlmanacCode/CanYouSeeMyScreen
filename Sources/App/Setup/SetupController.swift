@@ -195,7 +195,7 @@ import Shortcut
         switch stage {
         case _ where (stage.waiting || recording) && !services.keys: recoverShortcut()
         case .handsLocked:
-            if CGEventSource.flagsState(.combinedSessionState).intersection([
+            if clock() - entered >= 1.5, CGEventSource.flagsState(.combinedSessionState).intersection([
                 .maskControl, .maskSecondaryFn,
             ]).isEmpty {
                 move(.handsStop, reason: "event keys released")
@@ -270,7 +270,12 @@ import Shortcut
                 view.needsDisplay = true
             }
         }
+        let previous = view.elapsed
         view.elapsed = now - entered
+        if stage == .handsStop && previous < SetupView.handsStopDelay + 0.2 &&
+            (!view.reduced || previous < SetupView.handsStopDelay && view.elapsed >= SetupView.handsStopDelay) {
+            view.needsDisplay = true
+        }
         if !view.reduced
             && (view.revealingPaste || (view.elapsed < 2 && (stage.practice || stage == .ready || recording)))
         {
@@ -340,7 +345,7 @@ import Shortcut
                 }
                 do {
                     switch stage {
-                    case .voice, .apple: services.choose(wispr: stage == .voice)
+                    case .voice, .apple: await services.choose(wispr: stage == .voice)
                     case .agents:
                         view.failedAgents.removeAll()
                         for index in view.flow.selected {

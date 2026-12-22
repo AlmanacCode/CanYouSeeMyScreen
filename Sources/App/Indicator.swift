@@ -48,7 +48,7 @@ extension NSScreen {
     var menuWindow: NSWindow? { nil }
     /// The message and the idle camera both lead to the same menu. A
     /// pending dismissal only resets the message, never the opened menu.
-    private var acceptsMenu: Bool { mode == .idle || mode == .copied || mode == .unavailable }
+    var acceptsMenu: Bool { mode == .recording || mode == .idle || mode == .copied || mode == .unavailable }
     func repaint() { surfaces.forEach { $0.apply(Paint()) } }
 
     func mount() {
@@ -180,7 +180,7 @@ extension NSScreen {
         surfaces.forEach { arrangeTouch($0) }
     }
 
-    /// The idle notch and completed messages open the panel. The whole pill stops a hands-free recording. Otherwise clicks go through.
+    /// While holding the keys, the menu leaves the capture running. The whole pill stops a hands-free recording. Otherwise clicks go through.
     private func arrangeTouch(_ surface: Surface) {
         if surface === current && mode == .locked {
             surface.touch.cover(surface.place(surface.pill.stopRegion), "Stop recording")
@@ -200,7 +200,7 @@ extension NSScreen {
     /// Grows the notch into the panel under the pointer. `closed` runs once, however the panel goes away.
     func openMenu(_ menu: any NotchMenu, closed: @escaping () -> Void) {
         dropMenu()
-        mode = .idle
+        if mode != .recording { mode = .idle }
         self.menu = menu
         onMenuClosed = closed
         face = .menu
@@ -212,8 +212,8 @@ extension NSScreen {
     func closeMenu() {
         guard menu != nil else { return }
         dropMenu()
-        face = .idle
-        current.pill.change(.idle)
+        face = mode == .recording ? .listening : .idle
+        current.pill.change(face)
         arrangeSurfaces()
         animate()
     }

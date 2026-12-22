@@ -116,7 +116,10 @@ enum Action: Hashable {
             return
         }
         if let permission = stage.permission, allowed.contains(permission) {
-            prompt(permission.confirmation, ["You’re ready for the next step."], "Next", Layout.actionWidth)
+            let label = showForward ? "Next" : (permission == .direct ? "Continue" : nil)
+            prompt(
+                permission.confirmation, ["You’re ready for the next step."],
+                label, Layout.actionWidth)
             return
         }
         switch stage {
@@ -136,9 +139,15 @@ enum Action: Hashable {
                 "Screen & System Audio Recording",
                 ["Turn on Can You See My Screen in System Settings."])
         case .direct:
-            prompt(
-                "Let it record directly", ["macOS may ask one more time. Choose Allow."],
-                "Continue", Layout.actionWidth)
+            if flow.sampled {
+                prompt(
+                    "Screen capture works", ["Finish any macOS prompt, then continue."],
+                    "Continue", Layout.actionWidth)
+            } else {
+                prompt(
+                    "Test screen capture", ["If macOS asks, choose Allow. Nothing is saved."],
+                    "Test capture", Layout.actionWidth)
+            }
         case .reopen:
             prompt(
                 "Reopen the app",
@@ -151,7 +160,10 @@ enum Action: Hashable {
             prompt("Allow the keyboard shortcut", ["This lets the shortcut work in any app."])
         case .voice, .apple:
             spokenText("Choose transcription", .title, 400, 116.5)
-            spokenText("Choose how to turn your voice into text.", .body, 400, 157.3)
+            let subtitle = stage == .voice
+                ? "Allow Speech Recognition for an offline backup if Wispr stops."
+                : "Allow Speech Recognition to transcribe on this Mac."
+            spokenText(subtitle, .body, 400, 157.3)
             Canvas.row(
                 Layout.wispr, icon: "voice0", name: "Wispr Flow",
                 detail: hasChoice ? ["Uses your Wispr account."] : ["Not installed"],
@@ -219,7 +231,7 @@ enum Action: Hashable {
         }
     }
     func prompt(
-        _ title: String, _ lines: [String], _ label: String = "Open System Settings",
+        _ title: String, _ lines: [String], _ label: String? = "Open System Settings",
         _ width: CGFloat = Layout.permissionWidth
     ) {
         if let permission = stage.permission {
@@ -236,6 +248,6 @@ enum Action: Hashable {
         for (i, line) in lines.enumerated() {
             spokenText(line, .body, 400, 242.1 - offset + 24.5 * CGFloat(i))
         }
-        button(label, 277.8 + offset, width: width, arrow: stage == .bridge)
+        if let label { button(label, 277.8 + offset, width: width) }
     }
 }

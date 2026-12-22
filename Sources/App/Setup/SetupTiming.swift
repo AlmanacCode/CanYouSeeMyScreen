@@ -8,11 +8,13 @@ enum HandoffTiming {
     /// One set of words leaving or arriving.
     static let fade = 0.13
     /// The shape between the window and the card.
-    static let travel = 0.42
+    static let travel = 0.58
     /// How close, in points, the shape must be before the next words arrive.
     static let near = 6.0
     /// From the moment we see the switch go on until the card starts to grow back.
     static let settle = 0.7
+    /// Time to read the confirmation once the full window is back.
+    static let confirmation = 1.5
     /// How long Settings must be gone before the card grows back without a grant.
     static let gone = 0.3
     /// After a launch, when to check that Settings has not taken the front back.

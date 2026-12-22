@@ -20,7 +20,7 @@ struct LoginNeedsApproval: Error {}
     func screenAfterReopening() async -> Bool?
     var keys: Bool { get }
     func request(_ stage: Stage) async throws
-    func choose(wispr: Bool)
+    func choose(wispr: Bool) async
     func agents() async -> Set<Int>
     func connect(_ index: Int) async throws
     func login() async throws
@@ -60,7 +60,8 @@ struct LoginNeedsApproval: Error {}
             if microphone == .authorized { return }
         case .screen:
             if screen { return }
-            if await Task.detached(operation: { CGRequestScreenCaptureAccess() }).value { return }
+            // Open the pane directly. On a fresh install the guide's draggable
+            // app icon lets the person add a missing row without a second prompt.
         case .keys:
             if keys { return }
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -72,7 +73,14 @@ struct LoginNeedsApproval: Error {}
         }
         try await SetupSettings.open(permission)
     }
-    func choose(wispr: Bool) { Dictation.Choice.selected = wispr ? .wispr : .apple }
+    func choose(wispr: Bool) async {
+        Dictation.Choice.selected = wispr ? .wispr : .apple
+        if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            await withCheckedContinuation { done in
+                SFSpeechRecognizer.requestAuthorization { @Sendable _ in done.resume() }
+            }
+        }
+    }
     let connections = AgentConnections()
     func agents() async -> Set<Int> {
         await connections.state().installed
@@ -104,13 +112,6 @@ struct LoginNeedsApproval: Error {}
         _ accepts: @escaping (ShortcutEvent) -> Bool,
         pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void
     ) async throws {
-        if Dictation.Choice.selected == .apple
-            && SFSpeechRecognizer.authorizationStatus() == .notDetermined
-        {
-            await withCheckedContinuation { done in
-                SFSpeechRecognizer.requestAuthorization { @Sendable _ in done.resume() }
-            }
-        }
         try await coordinator.prepare()
         let monitor = ShortcutMonitor { [weak coordinator] e, t in
             DispatchQueue.main.async {

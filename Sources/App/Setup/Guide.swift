@@ -124,7 +124,7 @@ import Coast
             ring.orderOut(nil)
         }
     }
-    /// A place that never covers Settings: below, above, right, left, then another display.
+    /// A place that never covers Settings: right, left, below, above, then another display.
     /// `areas` starts with the display Settings is on. Nil when nothing is free.
     static func place(_ frame: CGRect, _ areas: [CGRect], _ target: CGRect?) -> CGRect? {
         let gap = 10.0
@@ -139,10 +139,10 @@ import Coast
             let y = clamp(
                 (target?.midY ?? frame.midY) - size.height / 2, area.minY, area.maxY - size.height)
             let spots = [
-                CGPoint(x: x, y: frame.minY - size.height - gap),
-                CGPoint(x: x, y: frame.maxY + gap),
                 CGPoint(x: frame.maxX + gap, y: y),
                 CGPoint(x: frame.minX - size.width - gap, y: y),
+                CGPoint(x: x, y: frame.minY - size.height - gap),
+                CGPoint(x: x, y: frame.maxY + gap),
             ]
             for spot in spots {
                 let card = CGRect(origin: CGPoint(x: round(spot.x), y: round(spot.y)), size: size)

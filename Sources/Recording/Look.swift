@@ -157,7 +157,7 @@ public struct Look: Sendable {
             let from = group.panels[0].time, to = group.panels[group.panels.count - 1].time
             let said = speech.text(from: from - 1.5, to: to + 1.5)
             let when = from == to ? "around \(stamp(from, tenths: true))" : "\(stamp(from)) to \(stamp(to))"
-            result.append("Speech \(when): " + (said.isEmpty ? "(silent)" : "\"\(said)\""))
+            result.append("Speech \(when): " + (said.isEmpty ? "(no transcript here)" : "\"\(said)\""))
         }
         return result.joined(separator: "\n") + "\n"
     }

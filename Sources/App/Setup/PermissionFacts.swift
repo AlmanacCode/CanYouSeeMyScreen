@@ -21,7 +21,7 @@ enum SetupPermission: String, CaseIterable {
         switch self {
         case .microphone: "Microphone on"
         case .screen: "Screen recording allowed"
-        case .direct: "Direct recording allowed"
+        case .direct: "Screen capture checked"
         case .shortcut: "Shortcut enabled"
         }
     }

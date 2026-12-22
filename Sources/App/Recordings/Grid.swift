@@ -138,7 +138,7 @@ extension Desk {
             }
             if clip.url != shown?.url {
                 let inset = 0.035 * picked
-                photo(clip, picture.insetBy(dx: picture.width * inset, dy: picture.height * inset), corner: 8)
+                photo(clip, picture.insetBy(dx: picture.width * inset, dy: picture.height * inset), corner: 8, large: false)
             }
             let style = TypeStyle(11.5, 620, -0.11)
             let width = ceil(Canvas.width(clip.length, style)) + 12
