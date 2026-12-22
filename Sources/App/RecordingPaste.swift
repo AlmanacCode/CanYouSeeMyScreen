@@ -35,6 +35,18 @@ import os
     private let board: NSPasteboard
     private let release: Int
     private let previous: String?
+    private let previousImage: Data?
+
+    // Wispr can put a screenshot back after its paste. Compare the encoded
+    // bytes, never just the type or the fact that both items lack text.
+    private static func screenshot(_ board: NSPasteboard) -> Data? {
+        guard board.pasteboardItems?.count == 1, let types = board.types,
+              types.contains(.png), types.allSatisfy({
+                  [.png, .tiff].contains($0) || ["Apple PNG pasteboard type", "NeXT TIFF v4.0 pasteboard type"].contains($0.rawValue)
+              }) else { return nil }
+        return board.data(forType: .png)
+    }
+
     private let target: (any PasteTarget)?
     private let commit: (NSPasteboardItem) -> Bool
     private static var restoreWatch: Task<Void, Never>?
@@ -43,6 +55,7 @@ import os
         self.board = board
         release = board.changeCount
         previous = board.string(forType: .string)
+        previousImage = previous == nil ? Self.screenshot(board) : nil
         self.target = target
         self.commit = commit ?? { board.writeObjects([$0]) }
     }
@@ -64,8 +77,9 @@ import os
     // with a lowercase initial even when history starts with a capital.
     static func matchesDictation(_ clipboard: String?, history: String) -> Bool {
         guard let clipboard, let initial = history.first else { return false }
-        var candidate = clipboard.last == " " ? clipboard.dropLast() : clipboard[...]
-        if candidate.first == " " { candidate = candidate.dropFirst() }
+        func padding(_ c: Character?) -> Bool { c == " " || c == "\u{00a0}" }
+        var candidate = padding(clipboard.last) ? clipboard.dropLast() : clipboard[...]
+        if padding(candidate.first) { candidate = candidate.dropFirst() }
         guard let first = candidate.first else { return false }
         return first.lowercased() == initial.lowercased() && candidate.dropFirst() == history.dropFirst()
     }
@@ -75,6 +89,12 @@ import os
         guard value != message else { return false }
         guard let value else { return empty && previous == nil }
         return value == previous || matchesDictation(value, history: text)
+    }
+
+    func matchesPrevious(_ value: String?) -> Bool {
+        if let value { return value == previous }
+        guard let previousImage else { return false }
+        return Self.screenshot(board) == previousImage
     }
 
     func publish(_ paste: String) throws {
@@ -105,7 +125,7 @@ import os
         }
         let helperWrite = intercepted && Self.matchesDictation(current, history: text)
         if observed != release, !helperWrite {
-            guard intercepted, let current, current == previous else {
+            guard intercepted, matchesPrevious(current) else {
                 log.write("paste", "preserved new clipboard intercepted=\(intercepted) hasText=\(current != nil)")
                 throw TakeFailure.changed
             }
@@ -116,7 +136,9 @@ import os
         let uncertain = flow?.mayInsertWords == true
         log.write("paste", "target=\(target != nil) intercepted=\(intercepted) uncertain=\(uncertain)")
         if intercepted && flow?.superseded != true && !withheld() {
-            watch(version: version, text: text, message: message, log: log)
+            Self.restoreWatch = Task {
+                await watch(version: version, text: text, message: message, log: log)
+            }
         }
         func skip(_ reason: String) throws -> Bool {
             try verifyCopy(message)
@@ -136,38 +158,37 @@ import os
         return pasted
     }
 
-    private func watch(version: Int, text: String, message: String, log: TakeLog) {
-        var count = version
-        Self.restoreWatch = Task {
-            let deadline = ContinuousClock.now + .seconds(2)
-            while .now < deadline {
-                do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
-                guard board.changeCount != count else { continue }
-                let revision = board.changeCount
-                let value = board.string(forType: .string)
-                let empty = board.types?.isEmpty == true
-                // A clear, new type declaration and data write are separate
-                // operations. Never act on a torn or not-yet-readable value.
-                guard board.changeCount == revision else { continue }
-                if value == nil, !empty, board.types?.contains(.string) == true { continue }
-                count = revision
-                if value == message || (empty && previous != nil) { continue }
-                guard Self.shouldRestore(value, empty: empty,
-                                         previous: previous, text: text, message: message) else {
-                    log.write("paste", "preserved newer copy")
-                    return
-                }
-                guard board.changeCount == count else { continue }
-                do {
-                    try write(message, replacing: revision, old: value)
-                    count = board.changeCount
-                    log.write("paste", "clipboard restored")
-                } catch {
-                    log.write("paste", "clipboard restore failed")
-                    return
-                }
+    func watch(version: Int, text: String, message: String, log: TakeLog) async {
+        var owned = version
+        let deadline = ContinuousClock.now + .seconds(2)
+        while .now < deadline {
+            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+            let revision = board.changeCount
+            guard revision != owned else { continue }
+            // changeCount tracks ownership. A clear and the following write
+            // can share one revision. Only cache revisions we wrote ourselves.
+            let value = board.string(forType: .string)
+            guard let types = board.types, board.changeCount == revision else { continue }
+            if value == message { continue }
+            if value == nil && types.contains(.string) { continue }
+            if types.isEmpty && (previous != nil || previousImage != nil) { continue }
+            let restored = matchesPrevious(value) || Self.shouldRestore(
+                value, empty: types.isEmpty, previous: previous, text: text, message: message)
+            guard board.changeCount == revision else { continue }
+            guard restored else {
+                log.write("paste", "preserved newer copy hasText=\(value != nil) priorImage=\(previousImage != nil)")
+                return
+            }
+            do {
+                try write(message, replacing: revision, old: value)
+                owned = board.changeCount
+                log.write("paste", "clipboard restored")
+            } catch {
+                log.write("paste", "clipboard restore failed")
+                return
             }
         }
+        log.write("paste", "watch finished messagePresent=\(board.string(forType: .string) == message)")
     }
 
     private func write(_ paste: String, replacing revision: Int, old: String?) throws {

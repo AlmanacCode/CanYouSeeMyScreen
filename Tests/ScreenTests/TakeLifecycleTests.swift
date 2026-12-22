@@ -407,3 +407,49 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(editor.insertions == [RecordingPaste.message(text: "Words", folder: folder)])
     #expect(board.string(forType: .string) == "new copy")
 }
+
+@Test @MainActor func wisprRestoresScreenshotAfterDictation() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    func image(_ bytes: [UInt8]) {
+        board.clearContents()
+        #expect(board.setData(Data(bytes), forType: .png))
+    }
+    image([1, 2])
+    let delivery = RecordingPaste(board)
+    board.clearContents()
+    #expect(board.setString("Hello?\u{a0}", forType: .string))
+    #expect(RecordingPaste.matchesDictation(board.string(forType: .string), history: "Hello?"))
+    #expect(!RecordingPaste.matchesDictation("Hello?\u{a0} ", history: "Hello?"))
+    image([1, 2])
+    #expect(delivery.matchesPrevious(nil))
+    image([1, 3])
+    #expect(!delivery.matchesPrevious(nil))
+    board.clearContents()
+    #expect(board.setData(Data([1, 2]), forType: .pdf))
+    #expect(!delivery.matchesPrevious(nil))
+}
+
+@Test @MainActor func clipboardClearAndFillShareOneRevision() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    board.setString("before", forType: .string)
+    let delivery = RecordingPaste(board)
+    try delivery.publish("message")
+    let version = board.changeCount
+    let watcher = Task {
+        await delivery.watch(version: version, text: "dictation", message: "message", log: TakeLog())
+    }
+    defer { watcher.cancel() }
+    let cleared = board.clearContents()
+    try await Task.sleep(for: .milliseconds(180))
+    #expect(board.setString("before", forType: .string))
+    #expect(board.changeCount == cleared)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(board.string(forType: .string) == "message")
+    board.clearContents()
+    board.setString("new user copy", forType: .string)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(board.string(forType: .string) == "new user copy")
+}

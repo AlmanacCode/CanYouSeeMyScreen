@@ -105,11 +105,11 @@ extension NSScreen {
         old?.pill.hovered = false
         current = next
         if let old {
-            old.edge.isHidden = true
+            old.showEdge(false)
             old.clearInk()
             if face != .idle { old.pill.change(.idle, immediate: true) }
         }
-        next.edge.isHidden = mode != .recording && mode != .locked
+        next.showEdge(mode == .recording || mode == .locked)
         if face != .idle { next.pill.change(face, immediate: true) }
         arrangeSurfaces()
         animate()
@@ -147,7 +147,7 @@ extension NSScreen {
             current.pill.tick(now + 1 / Double(max(1, current.screen.maximumFramesPerSecond)))
             current.pill.displayIfNeeded()
         }
-        current.edge.isHidden = next != .recording && next != .locked
+        current.showEdge(next == .recording || next == .locked)
         arrangeSurfaces()
         onMode?(next)
         if next != .recording { current.trail.lift() }

@@ -9,11 +9,34 @@ import Coast
     public let hud: Overlay
     /// Takes the clicks. The pill itself never does, so its empty corners cannot get in the way.
     public let touch: Touch
-    public let edge = CALayer(), ring = CALayer()
+    public let ring = CALayer()
+    private let edge = CALayer()
+    private let light = CAGradientLayer()
+
+    public func showEdge(_ visible: Bool) {
+        edge.isHidden = !visible
+        guard visible && !reduced else {
+            light.removeAnimation(forKey: "drift")
+            return
+        }
+        guard light.animation(forKey: "drift") == nil else { return }
+        // Move the highlights without pulsing the frame or redrawing the ink.
+        let drift = CABasicAnimation(keyPath: "locations")
+        drift.fromValue = light.locations
+        drift.toValue = [0, 0.31, 0.56, 0.85, 1]
+        drift.duration = 6
+        drift.autoreverses = true
+        drift.repeatCount = .infinity
+        drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        light.add(drift, forKey: "drift")
+    }
+
     public func apply(_ paint: Paint) {
         trail.color = paint.drawing
         if trail.hasInk { trail.draw(CACurrentMediaTime()) }
-        edge.borderColor = paint.edge.cgColor
+        let base = paint.edge.cgColor, highlight = paint.edgeLight.cgColor
+        light.colors = [base, highlight, base, highlight, base]
+        edge.shadowColor = base
         ring.borderColor = paint.ring.cgColor
         ring.backgroundColor = paint.ringFill.cgColor
     }
@@ -31,11 +54,29 @@ import Coast
         ink.contentView!.wantsLayer = true
         hud = Overlay(screen.frame, above: 0)
         hud.contentView!.wantsLayer = true
-        edge.frame = hud.contentView!.bounds
-        edge.frame.size.height += 16
-        edge.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        edge.cornerRadius = 12
-        edge.borderWidth = Coast.unit * 0.2
+        // Keep the frame visible in a scaled-down demo. Leave the menu
+        // bar readable by showing only the outer few points along the top.
+        let bounds = hud.contentView!.bounds
+        let width = min(16, max(7, (min(bounds.width, bounds.height) / 100).rounded()))
+        edge.frame = bounds
+        edge.frame.size.height += width - 4
+        let radius = width / 2 + 8
+        let path = CGPath(roundedRect: edge.bounds.insetBy(dx: width / 2, dy: width / 2),
+                          cornerWidth: radius, cornerHeight: radius, transform: nil)
+            .copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        let rim = CAShapeLayer()
+        rim.frame = edge.bounds
+        rim.path = path
+        light.frame = edge.bounds
+        light.mask = rim
+        light.startPoint = CGPoint(x: 0, y: 0)
+        light.endPoint = CGPoint(x: 1, y: 1)
+        light.locations = [0, 0.16, 0.44, 0.69, 1]
+        edge.addSublayer(light)
+        edge.shadowPath = path
+        edge.shadowOffset = .zero
+        edge.shadowRadius = width * 1.3
+        edge.shadowOpacity = 0.55
         ring.bounds = CGRect(x: 0, y: 0, width: Coast.ringDiameter, height: Coast.ringDiameter)
         ring.borderWidth = Coast.unit * 0.17
         ring.cornerRadius = Coast.ringDiameter / 2

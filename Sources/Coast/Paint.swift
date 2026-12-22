@@ -61,7 +61,12 @@ public struct Paint {
     drawing = Self.choices[Self.choices.indices.contains(choice) ? choice : 0].1
   }
   public var recordingGlow: NSColor { drawing.withAlphaComponent(0.28) }
-  public var edge: NSColor { drawing }  // 193
+  public var edge: NSColor {
+    drawing == Self.choices[0].1 ? Self.rgb(0x478fff) : drawing
+  }
+  public var edgeLight: NSColor {
+    drawing == Self.choices[0].1 ? Self.rgb(0x83dcff) : drawing.blended(withFraction: 0.22, of: .white) ?? drawing
+  }
   public var ring: NSColor { drawing }  // 199
   public var ringFill: NSColor { drawing.withAlphaComponent(0.17) }  // 199
   public var thumbnailFill: NSColor { drawing.withAlphaComponent(0.18) }  // 1261
