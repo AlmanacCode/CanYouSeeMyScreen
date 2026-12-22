@@ -173,12 +173,15 @@ jobs:
           fi
 
       - name: Update Homebrew cask (AlmanacCode/homebrew-tap)
-        if: secrets.HOMEBREW_TAP_TOKEN != ''
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           SHA256: ${{ steps.pkg.outputs.sha256 }}
         run: |
           set -euo pipefail
+          if [[ -z "${TAP_TOKEN:-}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN not configured — skipping automatic Homebrew tap update."
+            exit 0
+          fi
           TAP_DIR="$RUNNER_TEMP/homebrew-tap"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/AlmanacCode/homebrew-tap.git" "$TAP_DIR"
           sed -e "s/{{VERSION}}/${VERSION}/g" -e "s/{{SHA256}}/${SHA256}/g" \
