@@ -14,6 +14,7 @@ public struct Paint {
   public static let foreground = rgb(0xffffff)
   public static let panelShadow = hardware.withAlphaComponent(0.35)
   public static let copiedDot = foreground
+  public static let success = rgb(0x99f0c4)
   public static let stop = foreground.withAlphaComponent(0.72)
   public static let detail = foreground.withAlphaComponent(0.62)
   public static let metadata = foreground.withAlphaComponent(0.6)

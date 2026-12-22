@@ -8,9 +8,17 @@ extension AppWindows {
     // Exercise the actual windows without installing a global shortcut or asking for capture.
     func checkWindows(_ movie: URL) async throws {
         fixture = true
+        let prior = coordinator.clipboard
+        let board = NSPasteboard.withUniqueName()
+        coordinator.clipboard = board
+        defer {
+            coordinator.clipboard = prior
+            board.releaseGlobally()
+        }
+        coordinator.indicator.mount()
         defer {
             window.close()
-            tray.panel.orderOut(nil)
+            tray.close()
         }
         func key(_ code: UInt16, in canvas: ActionCanvas) throws {
             guard
@@ -52,27 +60,57 @@ extension AppWindows {
         clips = try await archive.list().clips
         guard let clip = clips.first else { throw CocoaError(.fileReadUnknown) }
         view.reload()
-        for _ in 0..<4 {
+        for iteration in 0..<4 {
             let t = CACurrentMediaTime()
             tray.toggle()
             tray.panel.displayIfNeeded()
             CATransaction.flush()
             print("tray submit ms", (CACurrentMediaTime() - t) * 1000)
             try await Task.sleep(for: .milliseconds(350))
-            guard tray.panel.isVisible, tray.content.progress == 1 else { throw CocoaError(.featureUnsupported) }
+            guard tray.isOpen, tray.panel.isVisible else { throw CocoaError(.featureUnsupported) }
             try traverse(tray.content)
+            guard let button = tray.content.targets.first(where: { $0.label.hasPrefix("Copy recording:") }) else {
+                throw CocoaError(.featureUnsupported)
+            }
+            if iteration == 0 {
+                func buttonImage() throws -> Data {
+                    let image = Canvas.snapshot(tray.content.bounds, scale: 1) {
+                        tray.paint(bottom: tray.content.bounds.height)
+                    }
+                    guard let crop = image.cropping(to: button.frame),
+                        let bytes = NSBitmapImageRep(cgImage: crop).representation(using: .png, properties: [:])
+                    else { throw CocoaError(.featureUnsupported) }
+                    return bytes
+                }
+                let before = try buttonImage()
+                let point = tray.content.convert(CGPoint(x: button.frame.midX, y: button.frame.midY), to: nil)
+                guard let click = NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                    windowNumber: tray.panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+                else { throw CocoaError(.featureUnsupported) }
+                tray.content.mouseDown(with: click)
+                try await Task.sleep(for: .milliseconds(350))
+                let changed = try buttonImage() != before
+                let announced = tray.content.targets.contains(where: { $0.label.hasPrefix("Copied:") })
+                let copied = board.string(forType: .string) == Library.paste(clip.text, folder: clip.url)
+                guard tray.isOpen, changed, announced, copied else {
+                    print("Copy check failed: tray", tray.isOpen, "image", changed, "label", announced, "clipboard", copied)
+                    throw CocoaError(.featureUnsupported)
+                }
+                print("Tray click copied the complete message and confirmed it after the animation")
+            }
             tray.close()
             try await Task.sleep(for: .milliseconds(350))
-            guard !tray.panel.isVisible, tray.link == nil else { throw CocoaError(.featureUnsupported) }
+            guard !tray.isOpen, !tray.panel.isVisible else { throw CocoaError(.featureUnsupported) }
         }
         tray.repair(.screen)
         try await Task.sleep(for: .milliseconds(320))
         try traverse(tray.content)
-        tray.hide()
+        tray.close()
         installed = Set(Layout.agents.indices)
         let readBack = prefs.defaults.bool(forKey: "written")
         if readBack {
-            guard prefs.days == 7, prefs.fps == 60, prefs.height == 720, prefs.dock,
+            guard prefs.hours == 168, prefs.fps == 60, prefs.height == 1080, prefs.dock,
                 prefs.microphone == "fixture", prefs.labels == ["control", "option"]
             else { throw CocoaError(.fileReadCorruptFile) }
             print("fresh launch read shortcut, retention, Dock, microphone, resolution and frame rate")
@@ -85,72 +123,87 @@ extension AppWindows {
             print("opened", page)
             try traverse(view)
             if readBack { continue }
-            func click(_ x: Double, _ y: Double) throws {
-                guard let button = view.targets.lastIndex(where: { $0.0.contains(CGPoint(x: x, y: y)) }) else {
+            func press(_ label: String, _ code: UInt16 = 36) throws {
+                guard let button = view.targets.lastIndex(where: { $0.label.hasPrefix(label) }) else {
                     throw CocoaError(.featureUnsupported)
                 }
                 view.focus(button)
-                try key(x == 792 ? 49 : 36, in: view)
+                try key(code, in: view)
                 view.needsDisplay = true
                 window.displayIfNeeded()
             }
             switch page {
             case .general:
-                try click(792, 432)
+                try press("Show in Dock", 49)
                 guard NSApp.activationPolicy() == .regular else { throw CocoaError(.featureUnsupported) }
                 NSApp.setActivationPolicy(.accessory)
                 prefs.shortcut = Shortcut(flags: [.maskControl, .maskAlternate])!
             case .recording:
                 prefs.microphone = "fixture"
-                try click(715, 370)
-                try click(784, 430)
+                try press("1080p")
+                try press("60 fps")
                 await captureTask?.value
-                guard coordinator.recorder.settings.height == 720, coordinator.recorder.settings.fps == 60,
+                guard coordinator.recorder.settings.height == 1080, coordinator.recorder.settings.fps == 60,
                     coordinator.recorder.settings.microphone == nil
                 else { throw CocoaError(.featureUnsupported) }
-            case .storage: try click(697, 265)
+            case .storage:
+                try press("7 days")
+                guard prefs.hours == 168 else { throw CocoaError(.featureUnsupported) }
             case .library:
-                try click(618, 24)
+                try press("Largest")
                 guard view.largest else { throw CocoaError(.featureUnsupported) }
             default: break
             }
         }
-        // Exercise both directions across the scroll boundary with unique, in-memory tiles.
+        // Use genuine folders and a hard link to the scratch movie. Mock tiles hid blank grids.
         let original = clips
         view.largest = false
-        clips = (0..<15).map { i in
-            Clip(url: root.appending(path: "tile-\(i)"), date: clip.date, duration: 12, text: "Tile", bytes: i)
+        for i in 1..<15 {
+            let next = try Writer(root: root)
+            try FileManager.default.linkItem(at: clip.movie, to: next.movie)
+            _ = try next.publish(.init(
+                manifest: .init(date: clip.date.addingTimeInterval(-Double(i)), duration: 12, width: 1920, height: 1080),
+                transcript: .init(text: "Tile", words: []),
+                events: .init(pointer: [], clicks: [], strokes: [])))
         }
+        clips = try await archive.list().clips
+        guard clips.count == 15 else { throw CocoaError(.fileReadUnknown) }
         view.reload()
         view.displayIfNeeded()
         guard let first = view.targets.firstIndex(where: { $0.clip != nil }) else {
             throw CocoaError(.featureUnsupported)
         }
-        view.focus(first)
-        for item in clips.dropFirst() {
-            try key(48, in: view)
-            guard let i = view.focused, view.targets[i].clip == item.url else {
-                throw CocoaError(.featureUnsupported)
+        let deadline = ContinuousClock.now + .seconds(12)
+        for tile in view.arranged {
+            view.reveal(tile)
+            while view.pictures.object(forKey: tile.clip.pictureKey as NSString) == nil {
+                guard ContinuousClock.now < deadline, !view.failed.contains(tile.clip.pictureKey)
+                else { throw CocoaError(.fileReadCorruptFile) }
+                try await Task.sleep(for: .milliseconds(25))
             }
         }
-        for item in clips.dropLast().reversed() {
-            view.advance(backward: true)
-            guard let i = view.focused, view.targets[i].clip == item.url else {
-                throw CocoaError(.featureUnsupported)
+        print("Loaded 15 grid thumbnails")
+        view.reveal(view.arranged[0])
+        view.focus(first)
+        // A tile can have more than one control, so walk until every tile has had its turn.
+        for backward in [false, true] {
+            var left = Set(clips.map(\.url))
+            for _ in 0..<60 where !left.isEmpty {
+                if let i = view.focused, let url = view.targets[i].clip { left.remove(url) }
+                view.advance(backward: backward)
             }
+            guard left.isEmpty else { throw CocoaError(.featureUnsupported) }
+            if !backward, let last = view.targets.lastIndex(where: { $0.clip == clips.last?.url }) { view.focus(last) }
         }
         print("Traversed 15 tiles in both directions")
         clips = original
         view.choosing(true)
         try traverse(view)
-        view.ask([clip])
-        try traverse(view)
-        view.dismiss()
         view.choosing(false)
         view.play(clip)
         await view.playback?.value
         guard view.player?.superview === view, view.notice.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleep(for: .milliseconds(450))
         try traverse(view)
         guard view.player?.accessibilityChildren()?.count == 2 else { throw CocoaError(.featureUnsupported) }
         view.dismiss()

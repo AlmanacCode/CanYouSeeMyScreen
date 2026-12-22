@@ -3,10 +3,27 @@ import Coast
 import Motion
 import Synchronization
 
+/// The trip to System Settings and back, in seconds unless noted.
+enum HandoffTiming {
+    /// One set of words leaving or arriving.
+    static let fade = 0.13
+    /// The shape between the window and the card.
+    static let travel = 0.42
+    /// How close, in points, the shape must be before the next words arrive.
+    static let near = 6.0
+    /// From the moment we see the switch go on until the card starts to grow back.
+    static let settle = 0.7
+    /// How long Settings must be gone before the card grows back without a grant.
+    static let gone = 0.3
+    /// After a launch, when to check that Settings has not taken the front back.
+    static let arrive = 0.6
+}
+
 /// A real window with deterministic lesson inputs. No event tap or capture session.
 @MainActor final class SetupTiming: NSObject {
     let view: SetupView
     let flight: Flight
+    let flightLevel: NSWindow.Level
     let services: any SetupServices
     var link: CADisplayLink?
     var start = 0.0
@@ -27,6 +44,7 @@ import Synchronization
         services = setup.services
         self.view = setup.view
         self.flight = setup.flight
+        flightLevel = setup.flightLevel
         super.init()
         if CommandLine.arguments.contains("--exercise-setup") {
             Task { await exercise(setup) }
@@ -121,6 +139,7 @@ import Synchronization
         let period = link!.duration
         link?.invalidate()
         flight.presented = collect("flight")
+        flight.window.level = flightLevel
         flight.fly(view.snapshot(), menu: services.menuWindow) { [self] in
             Task {
                 try? await Task.sleep(for: .seconds(0.2))

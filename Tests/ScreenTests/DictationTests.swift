@@ -101,7 +101,7 @@ private struct Fixture: TranscriptionEngine {
 }
 
 @Test @MainActor func fallbackReasonsAreVisibleAndSaved() async {
-    for failure in [FlowFailure.stopped, .signedOut, .busy, .timeout, .historyUnavailable] {
+    for failure in [FlowFailure.stopped, .signedOut, .empty, .timeout, .historyUnavailable] {
         let result = await Dictation.record(AsyncStream { $0.finish() },
             primary: Fixture(id: "wispr-flow", unavailable: failure), local: Fixture(id: "apple-local"))
         let transcript = result.resolved(audioEndedAt: nil)
@@ -165,4 +165,18 @@ private struct Fixture: TranscriptionEngine {
     let words = Dictation.align(tokens.joined(separator: " "), to: source, duration: 66)
     #expect(words.filter { $0.interpolated == true }.count == 35)
     #expect(words.filter { $0.interpolated == false }.map(\.start) == source.map(\.start))
+}
+
+@Test @MainActor func emptyWisprUsesTheEntireRecordingAndReportsRecoveredSpeech() async {
+    let stream = AsyncStream<AudioChunk> { feed in
+        for index in 0..<3 { feed.yield(.init(samples: [0.4], startTime: Double(index))) }
+        feed.finish()
+    }
+    let result = await Dictation.record(stream, primary: Fixture(id: "wispr-flow", empty: true),
+                                        local: Fixture(id: "apple-local")).resolved(audioEndedAt: nil)
+    #expect(result.text == "3 chunks")
+    #expect(result.issue == FlowFailure.empty.guidance(usedApple: true))
+    let silent = await Dictation.record(AsyncStream { $0.finish() },
+        primary: Fixture(id: "wispr-flow", empty: true), local: Fixture(id: "apple-local", empty: true))
+    #expect(silent.resolved(audioEndedAt: nil).issue == nil)
 }

@@ -9,6 +9,8 @@ cysms REC 12.5 pointer             close-up around the pointer
 cysms REC 12.5 400,300,600,200     crop X,Y,W,H in video pixels
 cysms REC 10..14                   a few frames across a span
 cysms REC "retry"                  times the phrase was spoken
+cysms REC "retry" --context        nearby speech, drawing and frames
+cysms REC 12.5 --context           same, around a specific time
 
 REC is a folder path, . or latest. Times also accept 1:23 and '#3' for moment 3.
 --plain removes the caption and pointer. --video saves a span as an MP4.
@@ -40,6 +42,8 @@ func run(_ args: [String]) async throws {
     }
     let video = flag("--video")
     let plain = flag("--plain")
+    let context = flag("--context")
+    if context && (options.count != 1 || video) { throw Failure.usage }
     guard options.count <= 2, !options.contains(where: { $0.hasPrefix("--") }) else { throw Failure.usage }
     let local = URL(filePath: (path as NSString).expandingTildeInPath).standardizedFileURL
     let folder: URL
@@ -71,9 +75,9 @@ func run(_ args: [String]) async throws {
             let parts = raw.components(separatedBy: ":")
             guard parts.count == 2, let m = Int(parts[0]), m >= 0, let s = Double(parts[1]), s >= 0, s < 60
             else { throw MediaError.target }
-            return Double(m) * 60 + s
+            return media.resolveTime(Double(m) * 60 + s)
         }
-        return Double(raw)
+        return Double(raw).map(media.resolveTime)
     }
     var box: CGRect?
     let focus = options.count == 2 && options[1] == "pointer"
@@ -86,7 +90,24 @@ func run(_ args: [String]) async throws {
         box = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
     }
     let times: [Double]
-    if when.contains("..") {
+    if context {
+        guard !when.contains("..") else { throw Failure.usage }
+        let anchor: Double
+        if let t = try time(when) {
+            anchor = t
+        } else {
+            let hits = media.matches(when)
+            guard let first = hits.first else { throw Failure("No matching phrase in the transcript.") }
+            guard hits.count == 1 else {
+                throw Failure("Multiple matches. Use --context with a time in seconds: " +
+                              hits.prefix(12).map { String(format: "%.3f", $0) }.joined(separator: ", "))
+            }
+            anchor = first
+        }
+        let scene = try media.context(at: anchor)
+        print(scene.summary)
+        times = scene.times
+    } else if when.contains("..") {
         let parts = when.components(separatedBy: "..")
         guard parts.count == 2, let start = try time(parts[0]), let end = try time(parts[1]),
               start >= 0, start < end, end <= media.duration else { throw MediaError.range }

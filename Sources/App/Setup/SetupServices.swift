@@ -8,17 +8,23 @@ import Shortcut
 import Speech
 import Transcription
 
+/// macOS wants the person to approve opening at login. System Settings is already opening.
+struct LoginNeedsApproval: Error {}
+
 @MainActor protocol SetupServices: AnyObject {
     var menuWindow: NSWindow? { get }
     var wispr: Bool { get }
     var microphone: AVAuthorizationStatus { get }
     var screen: Bool { get }
+    /// Whether a new copy of the app would be allowed to record the screen.
+    func screenAfterReopening() async -> Bool?
     var keys: Bool { get }
     func request(_ stage: Stage) async throws
     func choose(wispr: Bool)
     func agents() async -> Set<Int>
     func connect(_ index: Int) async throws
     func login() async throws
+    func opensAtLogin() async -> Bool
     func start(
         _ accepts: @escaping (ShortcutEvent) -> Bool,
         pointer: @escaping (CGPoint) -> Void, report: @escaping (TakeReport) -> Void) async throws
@@ -42,6 +48,7 @@ import Transcription
     var microphone: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
     var screen: Bool { CGPreflightScreenCaptureAccess() }
     var keys: Bool { AXIsProcessTrusted() }
+    func screenAfterReopening() async -> Bool? { await ScreenProbe.fresh() }
     func request(_ stage: Stage) async throws {
         guard let permission = stage.permission else { return }
         switch stage {
@@ -58,7 +65,6 @@ import Transcription
             if keys { return }
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         case .reopen:
-            UserDefaults.standard.set(true, forKey: "resumeScreenSetup")
             try SetupSettings.restart()
             return
         case .refused: if microphone == .authorized { return }
@@ -74,11 +80,20 @@ import Transcription
     func connect(_ index: Int) async throws {
         try await connections.set(index, connected: true)
     }
+    func opensAtLogin() async -> Bool {
+        await Task.detached { SMAppService.mainApp.status == .enabled }.value
+    }
     func login() async throws {
         try await Task.detached {
-            if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
+            if SMAppService.mainApp.status != .enabled {
+                do { try SMAppService.mainApp.register() } catch {
+                    // Registering again also fails when the person switched it off earlier.
+                    guard SMAppService.mainApp.status == .requiresApproval else { throw error }
+                }
+            }
             if SMAppService.mainApp.status == .requiresApproval {
                 SMAppService.openSystemSettingsLoginItems()
+                throw LoginNeedsApproval()
             }
             guard SMAppService.mainApp.status == .enabled else {
                 throw CocoaError(.fileWriteNoPermission)
@@ -103,9 +118,11 @@ import Transcription
                 coordinator.handle(e, at: t)
             }
         }
+        var lastLocation: CGPoint?
         monitor.onInput = { [original] input in
             original.onInput?(input)
-            if input.type == .leftMouseDragged || input.type == .mouseMoved {
+            if input.type == .mouseMoved, input.location != lastLocation {
+                lastLocation = input.location
                 DispatchQueue.main.async {
                     pointer(Coast.screenPoint(input.location))
                 }

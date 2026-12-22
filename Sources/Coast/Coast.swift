@@ -50,7 +50,7 @@ public final class Keycap: NSView {
     public override var isFlipped: Bool { true }
     public var paint = Paint() { didSet { needsDisplay = true } }
     public var keyState = Paint.Key.resting { didSet { needsDisplay = true } }
-    public var name = "fn" { didSet { needsDisplay = true } }
+    public var name = "function" { didSet { needsDisplay = true } }
     public override func draw(_ dirtyRect: NSRect) {
         Canvas.key(name, in: bounds, state: keyState, paint: paint)
     }

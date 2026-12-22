@@ -14,7 +14,7 @@ public struct TypeStyle: Sendable {
         self.baseline = baseline
     }
     public static let title = Self(33.6, 690, -0.94, baseline: -1.25), body = Self(16.88),
-        action = Self(15.63, 660, -0.2), guide = Self(19.54, 590, -0.39), hands = Self(17.8, 520)
+        action = Self(15.63, 660, -0.2), guide = Self(19.54, 590, -0.39)
 }
 
 @MainActor public enum Canvas {
@@ -69,8 +69,18 @@ public struct TypeStyle: Sendable {
         }
     }
     private static func url(_ name: String) -> URL? {
-        Bundle.main.url(forResource: name, withExtension: "png")
-            ?? Bundle.module.url(forResource: name, withExtension: "png")
+        for type in ["png", "jpg"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: type)
+                ?? Bundle.module.url(forResource: name, withExtension: type)
+            { return url }
+        }
+        return nil
+    }
+    public static func picture(_ name: String) -> NSImage? {
+        if let cached = cache.object(forKey: name as NSString) { return cached }
+        guard let location = url(name), let loaded = NSImage(contentsOf: location) else { return nil }
+        cache.setObject(loaded, forKey: name as NSString)
+        return loaded
     }
     public static func preload(_ names: [String]) async {
         for name in names {
@@ -91,41 +101,17 @@ public struct TypeStyle: Sendable {
     }
     public static func releaseArtwork() { cache.removeAllObjects() }
     public static func image(_ name: String, _ frame: CGRect) {
-        let key = name as NSString
-        let img: NSImage
-        if let cached = cache.object(forKey: key) {
-            img = cached
-        } else {
-            guard let location = url(name), let loaded = NSImage(contentsOf: location) else {
-                return
-            }
-            img = loaded
-            cache.setObject(img, forKey: key)
-        }
-        img.draw(
+        picture(name)?.draw(
             in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
             hints: nil)
     }
     static let cache = NSCache<NSString, NSImage>()
-    public static func progress(_ step: Int, total: Int = 10) {
-        guard step > 0 else { return }
-        let width: CGFloat = step < 10 ? 43 : 51.5
-        let start = (bounds.width - width - 210.5) / 2
-        text("\(step) of \(total)", .init(13.13, 620), start + width / 2, 21.6)
-        for i in 0..<total {
-            box(
-                .init(
-                    x: start + width + 10.5 + Double(i) * 203 / Double(total), y: 19.65,
-                    width: 164 / Double(total), height: 3.94), 2,
-                .white.withAlphaComponent(i < step ? 1 : 0.28))
-        }
-    }
     public static func privacy() {
         box(
             .init(x: 281.8, y: 321.1, width: 236.4, height: 35.8), 18, Paint.rgb(0x0d253f, 0.56),
             Paint.keyBorder)
         Coast.symbol("lock.fill").draw(in: .init(x: 296, y: 332, width: 14, height: 14))
-        text("Everything stays on this Mac.", .init(13.9, 640, -0.07), 411, 339)
+        text("Recordings stay on this Mac.", .init(13.9, 640, -0.07), 411, 339)
     }
     public enum Button { case primary, dark, secondary }
     public static func button(

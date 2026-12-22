@@ -6,6 +6,8 @@ import Coast
 @MainActor final class RecordingPlayer: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    // Dragging along the waveform must not drag the window.
+    override var mouseDownCanMoveWindow: Bool { transport == .window ? false : super.mouseDownCanMoveWindow }
     private lazy var play = AccessibleControl { [weak self] _ in self?.toggle() }
     private lazy var position = AccessibleControl { [weak self] direction in
         guard let self, let media else { return }
@@ -14,7 +16,11 @@ import Coast
     private let player = AVPlayer()
     private lazy var video = AVPlayerLayer(player: player)
     private let cursor = CALayer()
-    private var media: RecordingMedia?
+    private(set) var media: RecordingMedia?
+    /// Called with the time in seconds whenever it changes.
+    var onTime: ((Double) -> Void)?
+    /// Only the picture, while the window moves it back to its place in the grid.
+    var bare = false { didSet { needsDisplay = true } }
     private var revision = 0
     private var link: CADisplayLink?
     private(set) var progress = 0.0
@@ -22,7 +28,7 @@ import Coast
     private var dragging = false
     let transport: Transport
     let metrics: Metrics
-    var videoBounds: CGRect { metrics.video(in: bounds) }
+    var videoBounds: CGRect { bare ? bounds : metrics.video(in: bounds) }
     var bar: CGRect { metrics.bar(in: bounds) }
     var seekBounds: CGRect { metrics.seek(in: bounds) }
     init(frame: NSRect, transport: Transport = .waveform) {
@@ -32,7 +38,6 @@ import Coast
         wantsLayer = true
         video.videoGravity = .resizeAspect
         video.cornerRadius = metrics.radius
-        video.borderWidth = metrics.border
         video.masksToBounds = true
         layer?.addSublayer(video)
         cursor.contents = NSCursor.arrow.image.cgImage(
@@ -46,7 +51,11 @@ import Coast
     required init?(coder: NSCoder) { nil }
     override func layout() {
         super.layout()
+        CATransaction.begin()
+        // Every frame of that move is already timed, so Core Animation must not add its own.
+        CATransaction.setDisableActions(bare)
         video.frame = videoBounds
+        CATransaction.commit()
         updateCursor()
     }
     func open(folder: URL, autoplay: Bool) async throws {
@@ -114,6 +123,7 @@ import Coast
     }
     private func updateCursor() {
         updateAccessibility()
+        if let media { onTime?(progress * media.duration) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -129,7 +139,7 @@ import Coast
         return .init(x: p.x, y: p.y, width: w, height: w * 1.55)
     }
     override func draw(_ dirtyRect: NSRect) {
-        guard let media else { return }
+        guard let media, !bare else { return }
         if player.currentItem?.status == .failed {
             Canvas.text("Reopen the recording to try again.", Layout.label, bar.midX, bar.midY)
             return
@@ -179,10 +189,6 @@ import Coast
             let w = CGFloat(image.width) * k
             let h = CGFloat(image.height) * k
             Canvas.group {
-                if transport == .plain {
-                    NSBezierPath(roundedRect: b, xRadius: metrics.radius, yRadius: metrics.radius)
-                        .addClip()
-                }
                 NSImage(cgImage: image, size: .zero).draw(
                     in: .init(x: b.midX - w / 2, y: b.midY - h / 2, width: w, height: h),
                     from: .zero,
@@ -205,6 +211,12 @@ extension RecordingPlayer {
         link?.isPaused = true
         updateAccessibility()
         needsDisplay = true
+    }
+    func play(from time: Double) {
+        guard let media else { return }
+        seek(time / media.duration)
+        player.play()
+        link?.isPaused = false
     }
     func occluded(_ hidden: Bool) {
         if hidden { pause() }

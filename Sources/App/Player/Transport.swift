@@ -3,33 +3,32 @@ import Coast
 
 extension RecordingPlayer {
     enum Transport {
-        case waveform, plain
+        /// `waveform` sits in the lessons, `window` under a recording that fills Recordings.
+        case waveform, window
 
-        // Relative to the video origin, measured at a 372.27 pt sheet column.
         @MainActor var metrics: Metrics {
             switch self {
             case .waveform:
                 Metrics(
-                    height: Layout.seek.height, radius: Coast.corner, border: 0,
-                    controlHeight: Layout.seek.height, glyphX: 12, glyphSize: 12, playWidth: 34,
-                    elapsed: 50, duration: 20, leading: 70, trailing: 42, trackHeight: 22,
-                    time: Layout.time, text: .white)
-            case .plain:
+                    height: Layout.seek.height, radius: Coast.corner, controlHeight: Layout.seek.height,
+                    button: 24, glyphX: 12, glyphSize: 12, playWidth: 34,
+                    elapsed: 50, duration: 20, leading: 70, trailing: 42, trackHeight: 22, gap: 1.4,
+                    fill: Paint.key, border: Paint.keyBorder, rest: Paint.deckBorder)
+            case .window:
                 Metrics(
-                    height: 24.5, radius: 9.6, border: 0,
-                    controlHeight: 16, glyphX: 0, glyphSize: 12.16, playWidth: 20.66,
-                    elapsed: 33.87, duration: 13.21, leading: 55.58, trailing: 34.92,
-                    trackHeight: 3.64, time: TypeStyle(12.16),
-                    text: Paint.playerText)
+                    height: 42, radius: 10, controlHeight: 30,
+                    button: 30, glyphX: 8, glyphSize: 14, playWidth: 30,
+                    elapsed: 55, duration: 13, leading: 80, trailing: 38, trackHeight: 28, gap: 2,
+                    fill: Paint.foreground.withAlphaComponent(0.14), border: .clear,
+                    rest: Paint.foreground.withAlphaComponent(0.28))
             }
         }
     }
 
     struct Metrics {
-        let height, radius, border, controlHeight, glyphX, glyphSize, playWidth: CGFloat
-        let elapsed, duration, leading, trailing, trackHeight: CGFloat
-        let time: TypeStyle
-        let text: NSColor
+        let height, radius, controlHeight, button, glyphX, glyphSize, playWidth: CGFloat
+        let elapsed, duration, leading, trailing, trackHeight, gap: CGFloat
+        let fill, border, rest: NSColor
 
         func video(in bounds: CGRect) -> CGRect {
             CGRect(
@@ -59,50 +58,19 @@ extension RecordingPlayer {
     func controls(_ media: RecordingMedia, _ position: Double, _ paused: Bool) {
         let y = bar.midY
         let glyph = metrics.glyph(in: bounds)
-        Canvas.text(
-            Coast.clock(position * media.duration), metrics.time, bar.minX + metrics.elapsed, y,
-            metrics.text)
-        Canvas.text(
-            Coast.clock(media.duration), metrics.time, bar.maxX - metrics.duration, y, metrics.text)
-        switch transport {
-        case .waveform:
-            Canvas.box(glyph.insetBy(dx: -6, dy: -6), Coast.corner, Paint.key, Paint.keyBorder)
-            Coast.symbol(paused ? "play.fill" : "pause.fill").draw(in: glyph)
-            let step = seekBounds.width / CGFloat(media.peaks.count)
-            let paint = Paint()
-            for (i, level) in media.peaks.enumerated() {
-                let h = max(2, level * metrics.trackHeight)
-                Canvas.box(
-                    .init(
-                        x: seekBounds.minX + CGFloat(i) * step, y: y - h / 2,
-                        width: max(1, step - 1.4), height: h), 1,
-                    CGFloat(i) / CGFloat(media.peaks.count) < position
-                        ? paint.drawing : Paint.deckBorder)
-            }
-        case .plain:
-            Canvas.group {
-                let context = Canvas.context
-                context.translateBy(x: glyph.minX, y: glyph.minY)
-                context.scaleBy(x: glyph.width / 24, y: glyph.height / 24)
-                context.setFillColor(Paint.label.cgColor)
-                if paused {
-                    context.move(to: .init(x: 6, y: 3))
-                    context.addLine(to: .init(x: 20, y: 12))
-                    context.addLine(to: .init(x: 6, y: 21))
-                    context.fillPath()
-                } else {
-                    for x in [6.0, 14.0] { context.fill(CGRect(x: x, y: 3, width: 4, height: 18)) }
-                }
-            }
-            let radius = metrics.trackHeight / 2
-            var track = CGRect(
-                x: seekBounds.minX, y: y - radius, width: seekBounds.width,
-                height: metrics.trackHeight)
+        let inset = (metrics.glyphSize - metrics.button) / 2
+        Canvas.text(Coast.clock(position * media.duration), Layout.time, bar.minX + metrics.elapsed, y)
+        Canvas.text(Coast.clock(media.duration), Layout.time, bar.maxX - metrics.duration, y)
+        Canvas.box(glyph.insetBy(dx: inset, dy: inset), Coast.corner, metrics.fill, metrics.border)
+        Coast.symbol(paused ? "play.fill" : "pause.fill").draw(in: glyph)
+        let step = seekBounds.width / CGFloat(media.peaks.count)
+        let paint = Paint()
+        for (i, level) in media.peaks.enumerated() {
+            let h = max(2, level * metrics.trackHeight)
             Canvas.box(
-                track, radius, Paint.playerTrack
-            )
-            track.size.width *= position
-            if track.width > 0 { Canvas.box(track, radius, Paint.label) }
+                .init(
+                    x: seekBounds.minX + CGFloat(i) * step, y: y - h / 2, width: max(1, step - metrics.gap), height: h),
+                1, CGFloat(i) / CGFloat(media.peaks.count) < position ? paint.drawing : metrics.rest)
         }
     }
 }

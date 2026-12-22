@@ -61,6 +61,11 @@ private func readImage(_ url: URL) throws -> CGImage {
     let folder = try writer.publish(take)
     let media = try Inspection(folder)
     #expect(media.take.events.pointer == [p])
+    let context = try media.context(at: #require(media.matches("stop").first))
+    #expect(context.times == [0, 0.4, 0.5, 2])
+    #expect(context.summary.contains("Here. Stop."))
+    #expect(context.summary.contains("Pointer samples: 1"))
+    #expect(try media.context(at: 0.401).times == [0, 0.401, 2])
     let text = try Inspection.show(folder)
     #expect(text.contains("Frames are being prepared"))
     #expect(text.contains("0.100s · Here."))
@@ -70,6 +75,7 @@ private func readImage(_ url: URL) throws -> CGImage {
     let ready = try Inspection.show(folder)
     #expect(ready.contains("frames/000.450.png"))
     #expect(ready.contains("drew"))
+    #expect(ready.contains("Mouse down · left 0.400s"))
     let frame = try readImage(folder.appending(path: "frames/000.450.png"))
     #expect(frame.height > 180)
     try await Index.build(folder)
@@ -140,6 +146,8 @@ private func runInspector(_ args: [String], in folder: URL) throws -> String {
     let old = try Inspection.show(folder)
     #expect(old.contains("brief flash"))
     let previous = try IndexState.read(folder).rows.filter(\.hasFrame)
+    let extra = folder.appending(path: "frames/999.999.png")
+    try Data([42]).write(to: extra)
     // Hold a completed writer in the registry across the rewrite. The next build
     // must join it, notice the stale result and start a fresh writer.
     let finished = await Index.work.start(folder) {
@@ -153,6 +161,7 @@ private func runInspector(_ args: [String], in folder: URL) throws -> String {
     let current = try Inspection.show(folder)
     #expect(current != old && current.contains("frames/000.200.png"))
     for row in previous { #expect(!manager.fileExists(atPath: folder.appending(path: row.path).path)) }
+    #expect(try Data(contentsOf: extra) == Data([42]))
     let moved = root.appending(path: "Relative folder with spaces")
     try manager.moveItem(at: folder, to: moved)
     try await Index.build(folder)
@@ -187,4 +196,59 @@ private func runInspector(_ args: [String], in folder: URL) throws -> String {
     await Index.stop(folder.appending(path: "."))
     #expect(FileManager.default.fileExists(atPath: finished.path))
     try await writer.value
+}
+
+@Test func subtitlesOffLeavesOnlyThePictureAndPointer() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try Writer(root: root)
+    try await flashMovie(writer.movie)
+    let p = Point(time: 0, display: 1, x: 80, y: 45, width: 160, height: 90)
+    let folder = try writer.publish(Recording(
+        manifest: Manifest(date: Date(), duration: 2, width: 320, height: 180),
+        transcript: Transcript(text: "Here.", words: [Word(text: "Here", start: 0.1, end: 0.3)]),
+        events: Events(pointer: [p], clicks: [], strokes: [])), subtitles: false)
+    try await Index.build(folder)
+    let media = try Inspection(folder)
+    let row = try #require(try IndexState.read(folder).rows.first(where: \.hasFrame))
+    let marked = folder.appending(path: row.path)
+    let image = try readImage(marked)
+    #expect(image.width == 320 && image.height == 180)
+    // The ring around the pointer is still there.
+    let plain = try await media.frames([row.time], plain: true)[0]
+    #expect(try Data(contentsOf: marked) != Data(contentsOf: plain))
+}
+
+@Test func spokenWordsFallBackToSentencesWhenTimesAreEstimated() {
+    func spoken(_ estimated: Bool?) -> [Word] {
+        Recording(
+            manifest: Manifest(date: Date(), duration: 4, width: 1, height: 1),
+            transcript: Transcript(text: "One two. Three.", words: [
+                Word(text: "One", start: 0, end: 1, interpolated: estimated),
+                Word(text: "two", start: 1, end: 2, interpolated: estimated), Word(text: "Three", start: 3, end: 4),
+            ]), events: Events(pointer: [], clicks: [], strokes: [])).spoken
+    }
+    #expect(spoken(nil).map(\.text) == ["One", "two.", "Three."])
+    #expect(spoken(true).map(\.text) == ["One two.", "Three."])
+    #expect(spoken(true).map(\.start) == [0, 3])
+}
+
+@Test func launchLeavesOrphanedTranscriptAndUnrecognizedStagingTreeIntact() async throws {
+    let manager = FileManager.default
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? manager.removeItem(at: root) }
+    let orphan = root.appending(path: ".pending-" + UUID().uuidString)
+    let unknown = root.appending(path: ".pending-" + UUID().uuidString)
+    try manager.createDirectory(at: orphan.appending(path: "data"), withIntermediateDirectories: true)
+    try manager.createDirectory(at: unknown, withIntermediateDirectories: true)
+    let transcript = orphan.appending(path: "data/transcript.json")
+    let events = unknown.appending(path: "events.json")
+    let bytes = Data("recover me".utf8)
+    try bytes.write(to: transcript)
+    try bytes.write(to: events)
+    try bytes.write(to: unknown.appending(path: "recording.mp4"))
+    try bytes.write(to: unknown.appending(path: "notes"))
+    #expect(try await Library.recover(root: root).isEmpty)
+    #expect(try Data(contentsOf: transcript) == bytes)
+    #expect(try Data(contentsOf: events) == bytes)
 }

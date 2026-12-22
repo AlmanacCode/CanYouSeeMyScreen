@@ -13,10 +13,10 @@ enum SetupSettings {
     /// record this computer's screen" prompts.
     static let promptOwner = "com.apple.accessibility.universalAccessAuthWarn"
 
-    /// The System Settings window on screen, in AppKit screen coordinates, or nil when it is
-    /// closed, minimised or tucked into Stage Manager's strip.
-    @MainActor static func windowFrame() -> NSRect? {
-        largestWindow(ownedBy: bundleID, minimumWidth: 300)
+    /// The System Settings window, in AppKit screen coordinates. On screen, that is nil when it is
+    /// closed, minimised or tucked into Stage Manager's strip. Otherwise only when it is closed.
+    @MainActor static func window(onScreen: Bool = true) -> (frame: NSRect, number: Int)? {
+        largestWindow(ownedBy: bundleID, minimumWidth: 300, onScreen: onScreen)
     }
 
     /// Whether one of macOS's switch prompts is on screen.
@@ -24,29 +24,33 @@ enum SetupSettings {
         largestWindow(ownedBy: promptOwner, minimumWidth: 200) != nil
     }
 
-    @MainActor private static func largestWindow(ownedBy bundleID: String, minimumWidth: CGFloat)
-        -> NSRect?
-    {
+    @MainActor private static func largestWindow(
+        ownedBy bundleID: String, minimumWidth: CGFloat, onScreen: Bool = true
+    ) -> (frame: NSRect, number: Int)? {
         let owners = Set(
             NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(
                 \.processIdentifier))
         guard !owners.isEmpty,
             let windows = CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                onScreen ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionAll,
+                kCGNullWindowID)
                 as? [[CFString: Any]]
         else { return nil }
-        let frames = windows.compactMap { window -> CGRect? in
+        let found = windows.compactMap { window -> (frame: CGRect, number: Int)? in
             guard let pid = window[kCGWindowOwnerPID] as? pid_t, owners.contains(pid),
                 window[kCGWindowLayer] as? Int == 0,
+                let number = window[kCGWindowNumber] as? Int,
                 let bounds = window[kCGWindowBounds] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= minimumWidth
             else { return nil }
-            return frame
+            return (frame, number)
         }
-        guard let largest = frames.max(by: { $0.width * $0.height < $1.width * $1.height }) else {
-            return nil
-        }
-        return appKitFrame(largest)
+        guard
+            let largest = found.max(by: {
+                $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+            })
+        else { return nil }
+        return (appKitFrame(largest.frame), largest.number)
     }
 
     /// Window-list frames start at the top left of the main display; AppKit's at its bottom left.
@@ -56,7 +60,25 @@ enum SetupSettings {
             x: frame.minX, y: mainHeight - frame.maxY, width: frame.width, height: frame.height)
     }
 
-    static func row(pid: pid_t, title: String, names: Set<String>) -> CGRect? {
+    /// This app's row on the open page, or nil when macOS does not let us read it.
+    @MainActor static func row(on page: String) async -> CGRect? {
+        guard AXIsProcessTrusted(),
+            let settings = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .first
+        else { return nil }
+        let pid = settings.processIdentifier
+        let names: Set<String> = [
+            "Can You See My Screen",
+            Bundle.main.bundleURL.deletingPathExtension().lastPathComponent,
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                ?? "Can You See My Screen Dev",
+        ]
+        return await Task.detached(priority: .utility) {
+            row(pid: pid, title: page, names: names)
+        }.value
+    }
+
+    private static func row(pid: pid_t, title: String, names: Set<String>) -> CGRect? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         guard let window = element(app, kAXFocusedWindowAttribute),
@@ -170,7 +192,8 @@ enum SetupSettings {
         let url = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_"
                 + permission.anchor)!
-        guard NSWorkspace.shared.open(url) else { throw CocoaError(.fileNoSuchFile) }
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
+        _ = try await NSWorkspace.shared.open(url, configuration: .init())
     }
 
     static func restart() throws {

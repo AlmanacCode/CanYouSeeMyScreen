@@ -88,6 +88,15 @@ struct Change {
 }
 
 public enum Index {
+    /// Paths are derived from moment times. Never accept arbitrary filenames
+    /// from the disk index as permission to delete a file.
+    package static func framePaths(_ folder: URL) throws -> Set<String> {
+        let index = folder.appending(path: RecordingFile.index.rawValue)
+        let info = try index.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink == false else { throw MediaError.write }
+        return Set(try IndexState.read(folder).rows.filter(\.hasFrame).map(\.path))
+    }
+
     public static func build(_ folder: URL) async throws {
         guard let identity = folderID(folder) else { return }
         // A waiter can join a finished task just as new timings reach disk.
@@ -157,14 +166,17 @@ public enum Index {
         guard try IndexState.fingerprint(folder) == source else { return }
         try brief.readme(frames).write(to: folder.appending(path: RecordingFile.readme.rawValue),
                                        atomically: true, encoding: .utf8)
+        // Numeric names alone do not prove we created a file. Only remove
+        // obsolete frames identified by our previous successful publication.
         let retained = Set(frames.map(\.path))
-        let directory = folder.appending(path: RecordingFile.frames.rawValue)
-        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            guard url.lastPathComponent.wholeMatch(of: /[0-9]+\.[0-9]{3}\.png/) != nil,
-                  !retained.contains(RecordingFile.frames.rawValue + "/" + url.lastPathComponent),
-                  try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
-            try checkFolder()
-            try FileManager.default.removeItem(at: url)
+        if let previous = try? framePaths(folder) {
+            for path in previous.subtracting(retained) {
+                let url = folder.appending(path: path)
+                guard FileManager.default.fileExists(atPath: url.path),
+                      try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+                try checkFolder()
+                try FileManager.default.removeItem(at: url)
+            }
         }
         try checkFolder()
         let state = IndexState(source: source, rows: rows)

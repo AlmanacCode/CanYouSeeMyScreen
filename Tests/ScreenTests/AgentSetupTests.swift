@@ -20,8 +20,12 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
         #expect(AgentSetup.connected(home: home) == all)
         let url = home.appending(path: ".agents/skills/see-my-screen/SKILL.md")
         let current = try Data(contentsOf: url)
-        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- cysms:see-my-screen v3 -->\n")
+        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- cysms:see-my-screen v6 -->\n")
         #expect(AgentSetup.skill.contains("~/.local/bin/cysms REC 12.5"))
+        let previous = AgentSetup.fourthSkill + "\n<!-- cysms:see-my-screen v4 -->\n"
+        try Data(previous.utf8).write(to: url)
+        try AgentSetup.connect([.codex], cli: source, home: home)
+        #expect(try Data(contentsOf: url) == current)
         let old = AgentSetup.legacySkill + "\n<!-- cysms:see-my-screen v2 -->\n"
         try Data(old.utf8).write(to: url)
         #expect(AgentSetup.connected(home: home) == all.subtracting([.codex]))

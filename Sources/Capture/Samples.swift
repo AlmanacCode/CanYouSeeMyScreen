@@ -8,20 +8,30 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
     let queue = DispatchQueue(label: "screen.samples", qos: .userInitiated)
     var inputClock: CMClock?
     var gate: CMTime?
-    var preparing: Result<Movie, Error>?
+    var preparationError: Error?
     var audioGap = false
-    var disconnected = false
     var movie: Movie?
-    var buffered: [CMSampleBuffer] = []
     var selected: ObjectIdentifier?
     var failed: (@Sendable (Error) -> Void)?
 
+    // Both tracks use the chord as their origin. Audio can arrive before
+    // the screenshot, even for the entire duration of a short recording.
+    func open(at start: CMTime, url: URL, settings: Settings,
+              audio: @escaping @Sendable ([Float], Double) -> Void) {
+        do {
+            let movie = try Movie(url: url, settings: settings, onAudio: audio)
+            try movie.begin(start)
+            self.movie = movie
+            gate = start
+        } catch {
+            preparationError = error
+        }
+    }
+
     func reset() {
         gate = nil
-        preparing = nil
+        preparationError = nil
         audioGap = false
-        disconnected = false
-        buffered.removeAll()
         selected = nil
         failed = nil
     }
@@ -67,9 +77,8 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
             audioGap = true
             return
         }
-        if let movie { movie.microphone(stamped); reportFailure() }
-        else if buffered.count < 64 { buffered.append(stamped) }
-        else { audioGap = true }
+        movie?.microphone(stamped)
+        reportFailure()
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -106,9 +115,9 @@ final class Samples: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, SCS
                     return
                 }
                 self.movie = nil
-                if discard {
+                if discard || movie.lastVideo == nil {
                     if movie.writer.status == .writing { movie.writer.cancelWriting() }
-                    pending.resolve(.success(CaptureResult()))
+                    pending.resolve(discard ? .success(CaptureResult()) : .failure(CaptureError.empty))
                     return
                 }
                 do {
@@ -175,8 +184,7 @@ final class Microphone: @unchecked Sendable {
             return center.addObserver(forName: name, object: object, queue: nil) { [weak sink] _ in
                 guard let sink else { return }
                 sink.queue.async {
-                    if sink.gate != nil { sink.disconnected = true }
-                    sink.movie?.lostAudio = true
+                    if sink.gate != nil { sink.movie?.lostAudio = true }
                 }
             }
         }

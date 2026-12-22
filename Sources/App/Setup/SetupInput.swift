@@ -50,11 +50,10 @@ extension SetupView {
     func receivePaste(_ text: String) {
         setupLog.notice("paste received characters=\(text.count, privacy: .public)")
         let before = stage
-        if !text.isEmpty {
-            firstNewLine = stage == .manual ? 0 : flow.draft.split(whereSeparator: \.isNewline).count
-            insertedAt = elapsed
-            flow.paste(text)
-        }
+        guard stage.acceptsPaste, stage != .pasted else { return }
+        firstNewLine = flow.draft.split(whereSeparator: \.isNewline).count
+        notice = flow.paste(text)
+        if notice == nil { insertedAt = elapsed }
         logStep(before, stage, "event paste")
         needsDisplay = true
     }

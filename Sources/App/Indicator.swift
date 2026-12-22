@@ -14,125 +14,235 @@ extension NSScreen {
     }
 }
 
+/// A single indicator follows the pointer during capture. Keep a surface ready on
+/// each display so moving across a screen boundary never requires creating a window.
 @MainActor final class Indicator: NSObject {
     private var surfaces = [Surface]()
     private var current: Surface!
     private var link: CADisplayLink?
-    private var reveal: Task<Void, Never>?
-    private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private var mode = Mode.idle
+    private(set) var mode = Mode.idle
+    private var face = Face.idle
     private var began = 0.0
     var level = 0.0
-    var stopRegion: CGRect? { current.pill.stopRegion }
+    /// In the coordinates of a mouse event, whose origin is the top left of the first display.
+    var stopRegion: CGRect? {
+        guard mode == .locked else { return nil }
+        let frame = current.place(current.pill.stopRegion)
+        return CGRect(
+            x: frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - frame.maxY, width: frame.width,
+            height: frame.height)
+    }
     var display: UInt32 { current.screen.id }
     var excluded: Set<CGWindowID> {
-        Set(surfaces.flatMap { [CGWindowID($0.panel.windowNumber), CGWindowID($0.hud.windowNumber)] })
+        Set(surfaces.flatMap { surface in
+            [surface.panel, surface.hud, surface.touch].map(\.windowNumber).filter { $0 > 0 }.map { CGWindowID($0) }
+        })
     }
     var onDisplay: ((UInt32) -> Void)?
     var onStop: (() -> Void)?
     var demo = false
+    /// Someone clicked the idle notch.
     var onMenu: (() -> Void)?
     var onMode: ((Mode) -> Void)?
-    var menuWindow: NSWindow? { status.button?.window }
-    var showingCopy: Bool { mode == .copied }
-    func repaint() {
-        surfaces.forEach { $0.apply(Paint()) }
-        updateMenu()
-    }
-    private lazy var idleIcon = Coast.menuIcon()
-    private func updateMenu() {
-        status.button?.image = mode == .locked || mode == .recording
-            ? Coast.recordingIcon(idleIcon, paint: Paint()) : idleIcon
-    }
+    /// There is no menu bar item. The notch is in the same place on every display.
+    var menuWindow: NSWindow? { nil }
+    /// The message and the idle camera both lead to the same menu. A
+    /// pending dismissal only resets the message, never the opened menu.
+    private var acceptsMenu: Bool { mode == .idle || mode == .copied || mode == .unavailable }
+    func repaint() { surfaces.forEach { $0.apply(Paint()) } }
 
     func mount() {
         link?.invalidate()
         link = nil
-        reveal?.cancel()
-        for s in surfaces { s.panel.orderOut(nil); s.ink.orderOut(nil); s.hud.orderOut(nil) }
+        dropMenu()
+        if mode == .idle { face = .idle }
+        surfaces.forEach { $0.takeDown() }
         surfaces = NSScreen.screens.map { screen in
             let s = Surface(screen, flat: false)
             s.apply(Paint())
-            s.pill.level = { [weak self] _ in self?.level ?? 0 }
+            s.pill.level = { [weak self] in Self.loudness(self?.level ?? 0) }
             s.pill.warm()
-            s.panel.orderOut(nil)
+            s.touch.onHover = { [weak self, weak s] inside in
+                guard let self, let s else { return }
+                s.pill.hovered = inside
+                updateVisibility()
+            }
+            s.touch.onClick = { [weak self, weak s] in
+                guard let self, let s else { return }
+                if s === current, mode == .locked { onStop?(); return }
+                guard acceptsMenu else { return }
+                move(to: s)
+                onMenu?()
+            }
             return s
         }
-        updateMenu()
-        status.button?.target = self
-        status.button?.action = #selector(openMenu)
         current = nil
         follow()
+        Coast.readyOpenSound()
     }
 
-    @objc private func openMenu() {
-        if mode == .idle, let onMenu { onMenu(); return }
-        let menu = NSMenu()
-        if mode == .locked {
-            menu.addItem(withTitle: "Stop recording", action: #selector(stop), keyEquivalent: "").target = self
-        }
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    /// The level comes in as eight times the peak. Speech fills the mark, and a quiet room leaves it still.
+    static func loudness(_ level: Double) -> Double {
+        let peak = 20 * log10(max(level, 1e-6) / 8)
+        return min(1, max(0, (peak + 44) / 26))
     }
-    @objc private func stop() { onStop?() }
 
     func follow(location: CGPoint? = nil) {
         let id = location.flatMap { point in
             surfaces.first { CGDisplayBounds($0.screen.id).contains(point) }?.screen.id
         } ?? NSScreen.pointer.id
-        guard let next = surfaces.first(where: { $0.screen.id == id }), current !== next else { return }
-        inkLog.notice("display \(id, privacy: .public)")
+        guard let next = surfaces.first(where: { $0.screen.id == id }) else { return }
+        move(to: next)
+    }
+
+    private func move(to next: Surface) {
+        guard current !== next else { return }
+        inkLog.notice("display \(next.screen.id, privacy: .public)")
         let old = current
-        old?.panel.orderOut(nil)
-        old?.edge.isHidden = true
-        old?.clearInk()
+        if menu != nil { closeMenu() }
         link?.invalidate()
         link = nil
+        old?.pill.hovered = false
         current = next
-        status.isVisible = next.pill.flat
-        next.pill.recordStart = began
-        next.pill.change(mode, immediate: true)
-        next.edge.isHidden = mode != .recording
-        reveal?.cancel()
-        reveal = Task {
-            if let old {
-                do { try await Task.sleep(for: .seconds(1.0 / Double(max(1, old.screen.maximumFramesPerSecond)))) }
-                catch { return }
-            }
-            guard !Task.isCancelled else { return }
-            next.panel.orderFrontRegardless()
-            if mode != .idle { animate() }
+        if let old {
+            old.edge.isHidden = true
+            old.clearInk()
+            if face != .idle { old.pill.change(.idle, immediate: true) }
         }
-        onDisplay?(id)
+        next.edge.isHidden = mode != .recording && mode != .locked
+        if face != .idle { next.pill.change(face, immediate: true) }
+        arrangeSurfaces()
+        animate()
+        onDisplay?(next.screen.id)
+    }
+
+    private func face(_ mode: Mode, _ notice: String?, _ delivery: Pill.Delivery) -> Face {
+        switch mode {
+        case .idle: .idle
+        case .recording: .listening
+        case .locked: .handsFree
+        case .finishing: .transcribing
+        case .unavailable: .problem(notice ?? "")
+        case .copied:
+            switch delivery {
+            case .pasted: .done(notice)
+            case .copied: .copied(notice)
+            case .saved: .saved(notice)
+            case .quiet: .quiet(notice)
+            }
+        }
     }
 
     func show(_ next: Mode, notice: String? = nil, delivery: Pill.Delivery = .copied) {
-        current.pill.delivery = delivery
-        current.pill.notice = notice
         if next == .recording { began = CACurrentMediaTime(); level = 0 }
         mode = next
-        current.pill.recordStart = began
-        current.pill.change(next)
-        if next == .recording {
+        // A message that runs out while the panel is open must not close the panel.
+        if next == .idle && menu != nil { return }
+        face = face(next, notice, delivery)
+        dropMenu()
+        let now = CACurrentMediaTime()
+        current.pill.change(face, at: now)
+        if next == .recording || next == .locked {
             // Submit the first visible change without waiting for a display-link callback.
-            current.pill.tick(began + 1 / Double(max(1, current.screen.maximumFramesPerSecond)))
+            current.pill.tick(now + 1 / Double(max(1, current.screen.maximumFramesPerSecond)))
             current.pill.displayIfNeeded()
         }
-        current.edge.isHidden = next != .recording
-        updateMenu()
+        current.edge.isHidden = next != .recording && next != .locked
+        arrangeSurfaces()
         onMode?(next)
         if next != .recording { current.trail.lift() }
         if next == .idle { current.clearInk() }
         animate()
     }
 
+    /// Rest at the physical camera (or on the primary screen with no camera).
+    /// Other screens expose the same control only when pointed at.
+    private func updateVisibility() {
+        guard let current else { return }
+        let visible: Surface?
+        if mode == .idle && menu == nil && !current.pill.moving {
+            visible = surfaces.first { $0.pill.hovered } ?? surfaces.first { !$0.pill.flat } ?? surfaces.first
+        } else {
+            visible = current
+        }
+        for surface in surfaces {
+            let hidden = surface !== visible
+            if surface.pill.isHidden != hidden {
+                surface.pill.isHidden = hidden
+                // A face change while hidden skips the Metal draw.
+                if !hidden { surface.pill.needsDisplay = true }
+            }
+        }
+    }
+
+    private func arrangeSurfaces() {
+        updateVisibility()
+        surfaces.forEach { arrangeTouch($0) }
+    }
+
+    /// The idle notch and completed messages open the panel. The whole pill stops a hands-free recording. Otherwise clicks go through.
+    private func arrangeTouch(_ surface: Surface) {
+        if surface === current && mode == .locked {
+            surface.touch.cover(surface.place(surface.pill.stopRegion), "Stop recording")
+        } else if acceptsMenu && (surface !== current || menu == nil) {
+            surface.touch.cover(surface.place(surface.pill.openRegion), "Open recordings and settings")
+        } else {
+            surface.touch.orderOut(nil)
+        }
+    }
+
+    // MARK: The open panel
+
+    private weak var menu: (any NotchMenu)?
+    private var onMenuClosed: (() -> Void)?
+    var menuTop: Double { current.pill.menuTop }
+
+    /// Grows the notch into the panel under the pointer. `closed` runs once, however the panel goes away.
+    func openMenu(_ menu: any NotchMenu, closed: @escaping () -> Void) {
+        dropMenu()
+        mode = .idle
+        self.menu = menu
+        onMenuClosed = closed
+        face = .menu
+        surfaces.forEach { $0.pill.contents = menu }
+        current.pill.change(.menu)
+        arrangeSurfaces()
+        animate()
+    }
+    func closeMenu() {
+        guard menu != nil else { return }
+        dropMenu()
+        face = .idle
+        current.pill.change(.idle)
+        arrangeSurfaces()
+        animate()
+    }
+    private func dropMenu() {
+        guard menu != nil else { return }
+        menu = nil
+        let closed = onMenuClosed
+        onMenuClosed = nil
+        closed?()
+    }
+    func redrawMenu() {
+        guard menu != nil else { return }
+        current.pill.resizeMenu()
+        current.pill.needsDisplay = true
+        animate()
+    }
+    /// Where the panel is on the screen, once it is open.
+    func menuFrame(_ height: Double) -> CGRect { current.place(current.pill.menuRegion(height)) }
+
+    // MARK: Frames
+
     func draw(_ point: CGPoint, begins: Bool) {
         if begins { current.trail.lift() }
         current.trail.append(CACurrentMediaTime(), current.ink.convertPoint(fromScreen: point))
     }
 
+    private var busy: Bool { mode == .recording || current.hasInk || surfaces.contains { $0.pill.live } }
     private func animate() {
-        guard link == nil else { return }
+        guard link == nil, busy else { return }
         link = current.screen.displayLink(target: self, selector: #selector(frame))
         link?.add(to: .main, forMode: .common)
     }
@@ -148,17 +258,20 @@ extension NSScreen {
             draw(CGPoint(x: frame.midX + frame.width * 0.1 * cos(5 * t),
                          y: frame.midY + frame.height * 0.1 * sin(5 * t)), begins: false)
         }
-        current.pill.tick(now)
+        surfaces.forEach { $0.pill.tick(now) }
+        if mode == .idle && menu == nil && !current.pill.moving { updateVisibility() }
         if current.hasInk { current.trail.draw(now) }
         CATransaction.commit()
-        if !current.pill.moving && !current.hasInk && mode != .recording && mode != .locked {
+        if !busy {
             link?.invalidate()
             link = nil
         }
     }
 
     func monitorPresentation(_ report: @escaping @Sendable (String, Double) -> Void) {
-        current.pill.presented = { @Sendable in report("pill", $0) }
-        current.trail.presented = { @Sendable in report("ink", $0) }
+        for surface in surfaces {
+            surface.pill.presented = { @Sendable in report("pill", $0) }
+            surface.trail.presented = { @Sendable in report("ink", $0) }
+        }
     }
 }

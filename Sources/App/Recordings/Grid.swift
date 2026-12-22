@@ -1,159 +1,191 @@
-import AVFoundation
 import AppKit
 import Coast
-import Recording
+
+extension [Clip] {
+    var size: String {
+        ByteCountFormatter.string(fromByteCount: Int64(reduce(0) { $0 + $1.bytes }), countStyle: .file)
+    }
+}
 
 extension Desk {
-    var usage: String {
-        ByteCountFormatter.string(fromByteCount: Int64(owner.clips.reduce(0) { $0 + $1.bytes }), countStyle: .file)
-    }
+    /// The time and size sit below each picture.
+    private static let caption = 28.0, rowGap = 18.0, gap = 16.0, margin = 24.0
+    private static let detail = TypeStyle(12, 450, -0.12)
+
     func reload() {
-        arranged = []
-        var y = selecting ? 104.0 : 69.0
-        var column = 0
-        var last = ""
         let clips = largest ? owner.clips.sorted { $0.bytes > $1.bytes } : owner.clips
-        for clip in clips {
-            var title: String?
-            let day = largest ? "" : clip.day
-            if day != last {
-                if column != 0 { y += 199 }
-                if !last.isEmpty { y += 6 }
-                column = 0
-                title = day
-                last = day
-                y += 35
+        chosen.formIntersection(clips.map(\.url))
+        let column = (bounds.width - 2 * Self.margin - 2 * Self.gap) / 3
+        let small = CGSize(width: column, height: column / 1.6), row = small.height + Self.caption
+        var tiles = [Tile]()
+        var days = [(title: String, y: Double)]()
+        var y = 12.0
+        var rest = clips[...]
+        while let first = rest.first {
+            let title = largest ? "Largest first" : first.day
+            let day = largest ? rest : rest.prefix { $0.day == title }
+            rest = rest.dropFirst(day.count)
+            days.append((title, y))
+            y += 34
+            for (i, clip) in day.enumerated() {
+                let frame = CGRect(
+                    x: Self.margin + Double(i % 3) * (column + Self.gap),
+                    y: y + Double(i / 3) * (row + Self.rowGap), width: column, height: row)
+                tiles.append(Tile(clip: clip, frame: frame, picture: small))
             }
-            arranged.append((clip, .init(x: 26 + Double(column) * 280, y: y, width: 264, height: 159), title))
-            column += 1
-            if column == 3 {
-                y += 199
-                column = 0
-            }
+            y += Double((day.count + 2) / 3) * (row + Self.rowGap) + 6
         }
-        limit = max(0, (arranged.last?.1.maxY ?? 0) + 43 - bounds.height)
+        arranged = tiles
+        headings = days
+        limit = max(0, y + 8 + Self.headerHeight - bounds.height)
         offset = min(offset, limit)
         needsDisplay = true
     }
-    func photo(_ clip: Clip, _ rect: CGRect) {
+
+    func recordings() {
+        let opened = glide.value("player", detail == nil ? 0 : 1)
+        let covered = detail != nil && opened == 1
+        if owner.clips.isEmpty, !covered { empty() } else if !covered { grid() }
+        if detail != nil { targets = [] }
+        if let shown { playing(shown, opened) }
+        // The header is drawn over the content and comes before it for the keyboard.
+        let content = targets
+        targets = []
+        header()
+        targets += content
+    }
+    private func empty() {
+        if let coast = Canvas.picture("coastDawn") { Canvas.cover(coast, bounds) }
         Canvas.group {
-            NSBezierPath(roundedRect: rect, xRadius: Coast.corner, yRadius: Coast.corner).addClip()
-            if let image = thumbnails.object(forKey: clip.url as NSURL) {
-                image.draw(in: rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-            } else {
-                Canvas.box(rect, 0, Paint.control)
-                if failed.contains(clip.url) {
-                    Canvas.icon(
-                        "exclamationmark.triangle",
-                        CGRect(x: rect.midX - 8, y: rect.midY - 8, width: 16, height: 16))
-                    return
+            shade(14, 1, 0.55)
+            Canvas.text("No recordings yet", .init(29, 680, -1), bounds.midX, 147.6)
+            Canvas.text("Hold these keys in any app, and talk.", .init(16, 500, -0.16), bounds.midX, 281.8, Paint.sky)
+        }
+        let labels = owner.prefs.labels
+        var shelf = Shelf(x: bounds.midX - (Double(labels.count) * 73 - 7) / 2, y: 187, height: 66, gap: 7)
+        for name in labels { Canvas.key(name, in: shelf.take(66), state: .hot) }
+    }
+    private func grid() {
+        Canvas.group {
+            NSBezierPath(
+                rect: .init(
+                    x: 0, y: Self.headerHeight, width: bounds.width, height: bounds.height - Self.headerHeight)
+            ).addClip()
+            for (i, heading) in headings.enumerated() {
+                let y = glide.value("day." + heading.title, heading.y) + Self.headerHeight - offset
+                guard y > 0, y < bounds.height else { continue }
+                Canvas.text(heading.title, .init(17.5, 640, -0.35), Self.margin, y + 11.8, Paint.label, left: true)
+                if i == 0, !selecting { policy(y + 12.8) }
+            }
+            for item in arranged { tile(item) }
+        }
+    }
+    private func policy(_ y: Double) {
+        let hours = owner.prefs.hours
+        let text = hours == 0
+            ? "Recordings stay until you delete them." : "Recordings are deleted after \(span(hours))."
+        let link = TypeStyle(13, 560, -0.07)
+        let width = Canvas.width("Change", link)
+        let r = CGRect(x: bounds.width - Self.margin - width, y: y - 9, width: width, height: 18)
+        guard r.minY > Self.headerHeight - 9 else { return }
+        Canvas.text("Change", link, r.minX, y, Paint.accent, left: true)
+        if over(r) { Canvas.box(.init(x: r.minX, y: r.maxY - 2, width: width, height: 1), 0, Paint.accent) }
+        hit(r, "Change when recordings are deleted") { [unowned self] in navigate(.storage) }
+        let style = TypeStyle(13, 450, -0.07)
+        Canvas.text(text, style, r.minX - 8 - Canvas.width(text, style), y, Paint.secondary, left: true)
+    }
+
+    /// Where a recording's picture is on screen right now.
+    func pictureFrame(_ clip: Clip) -> CGRect? {
+        arranged.first { $0.clip.url == clip.url }.map {
+            .init(origin: .init(x: $0.frame.minX, y: $0.frame.minY + Self.headerHeight - offset), size: $0.picture)
+        }
+    }
+    private func tile(_ tile: Tile) {
+        let clip = tile.clip, id = clip.url.path
+        let r = glide.rect("tile." + id, tile.frame).offsetBy(dx: 0, dy: Self.headerHeight - offset)
+        let size = glide.rect("picture." + id, .init(origin: .zero, size: tile.picture)).size
+        let gone = glide.value("gone." + id, owner.retention.moving.contains(clip.url) ? 1 : 0, 0.18)
+        let picked = glide.value("picked." + id, chosen.contains(clip.url) ? 1 : 0, 0.22)
+        let visible = CGRect(x: 0, y: Self.headerHeight, width: bounds.width, height: bounds.height - Self.headerHeight)
+        // The picture being played is drawn once, by the player.
+        guard gone < 1, r.maxY > visible.minY, r.minY < visible.maxY else { return }
+        let picture = CGRect(origin: r.origin, size: size)
+        let ready = gone == 0 && owner.available(clip)
+        if ready {
+            let state = selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play "
+            let words = clip.text.isEmpty ? "no words" : String(clip.text.prefix(100))
+            hit(
+                r.intersection(visible),
+                state + clip.day + " " + clip.time + ", " + clip.length + ", " + words + clip.spokenNote, clip: clip.url
+            ) { [unowned self] in
+                let extending = !(NSApp.currentEvent?.modifierFlags.intersection([.command, .shift]).isEmpty ?? true)
+                if selecting || extending { pick(clip) } else { play(clip) }
+            }
+        }
+        Canvas.group(1 - gone) {
+            let context = Canvas.context
+            context.translateBy(x: r.midX, y: r.midY)
+            context.scaleBy(x: 1 - 0.1 * gone, y: 1 - 0.1 * gone)
+            context.translateBy(x: -r.midX, y: -r.midY)
+            caption(clip, picture)
+            if picked > 0 {
+                Canvas.group(picked) {
+                    Canvas.box(
+                        picture.insetBy(dx: -3, dy: -3), 11, Paint.selection.withAlphaComponent(0.2), Paint.selection,
+                        2.5)
                 }
-                guard !owner.fixture, pending.count < 4, pending.insert(clip.url).inserted else { return }
-                Task {
-                    defer { pending.remove(clip.url) }
-                    do {
-                        let frame = try await Task.detached {
-                            let source = AVAssetImageGenerator(asset: AVURLAsset(url: clip.movie))
-                            source.maximumSize = CGSize(width: 744, height: 446)
-                            source.appliesPreferredTrackTransform = true
-                            return try await source.image(at: .zero).image
-                        }.value
-                        thumbnails.countLimit = 30
-                        thumbnails.setObject(NSImage(cgImage: frame, size: .zero), forKey: clip.url as NSURL)
-                    } catch {
-                        failed.insert(clip.url)
-                        NSLog("Could not load a recording thumbnail.")
-                    }
-                    needsDisplay = true
-                    owner.tray.content.needsDisplay = true
-                }
+            }
+            if clip.url != shown?.url {
+                let inset = 0.035 * picked
+                photo(clip, picture.insetBy(dx: picture.width * inset, dy: picture.height * inset), corner: 8)
+            }
+            let style = TypeStyle(11.5, 620, -0.11)
+            let width = ceil(Canvas.width(clip.length, style)) + 12
+            let length = CGRect(x: picture.maxX - 7 - width, y: picture.maxY - 26, width: width, height: 19)
+            Canvas.box(length, 5, Paint.window.withAlphaComponent(0.85))
+            Canvas.text(clip.length, style, length.midX, length.midY)
+            if !clip.note.isEmpty { Canvas.issueMark(at: .init(x: length.minX - 24, y: length.minY)) }
+            if ready { marks(clip, picture, hovered: over(r.intersection(visible))) }
+        }
+    }
+    func pick(_ clip: Clip) {
+        selecting = true
+        if chosen.remove(clip.url) == nil { chosen.insert(clip.url) } else { owner.refresh() }
+        needsDisplay = true
+    }
+    private func marks(_ clip: Clip, _ picture: CGRect, hovered: Bool) {
+        let on = chosen.contains(clip.url)
+        if selecting || hovered {
+            let box = CGRect(x: picture.minX + 7, y: picture.minY + 7, width: 24, height: 24)
+            Canvas.box(box.insetBy(dx: -1, dy: -1), 7, .clear, Paint.window.withAlphaComponent(0.5))
+            Canvas.box(box, 6, on ? Paint.accent : Paint.badge, on ? Paint.accent : .white.withAlphaComponent(0.9), 1.5)
+            if on { Canvas.appIcon(.tick, in: box.insetBy(dx: 5, dy: 5), color: Paint.heldText) }
+            hit(box, on ? "Deselect" : "Select", clip: clip.url) { [unowned self] in pick(clip) }
+        }
+        if clip.kept || (hovered && !selecting) {
+            let title = clip.kept ? "Kept" : "Keep", style = TypeStyle(12, 600, -0.12)
+            let width = ceil(Canvas.width(title, style)) + 33
+            let pill = CGRect(x: picture.maxX - 7 - width, y: picture.minY + 7, width: width, height: 24)
+            let ink = clip.kept ? Paint.lanternInk : Paint.label
+            Canvas.box(pill, 6, clip.kept ? Paint.lantern : over(pill) ? Paint.window : Paint.badge)
+            Canvas.appIcon(
+                clip.kept ? .kept : .keep, in: .init(x: pill.minX + 8, y: pill.midY - 6, width: 12, height: 12),
+                color: ink)
+            Canvas.text(title, style, pill.minX + 25, pill.midY, ink, left: true)
+            guard !selecting else { return }
+            hit(pill, clip.kept ? "Kept, stop keeping" : "Keep", clip: clip.url) { [unowned self] in
+                owner.keep([clip], !clip.kept)
             }
         }
     }
-    func library() {
-        Canvas.label("Recordings", 86, 24, 16, 660)
-        let gear = CGRect(x: 832, y: 11, width: 28, height: 27)
-        Canvas.cap("", gear)
-        hit(gear, "Settings") { [unowned self] in owner.open(.general) }
-        Canvas.icon("gearshape", .init(x: 838, y: 16, width: 16, height: 16), Paint.label)
-        Canvas.box(.init(x: 0, y: 48, width: 876, height: 1), 0, Paint.divider)
-        if owner.clips.isEmpty {
-            Canvas.label("No recordings yet", 438, 251, 20.8, 660, center: true)
-            let keys = owner.fixture ? ["fn", "control"] : owner.prefs.labels
-            let x = 372 - Double(keys.count) * 23
-            Canvas.label("Hold", x - 43, 297, 15.2, 430, Paint.secondary)
-            for (i, k) in keys.enumerated() {
-                Canvas.key(k, in: .init(x: x + Double(i) * 46, y: 276, width: 42, height: 42), state: .settings)
-            }
-            Canvas.label(
-                "in any app to make one.", x + Double(keys.count) * 46 + 5, 297, 15.2, 430, Paint.secondary)
-            return
-        }
-        segment(["Newest", "Largest"], largest ? 1 : 0, 520, 9, 132) { [unowned self] index in
-            largest = index == 1
-            offset = 0
-            reload()
-        }
-        button("    " + usage, .init(x: 662, y: 11, width: 92, height: 27), spoken: "Storage, " + usage) {
-            [unowned self] in navigate(.storage)
-        }
-        Canvas.appIcon(.drive, in: .init(x: 673, y: 17, width: 14, height: 14))
-        button(selecting ? "Done" : "Select", .init(x: 763, y: 11, width: 59, height: 27)) { [unowned self] in
-            choosing(!selecting)
-        }
-        if selecting {
-            Canvas.label(chosen.isEmpty ? "Nothing selected" : "\(chosen.count) selected", 26, 59, 13.2)
-            button("Delete", .init(x: 798, y: 47, width: 56, height: 24), Paint.destructive) { [unowned self] in
-                ask(owner.clips.filter { chosen.contains($0.url) })
-            }
-        }
-        let top = selecting ? 85.0 : 49
-        Canvas.group {
-            NSBezierPath(rect: CGRect(x: 0, y: top, width: 876, height: 518 - top)).addClip()
-            for (clip, base, title) in arranged {
-                let r = base.offsetBy(dx: 0, dy: -offset)
-                guard r.maxY + 25 > top, r.minY - 35 < 518 else { continue }
-                if let title { Canvas.label(title, r.minX, r.minY - 23, 17.6, 630) }
-                photo(clip, r)
-                if !clip.note.isEmpty {
-                    Canvas.issueMark(at: .init(x: r.maxX - 25, y: r.minY + 6))
-                }
-                Canvas.box(
-                    CGRect(x: r.maxX - 43, y: r.maxY - 23, width: 38, height: 18), 4,
-                    Paint.hardware.withAlphaComponent(0.8))
-                Canvas.label(clip.length, r.maxX - 24, r.maxY - 14, 11.52, 620, .white, center: true)
-                Canvas.label(
-                    largest ? String(clip.day.prefix { $0 != "," }) + ", " + clip.time : clip.time, r.minX + 2,
-                    r.maxY + 14, 12.8, 430,
-                    Paint.secondary)
-                Canvas.label(clip.size, r.maxX - 24, r.maxY + 14, 12.8, 430, Paint.metadata, center: true)
-                if owner.retention.moving.contains(clip.url) {
-                    Canvas.box(r, Coast.corner, Paint.dimmer)
-                    Canvas.label("Moving to Trash…", r.midX, r.midY, Layout.status.size, 540, center: true)
-                    continue
-                }
-                if selecting {
-                    if chosen.contains(clip.url) {
-                        Canvas.box(r.insetBy(dx: -2, dy: -2), 11, .clear, Paint.selection, 2.5)
-                    }
-                    Canvas.cap(
-                        chosen.contains(clip.url) ? "✓" : "",
-                        .init(x: r.minX + 7, y: r.minY + 7, width: 22, height: 22), .white,
-                        fill: chosen.contains(clip.url) ? Paint.selection : Paint.panelShadow)
-                }
-                hit(
-                    r.intersection(CGRect(x: 0, y: top, width: 876, height: 518 - top)),
-                    (selecting ? (chosen.contains(clip.url) ? "Deselect " : "Select ") : "Play ") + clip.day + " "
-                        + clip.time + ", " + clip.length + ", " + String(clip.text.prefix(100)) + clip.spokenNote, clip: clip.url
-                ) { [unowned self] in
-                    guard owner.available(clip) else { return }
-                    if selecting {
-                        if !chosen.insert(clip.url).inserted { chosen.remove(clip.url) }
-                    } else {
-                        play(clip)
-                    }
-                }
-            }
-        }
+    private func caption(_ clip: Clip, _ picture: CGRect) {
+        let time = (largest ? clip.day.prefix { $0 != "," } + ", " : "") + clip.time
+        let left = clip.left(after: owner.prefs.hours, now: owner.now)
+        let info = left.soon ? left.text : clip.size
+        let edge = picture.maxX - Canvas.width(info, Self.detail)
+        let y = picture.maxY + 15
+        Canvas.line(String(time), Self.detail, picture.minX, y, Paint.secondary, width: edge - picture.minX - 8)
+        Canvas.text(info, Self.detail, edge, y, left.soon ? Paint.lantern : Paint.secondary, left: true)
     }
 }

@@ -20,11 +20,6 @@ extension SetupController {
         defaults.set(next.checkpoint.rawValue, forKey: Self.checkpointKey)
     }
     func restore(defaults: UserDefaults = .standard) {
-        if defaults.bool(forKey: "resumeScreenSetup") {
-            defaults.removeObject(forKey: "resumeScreenSetup")
-            view.flow.stage = .screen
-            return
-        }
         if let name = defaults.string(forKey: Self.checkpointKey), let state = Stage(rawValue: name)
         {
             view.flow.stage = state.checkpoint
@@ -66,8 +61,11 @@ extension SetupController {
         view.notice = "Turn on Accessibility for this app in System Settings."
     }
     @objc func cleanUp() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         monitor?.cancel()
         stopGuide()
+        handoff.cancel()
+        stopShape()
         link?.invalidate()
         link = nil
         replay.stop()

@@ -4,6 +4,8 @@ public struct Manifest: Codable, Sendable, Equatable {
     public var interruption: String?
     public var audioEndedAt: Double?
     public var partial: Bool?
+    /// False leaves the words off the saved frames. The setting when the recording was made.
+    public var subtitles: Bool?
     public var date: Date
     public var duration: Double
     public var width: Int

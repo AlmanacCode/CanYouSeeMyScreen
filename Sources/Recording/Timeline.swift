@@ -13,7 +13,7 @@ struct Moment: Codable {
 }
 
 struct Brief {
-    static let instructions = "Everything needed is in this file and the frames it lists. Open those frames together; do not read other files in this folder."
+    static let instructions = "Start with the listed frames. For a missing transition, use `cysms . 0..2` with the relevant seconds. Add `--video` for motion."
     static func budget(_ duration: Double) -> Int { max(1, Int(min(12, duration / 6).rounded())) }
 
     let take: Recording
@@ -176,6 +176,22 @@ struct Brief {
         if take.transcript.partial == true || take.manifest.partial == true { issues.append("Partial transcript.") }
         if estimated { issues.append("Speech times are approximate.") }
         if !issues.isEmpty { lines.append(issues.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")) }
+        let presses = take.events.clicks.filter(\.down)
+        if !presses.isEmpty {
+            // A change detector can miss a click with no visible result.
+            // Keep a bounded list of real input timestamps for close-ups.
+            let samples = presses.prefix(12).map { click in
+                let name = switch click.button {
+                case 0: "left"
+                case 1: "right"
+                default: "button \(click.button)"
+                }
+                return "\(name) \(seconds(click.point.time))s"
+            }
+            let omitted = presses.count - samples.count
+            let more = omitted == 0 ? "" : " (+\(omitted) more)"
+            lines.append("Mouse down · " + samples.joined(separator: ", ") + more)
+        }
         if frames.isEmpty { lines.append("Frames are being prepared. Run `cysms REC` again in a moment.") }
         lines.append("")
         for (i, row) in moments(frames).enumerated() {
@@ -187,5 +203,20 @@ struct Brief {
         if frames.isEmpty && words.isEmpty { lines.append("No speech recorded.") }
         lines += ["", "For another moment, run `cysms . \(seconds(min(2, take.manifest.duration / 2)))` in this folder.", ""]
         return lines.joined(separator: "\n")
+    }
+}
+
+extension Recording {
+    /// The transcript as a player lights it up: word by word, or a sentence at a time where the
+    /// times are only estimates.
+    public var spoken: [Word] {
+        let brief = Brief(self)
+        return brief.sentences.flatMap { range -> [Word] in
+            let words = Array(brief.words[range])
+            guard words.contains(where: { $0.interpolated == true }), let first = words.first, let last = words.last
+            else { return words }
+            return [Word(text: words.map(\.text).joined(separator: " "), start: first.start, end: last.end,
+                         interpolated: true)]
+        }
     }
 }

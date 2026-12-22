@@ -8,6 +8,7 @@ struct RecordingMedia: Sendable {
     let pointer: [Point]
     let duration: Double
     let peaks: [CGFloat]
+    var spoken = [Word]()
     static func read(_ folder: URL) async throws -> Self {
         try await Task.detached(priority: .userInitiated) {
             let take = try Reader().read(folder)
@@ -61,7 +62,7 @@ struct RecordingMedia: Sendable {
             let peak = max(0.0001, bins.max() ?? 0)
             return Self(
                 movie: movie, pointer: take.events.pointer, duration: duration,
-                peaks: bins.map { CGFloat(sqrt($0 / peak)) })
+                peaks: bins.map { CGFloat(sqrt($0 / peak)) }, spoken: take.spoken)
         }.value
     }
     func point(at t: Double, in rect: CGRect) -> CGPoint? {

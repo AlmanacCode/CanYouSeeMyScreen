@@ -1,10 +1,11 @@
 import Capture
 import Foundation
-import Recording
+@testable import Recording
 import Shortcut
 import Testing
 
 @testable import App
+@testable import Transcription
 
 @Test @MainActor func preferencesSurviveRelaunch() throws {
     let name = UUID().uuidString
@@ -15,14 +16,42 @@ import Testing
     settings.height = 720
     settings.fps = 60
     settings.microphone = "test"
-    settings.days = 7
+    #expect(settings.hours == 24 && settings.subtitles)
+    settings.hours = 168
+    settings.subtitles = false
     settings.dock = true
     settings.letter = "S"
     settings.shortcut = try #require(Shortcut(flags: [.maskControl, .maskAlternate], key: 1))
     let fresh = Preferences(UserDefaults(suiteName: name)!)
     #expect(fresh.capture == Capture.Settings(resolution: .hd, rate: .high, microphone: "test"))
-    #expect(fresh.days == 7 && fresh.dock)
+    #expect(fresh.hours == 168 && fresh.dock && !fresh.subtitles)
     #expect(fresh.labels == ["control", "option", "S"])
+}
+
+@Test @MainActor func retentionUpgradesNeverShortenAnExistingPolicy() {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = Preferences(defaults)
+    for (days, expected) in [(0, 0), (1, 24), (7, 168), (30, 720), (2, 0)] {
+        defaults.set(days, forKey: "retention")
+        #expect(settings.hours == expected)
+    }
+    defaults.removeObject(forKey: "retention")
+    for key in ["setupComplete", "setupCheckpoint", "setupAgents", "hasRecorded"] {
+        defaults.set(true, forKey: key)
+        #expect(settings.hours == 0)
+        defaults.removeObject(forKey: key)
+    }
+    settings.initializeRetention()
+    defaults.set(true, forKey: "setupComplete")
+    #expect(Preferences(defaults).hours == 24)
+    defaults.set(30, forKey: "retention")
+    for hours in [0, 12, 24, 240] {
+        settings.hours = hours
+        settings.initializeRetention()
+        #expect(Preferences(defaults).hours == hours)
+    }
 }
 
 @Test func listingReadsMetadataAndProtectsUnrelatedFolders() async throws {
@@ -73,29 +102,63 @@ import Testing
     #expect(recorder.settings == new)
 }
 
+/// Recordings of the given ages, with a folder standing in for the Trash. Nothing leaves `base`.
+private struct Shelf {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    var root: URL { base.appending(path: "library") }
+    var trash: URL { base.appending(path: "trash") }
+    let archive: Archive
+
+    init(hoursOld ages: [Double]) throws {
+        let trash = base.appending(path: "trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        archive = Archive(root: base.appending(path: "library")) { folder in
+            let target = trash.appending(path: folder.lastPathComponent)
+            try FileManager.default.moveItem(at: folder, to: target)
+            return target
+        }
+        for age in ages {
+            let writer = try Writer(root: root)
+            try Data().write(to: writer.movie)
+            _ = try writer.publish(
+                .init(
+                    manifest: .init(
+                        date: .now.addingTimeInterval(-3600 * age), duration: 1, width: 1, height: 1),
+                    transcript: .init(text: String(age), words: []),
+                    events: .init(pointer: [], clicks: [], strokes: [])), subtitles: true)
+        }
+    }
+    func remove() { do { try FileManager.default.removeItem(at: base) } catch { Issue.record(error) } }
+    var trashed: [String] { get throws { try FileManager.default.contentsOfDirectory(atPath: trash.path).sorted() } }
+    func texts() async throws -> [String] { try await archive.list().clips.map(\.text) }
+}
+
+/// The real windows over a temporary library and their own preferences.
+@MainActor private func windows(_ shelf: Shelf, _ defaults: UserDefaults) async throws -> AppWindows {
+    let result = AppWindows(Coordinator(), prefs: Preferences(defaults), archive: shelf.archive)
+    result.clips = try await shelf.archive.list().clips
+    result.view.reload()
+    return result
+}
+private func isolatedDefaults() -> (UserDefaults, () -> Void) {
+    let name = UUID().uuidString
+    let defaults = UserDefaults(suiteName: name)!
+    return (defaults, { defaults.removePersistentDomain(forName: name) })
+}
+
 @Test @MainActor func retentionMovesOnlyExpiredUnusedRecordingsToTrash() async throws {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { do { try manager.removeItem(at: root) } catch { Issue.record(error) } }
-    let archive = Archive(root: root)
+    let shelf = try Shelf(hoursOld: [0, 5, 7, 8, 9])
+    defer { shelf.remove() }
+    let archive = shelf.archive
     let retention = Retention()
-    for age in [0, 8, 9, 10] {
-        let writer = try Writer(root: root)
-        try Data().write(to: writer.movie)
-        _ = try writer.publish(
-            .init(
-                manifest: .init(
-                    date: .now.addingTimeInterval(-86400 * Double(age)), duration: 1, width: 1, height: 1),
-                transcript: .init(text: String(age), words: []),
-                events: .init(pointer: [], clicks: [], strokes: [])))
-    }
     let oldest = try #require(try await archive.list().clips.last)
     for name in [RecordingFile.frames.rawValue, RecordingFile.cache.rawValue] {
         try manager.createDirectory(at: oldest.url.appending(path: name), withIntermediateDirectories: false)
     }
     let link = oldest.url.appending(path: RecordingFile.frames.rawValue)
     try manager.removeItem(at: link)
-    try manager.createSymbolicLink(at: link, withDestinationURL: root)
+    try manager.createSymbolicLink(at: link, withDestinationURL: shelf.root)
     await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
     try manager.removeItem(at: link)
     try manager.createDirectory(at: link, withIntermediateDirectories: false)
@@ -103,22 +166,142 @@ import Testing
     try Data().write(to: extra)
     await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
     try manager.removeItem(at: extra)
+    for name in ["frames/notes.txt", "data/.cache/notes.mp4"] {
+        let note = oldest.url.appending(path: name)
+        try Data([42]).write(to: note)
+        await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
+        #expect(try Data(contentsOf: note) == Data([42]))
+        try manager.removeItem(at: note)
+    }
     let clips = try await archive.list().clips
     // A frame published after the list was drawn changes size but not identity.
-    let frame = oldest.url.appending(path: RecordingFile.frames.rawValue).appending(path: "000.000.png")
-    try Data([1, 2, 3]).write(to: frame)
-    let playing = clips[1].url
-    let selected = clips[2].url
-    let kept = try await retention.expire(clips, days: 0, in: archive) { [] }
-    #expect(kept.isEmpty)
-    let moved = try await retention.expire(clips, days: 7, in: archive) { [playing, selected] }
+    let frame = Moment(time: 0, hasFrame: true)
+    try Data([1, 2, 3]).write(to: oldest.url.appending(path: frame.path))
+    let index = IndexState(source: try IndexState.fingerprint(oldest.url), rows: [frame])
+    try JSONEncoder().encode(index).write(to: oldest.url.appending(path: RecordingFile.index.rawValue))
+    let unknown = link.appending(path: "999.999.png")
+    try Data([42]).write(to: unknown)
+    await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
+    try manager.removeItem(at: unknown)
+    let inUse: Set = [clips[2].url, clips[3].url]
+    #expect(try await retention.expire(clips, hours: 0, in: archive) { [] }.isEmpty)
+    #expect(try await retention.expire(clips, hours: 10, in: archive) { [] }.isEmpty)
+    let moved = try await retention.expire(clips, hours: 6, in: archive) { inUse }
     #expect(retention.moving.isEmpty)
-    let item = try #require(moved.first)
-    #expect(moved.count == 1)
-    #expect(try Reader().read(item).transcript.text == "10")
-    #expect(try await archive.list().clips.map(\.url) == Array(clips.prefix(3)).map(\.url))
-    // Remove only the fixture returned by Finder, after verifying its contents.
-    if try Reader().read(item).transcript.text == "10" { try manager.removeItem(at: item) }
+    #expect(moved.map(\.clip.text) == ["9.0"])
+    #expect(try await shelf.texts() == ["0.0", "5.0", "7.0", "8.0"])
+}
+
+@Test @MainActor func keptRecordingsNeverExpireAndKeepTheirFrames() async throws {
+    let shelf = try Shelf(hoursOld: [30, 40])
+    defer { shelf.remove() }
+    let clips = try await shelf.archive.list().clips
+    let source = try Data(contentsOf: clips[0].url.appending(path: RecordingFile.manifest.rawValue))
+    try await shelf.archive.keep(clips[0].url, true)
+    await #expect(throws: Archive.Failure.changed) { try await shelf.archive.delete(clips[0]) }
+    let marked = try await shelf.archive.list().clips
+    #expect(marked.map(\.kept) == [true, false])
+    // Changing the manifest would rebuild every frame.
+    #expect(try Data(contentsOf: clips[0].url.appending(path: RecordingFile.manifest.rawValue)) == source)
+    _ = try await Retention().expire(marked, hours: 1, in: shelf.archive) { [] }
+    #expect(try await shelf.texts() == ["30.0"])
+    try await shelf.archive.keep(clips[0].url, false)
+    #expect(try await shelf.archive.list().clips.map(\.kept) == [false])
+}
+
+@Test func timeLeftReadsInDaysHoursAndMinutes() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    func left(_ age: Double, _ hours: Int, kept: Bool = false) -> String {
+        var clip = Clip(
+            url: URL(filePath: "/clip"), date: now.addingTimeInterval(-60 * age), duration: 1, text: "", bytes: 0)
+        clip.kept = kept
+        return clip.left(after: hours, now: now).text
+    }
+    #expect(left(0, 168) == "7 days left")
+    #expect(left(1, 24) == "23 hours left")
+    #expect(left(24 * 60 - 61, 24) == "1 hour left")
+    #expect(left(24 * 60 - 14.5, 24) == "15 min left")
+    #expect(left(24 * 60 + 5, 24) == "1 min left")
+    #expect(left(9000, 24, kept: true) == "Kept")
+    #expect(left(9000, 0) == "")
+}
+
+@Test @MainActor func undoBringsRecordingsBackFromTheTrash() async throws {
+    let shelf = try Shelf(hoursOld: [1, 2])
+    let (defaults, clear) = isolatedDefaults()
+    defer { shelf.remove(); clear() }
+    let app = try await windows(shelf, defaults)
+    let before = app.clips
+    await app.remove(before).value
+    #expect(app.clips.isEmpty)
+    #expect(try shelf.trashed.count == 2)
+    #expect(app.view.offer?.text == "2 recordings moved to Trash")
+
+    // A new recording has taken the first one's name in the meantime.
+    let taken = before[0].url
+    try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: false)
+    let trashed = before.map { Trashed(clip: $0, url: shelf.trash.appending(path: $0.url.lastPathComponent)) }
+    await app.undo(trashed).value
+    #expect(app.clips.map(\.text) == before.map(\.text))
+    #expect(app.clips.map(\.identity) == before.map(\.identity))
+    #expect(app.clips[0].url.lastPathComponent == taken.lastPathComponent + "-2")
+    #expect(app.clips[1].url.lastPathComponent == before[1].url.lastPathComponent)
+    #expect(try shelf.trashed.isEmpty)
+
+    await app.undo([trashed[0]]).value
+    #expect(app.view.notice == "Couldn’t undo. The Trash was emptied.")
+}
+
+@Test @MainActor func aShorterTimeAsksBeforeItDeletes() async throws {
+    let shelf = try Shelf(hoursOld: [1, 8, 9])
+    let (defaults, clear) = isolatedDefaults()
+    defer { shelf.remove(); clear() }
+    let app = try await windows(shelf, defaults)
+    let late = try #require(app.changeRetention(to: 6))
+    #expect(late.map(\.text) == ["8.0", "9.0"])
+    #expect(app.prefs.hours == 24)
+    #expect(try shelf.trashed.isEmpty)
+
+    // Delete them, then undo: the recordings and the earlier time both come back.
+    await app.deleteOverdue(late, changingTo: 6).value
+    #expect(app.prefs.hours == 6)
+    #expect(try shelf.trashed.count == 2)
+    let offer = try #require(app.view.offer)
+    offer.run()
+    #expect(app.prefs.hours == 24)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while try await shelf.texts().count < 3, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try await shelf.texts() == ["1.0", "8.0", "9.0"])
+
+    // Keep them: the new time applies and nothing is deleted.
+    app.clips = try await shelf.archive.list().clips
+    let again = try #require(app.changeRetention(to: 6))
+    await app.keep(again, true, thenAfter: 6).value
+    #expect(app.prefs.hours == 6)
+    #expect(try await shelf.archive.list().clips.map(\.kept) == [false, true, true])
+    #expect(try shelf.trashed.isEmpty)
+
+    // Letting one go warns first. It stays until the bar closes.
+    await app.keep([app.clips[2]], false).value
+    #expect(try await shelf.texts().count == 3)
+    #expect(app.view.offer?.action == "Keep")
+    app.view.closeOffer()
+    await app.readTask?.value
+    #expect(try await shelf.texts() == ["1.0", "8.0"])
+}
+
+@Test func onlyAnActiveBindingIsAClash() {
+    let keys: Set<UInt16> = [59, 63]
+    let push = WisprBinding(keys: [63], action: "ptt")
+    let off = [push, WisprBinding(keys: keys, action: "lens", active: false)]
+    #expect(Clash.find(keys, bindings: off, clickyIsOpen: false) == nil)
+    let on = Clash.find(keys, bindings: [push, WisprBinding(keys: keys, action: "lens")], clickyIsOpen: true)
+    #expect(on?.app == .wispr)
+    #expect(on?.title(["function", "control"]) == "Wispr Flow uses function + control too")
+    #expect(on?.detail == "Holding them opens Lens in Wispr Flow as well as starting a recording.")
+    let clicky = Clash.find(keys, bindings: off, clickyIsOpen: true)
+    #expect(clicky?.title(["function", "control"]) == "HeyClicky may use function + control too")
+    #expect(Clash.find([58, 59], bindings: off, clickyIsOpen: true) == nil)
 }
 
 @Test func recordingNotesPreserveEveryReason() async throws {
@@ -137,34 +320,22 @@ import Testing
 }
 
 @Test @MainActor func confirmedBatchExcludesRetentionAndReleasesOnFailure() async throws {
-    let manager = FileManager.default
-    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { do { try manager.removeItem(at: root) } catch { Issue.record(error) } }
-    let archive = Archive(root: root)
+    let shelf = try Shelf(hoursOld: [50, 60, 70])
+    defer { shelf.remove() }
     let retention = Retention()
-    for i in 0..<3 {
-        let writer = try Writer(root: root)
-        try Data().write(to: writer.movie)
-        _ = try writer.publish(.init(
-            manifest: .init(date: Date(timeIntervalSince1970: Double(60 * i)), duration: 1, width: 1, height: 1),
-            transcript: .init(text: String(i), words: []),
-            events: .init(pointer: [], clicks: [], strokes: [])))
-    }
-    let clips = try await archive.list().clips
+    let clips = try await shelf.archive.list().clips
     try #require(clips.count == 3)
     let batch = retention.reserve(clips)
     #expect(retention.moving == Set(clips.map(\.url)))
     #expect(retention.reserve(clips).isEmpty)
-    #expect(try await retention.expire(clips, days: 1, in: archive) { [] }.isEmpty)
-    let replaced = clips[0].movie
-    try Data().write(to: replaced, options: .atomic)
-    do {
-        _ = try await retention.moveReserved(batch, in: archive)
-        Issue.record("A replaced movie must stay in place.")
-    } catch let error as Retention.Failure {
-        #expect(error.localizedDescription.contains(clips[0].url.lastPathComponent))
-        #expect(error.cause is Archive.Failure)
-    }
+    #expect(try await retention.expire(clips, hours: 24, in: shelf.archive) { [] }.isEmpty)
+    try Data().write(to: clips[1].movie, options: .atomic)
+    let result = await retention.moveReserved(batch, in: shelf.archive)
+    // The one moved before the replaced movie can still be undone.
+    #expect(result.trashed.map(\.clip.text) == ["50.0"])
+    let failure = try #require(result.failure)
+    #expect(failure.localizedDescription.contains(clips[1].url.lastPathComponent))
+    #expect(failure.cause is Archive.Failure)
     #expect(retention.moving.isEmpty)
-    #expect(try await archive.list().clips.map(\.url) == clips.map(\.url))
+    #expect(try await shelf.texts() == ["60.0", "70.0"])
 }

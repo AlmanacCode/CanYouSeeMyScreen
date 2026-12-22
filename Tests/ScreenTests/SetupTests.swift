@@ -33,7 +33,7 @@ import Testing
 
 private let exampleFolder = URL(filePath: "/tmp/2026-12-20-0941")
 
-@Test func allPracticeTakesAdvanceEvenWithoutSpeechOrMovement() {
+@Test func savedPracticeRequiresSpaceOnlyForHandsFree() {
     for (start, destination) in [
         (Stage.tryHold, Stage.tryReplay), (.drawAsk, .drawReplay),
         (.juniperHold, .manual), (.handsHold, .handsStopped),
@@ -51,7 +51,13 @@ private let exampleFolder = URL(filePath: "/tmp/2026-12-20-0941")
             flow.shortcut(.up)
             #expect(flow.awaiting != nil)
             let result = flow.result(.saved(.init(folder: exampleFolder, text: "", copied: true)))
-            #expect(result.next == destination)
+            if start == .handsHold && !locked {
+                #expect(result.next == .handsHold)
+                #expect(flow.stage == .handsHold)
+                #expect(result.notice != nil)
+            } else {
+                #expect(result.next == destination)
+            }
             #expect(flow.awaiting == nil)
             #expect(flow.transcript.isEmpty)
         }
@@ -108,13 +114,32 @@ private let exampleFolder = URL(filePath: "/tmp/2026-12-20-0941")
     }
 }
 
-@Test func savingWithoutCopyStillCompletesPractice() {
+@Test func savingWithoutCopyOffersRetry() {
     var flow = SetupFlow(stage: .juniperHold)
     flow.shortcut(.down)
     flow.shortcut(.up)
     let result = flow.result(.saved(.init(folder: exampleFolder, text: "", copied: false)))
-    #expect(result.next == .pasted)
-    #expect(flow.draft == Library.paste("", folder: exampleFolder).trimmingCharacters(in: .newlines))
+    #expect(result.next == .juniperHold)
+    #expect(result.notice != nil)
+    #expect(flow.draft.isEmpty)
+}
+
+@Test func practiceRequiresTheCompleteRecordingExactlyOnce() {
+    var flow = SetupFlow(stage: .juniperHold)
+    flow.shortcut(.down)
+    flow.shortcut(.up)
+    flow.paste(exampleFolder.lastPathComponent)
+    flow.stage = flow.result(.saved(.init(folder: exampleFolder, text: "Try this.", copied: true))).next
+    #expect(flow.stage == .manual)
+    #expect(flow.paste("Try this.") != nil)
+    #expect(flow.paste(Library.paste("", folder: exampleFolder)) != nil)
+    #expect(flow.stage == .manual)
+    #expect(flow.draft.isEmpty)
+    let expected = Library.paste("Try this.", folder: exampleFolder)
+    flow.paste(expected)
+    flow.paste(expected)
+    #expect(flow.draft == expected)
+    #expect(flow.stage == .pasted)
 }
 
 @MainActor @Test func recordingDefaults() {
@@ -156,9 +181,11 @@ private let exampleFolder = URL(filePath: "/tmp/2026-12-20-0941")
     view.flow.shortcut(.down)
     view.flow.shortcut(.up)
     #expect(view.accessibilityRole() == .textArea)
+    #expect(view.accessibilitySelectedTextRange() == NSRange(location: 0, length: 0))
     view.receivePaste("A request.")
+    #expect(view.accessibilitySelectedTextRange() == NSRange(location: 10, length: 0))
     #expect(view.accessibilityValue() as? String == "A request.")
-    let suffix = Library.paste("", folder: exampleFolder)
+    let suffix = "\n" + Library.paste("", folder: exampleFolder)
     view.receivePaste(suffix)
     #expect(view.accessibilityValue() as? String == "A request." + suffix)
     let result = view.flow.result(.saved(.init(

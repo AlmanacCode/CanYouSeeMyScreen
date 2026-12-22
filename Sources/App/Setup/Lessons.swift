@@ -6,7 +6,7 @@ extension SetupView {
         Canvas.card(Layout.tryCard)
         Canvas.keyboard(y: Layout.deckY, keys: flow.keys, paint: paint)
         if stage == .tryHold {
-            spokenText("Hold fn and control", Layout.tryTitle, 400, 310.2)
+            spokenText("Hold function and control", Layout.tryTitle, 400, 310.2)
         } else {
             Canvas.speech("Say “Can you see my screen?”", Layout.tryTitle, 310.2, elapsed)
         }
@@ -16,15 +16,15 @@ extension SetupView {
     }
 
     var stopCue: String {
-        flow.locked ? "Press fn and control to stop." : "Let go when you’re done."
+        flow.locked ? "Press function to stop." : "Let go when you’re done."
     }
 
     func drawLesson() {
         let ask = stage == .drawAsk
         let dy = ask ? Layout.keyboardInset : 0
         Canvas.card(Layout.drawCard.insetBy(dx: 0, dy: dy))
-        spokenText("Move the pointer to draw", Layout.drawTitle, 400, 128.8 + dy)
-        spokenText(ask ? "Hold fn and control" : stopCue, Layout.drawCue, 400, 185.85 + dy)
+        spokenText(ask ? "Hold function and control" : "Move the pointer to draw", Layout.drawTitle, 400, 128.8 + dy)
+        spokenText(ask ? "Then move the pointer to draw." : stopCue, Layout.drawCue, 400, 185.85 + dy)
         if ask {
             Canvas.keyboard(y: Layout.lessonDeckY, keys: flow.keys, paint: paint)
         } else {
@@ -56,26 +56,23 @@ extension SetupView {
         button("Next", drawing ? 396.4 : 416.5, height: Layout.reviewButtonHeight, arrow: true)
     }
     func hands() {
-        let short = stage == .handsLocked || stage == .handsStopped
-        spokenText("Record hands-free", .title, 400, short ? 209.2 : 205.8)
+        Canvas.card(Layout.tryCard)
+        let cue: String
         switch stage {
-        case .handsLocked: spokenText("Let go. It keeps recording.", .hands, 400, 268.6)
-        case .handsStop:
-            spokenText("You’re still recording. Press", .hands, 305, 268.6)
-            Canvas.chord(422.5, 242.1, Layout.handsKey, paint: paint, keys: flow.keys)
-            spokenText("to stop.", .hands, 571, 268.6)
-        case .handsStopped:
-            spokenText("Recording stopped.", .hands, 400, 268.6)
-            button("Next", 327.7, arrow: true)
-        default:
-            spokenText("Hold", .hands, 216, 268.6)
-            Canvas.chord(
-                241.8, 242.1, Layout.handsKey, state: .resting,
-                paint: paint,
-                keys: flow.keys)
-            spokenText("and tap", .hands, 392, 268.6)
-            Canvas.key("space", in: Layout.space)
+        case .handsLocked: cue = "Let go of the keys. You’re still recording."
+        case .handsStop: cue = "Say “My hands are free.” Press function to stop."
+        case .handsStopped: cue = "Recording stopped."
+        case .handsHeld: cue = "Keep holding both keys and tap space."
+        default: cue = "Hold function and control, then tap space."
         }
+        let released = stage == .handsStop || stage == .handsStopped
+        Canvas.keyboard(
+            y: Layout.deckY, keys: released ? [] : flow.keys, paint: paint,
+            space: stage == .handsLocked ? .held : released ? nil : .hot,
+            highlight: released ? (stage == .handsStop ? .maskSecondaryFn : []) : [.maskSecondaryFn, .maskControl])
+        spokenText(stage == .handsStop ? "Recording hands-free" : "Record hands-free", Layout.tryTitle, 400, 310.2)
+        spokenText(cue, Layout.lessonBody, 400, 346.4, Paint.instruction)
+        if stage == .handsStopped { button("Next", 414, arrow: true) }
     }
     func practice() {
         let t = reduced ? 10 : elapsed
@@ -105,7 +102,7 @@ extension SetupView {
         case .receiving:
             spokenText("Finishing recording…", .guide, 400, 85)
         case .manual:
-            spokenText("Press Command-V to paste", .guide, 400, 85)
+            spokenText("Press ⌘V to paste", .guide, 400, 85)
         case .pasted:
             spokenText("Press", .guide, 312, 85)
             Canvas.key("return", in: Layout.enter, state: .guide)
@@ -132,7 +129,7 @@ extension SetupView {
         }
         let r = Layout.chatBox
         Canvas.box(r, Coast.corner, Paint.composer, Paint.keyBorder)
-        let text = stage == .manual ? flow.preview : flow.draft
+        let text = flow.draft
         if stage == .pasted { targets.append((.advance, Layout.enter)) }
         if text.isEmpty {
             Canvas.box(.init(x: 216, y: 393, width: 1.5, height: 18), 0, .white)
@@ -141,9 +138,9 @@ extension SetupView {
         instructions.append(text)
         let lines = text.split(whereSeparator: \.isNewline)
         let rows = lines.count > 3 ? [lines.first!] + Array(lines.suffix(2)) : Array(lines)
-        Canvas.group(stage == .manual ? 0.55 : 1) {
+        Canvas.group {
             for (i, line) in rows.enumerated() {
-                let path = line.hasPrefix("~/")
+                let path = line.hasPrefix("@~/")
                 let style = path ? Layout.path : Layout.message
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.lineBreakMode = path ? .byTruncatingMiddle : .byTruncatingTail

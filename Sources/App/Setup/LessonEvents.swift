@@ -25,7 +25,7 @@ extension SetupController {
         if event == .up || event == .cancel { recording = false }
         if before != stage {
             logStep(before, stage, "event " + String(describing: event))
-            entered = CACurrentMediaTime()
+            entered = clock()
         }
         if view.flow.awaiting != nil && stage != .receiving {
             view.notice = "Finishing recording…"
@@ -45,15 +45,16 @@ extension SetupController {
         recording = false
         let original = stage
         let result = view.flow.result(message)
-        guard case .saved(let take) = message else {
+        guard case .saved(let take) = message, !result.next.waiting else {
             let reason: String
             switch message {
+            case .saved: reason = "lesson retry"
             case .tooShort: reason = "report too short"
             case .cancelled: reason = "report cancelled"
             default: reason = "report failed"
             }
             logStep(original, stage, reason)
-            entered = CACurrentMediaTime()
+            entered = clock()
             services.listen(stage.waiting && flight.window.isKeyWindow)
             view.notice = result.notice
             view.needsDisplay = true

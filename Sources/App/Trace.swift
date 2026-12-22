@@ -27,12 +27,6 @@ struct Trace {
                      y: location.y - bounds.minY, width: bounds.width, height: bounds.height)
     }
 
-    mutating func sample(display: UInt32) {
-        guard let sample = Pointer.current(display: display) else { return }
-        if events.pointer.count == Self.pointLimit { events.pointer.removeFirst(Self.pointLimit / 4) }
-        events.pointer.append(point(sample))
-    }
-
     mutating func add(_ input: ShortcutMonitor.Input, display: UInt32, draw: (Point, Bool) -> Void) {
         let p = point(Pointer(location: input.location, time: input.timestamp, display: display))
         switch input.type {
@@ -41,6 +35,10 @@ struct Trace {
             if events.clicks.count == Self.pointLimit { events.clicks.removeFirst(Self.pointLimit / 4) }
             events.clicks.append(Click(point: p, button: input.button, down: down))
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            if let last = events.pointer.last, last.display == p.display, last.x == p.x,
+               last.y == p.y, last.width == p.width, last.height == p.height { return }
+            if events.pointer.count == Self.pointLimit { events.pointer.removeFirst(Self.pointLimit / 4) }
+            events.pointer.append(p)
             move(p, draw: draw)
         default: break
         }

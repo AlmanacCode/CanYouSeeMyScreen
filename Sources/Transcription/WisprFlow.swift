@@ -15,20 +15,21 @@ import AppKit
 
     // Fn may already have started push-to-talk before Control arrived.
     // Apple selection must never open a link or start a Wispr session.
-    public static func dismissPushToTalk(
-        firstFn: Date?, minimumHold: Duration, log: @escaping (String) -> Void
-    ) -> Task<Void, Never>? {
+    public func dismissPushToTalk(minimumHold: Duration) -> Task<Void, Never>? {
         guard let firstFn, let helper = NSRunningApplication.runningApplications(
-            withBundleIdentifier: bundle + ".accessibility-mac-app").first else { return nil }
-        let paste = FlowPaste(pid: helper.processIdentifier, suppress: true)
+            withBundleIdentifier: Self.bundle + ".accessibility-mac-app").first else { return nil }
+        let paste = FlowPaste(pid: helper.processIdentifier)
+        registration = paste
+        insertion = .pending
         return Task {
             defer { paste.retire() }
             do {
+                var delay = Duration.milliseconds(12)
                 repeat {
                     guard !Task.isCancelled, paste.currentGesture else { return }
                     let prefs = try FlowPreferences.read()
                     if let active = prefs.activeDictationSession {
-                        guard active.matches(firstFn) else { return }
+                        guard active.startedSince(firstFn) else { return }
                         paste.follow()
                         // A slip releases Fn naturally. Never inject Escape
                         // before the take has cleared its minimum hold.
@@ -37,12 +38,34 @@ import AppKit
                               try FlowPreferences.read().activeDictationSession?.uuid == active.uuid else { return }
                         if try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
                             paste.dismiss()
-                            log("dismissed Fn session \(active.uuid)")
+                            log("requested dismissal")
+                            // An injected key is not proof of dismissal.
+                            while paste.currentGesture, !released {
+                                try await Task.sleep(for: .milliseconds(50))
+                                guard !released else { return }
+                                if try FlowPreferences.read().activeDictationSession == nil {
+                                    // A normal release clears active state too. Only
+                                    // acknowledge dismissal while Fn is still held.
+                                    if !released && paste.currentGesture {
+                                        insertion = .empty
+                                        log("dismissed during hold")
+                                    }
+                                    return
+                                }
+                            }
                         }
                         return
                     }
-                    try await Task.sleep(for: .milliseconds(12))
-                } while Date().timeIntervalSince(firstFn) < 0.35
+                    try await Task.sleep(for: delay)
+                    delay = min(delay * 2, .milliseconds(200))
+                    // A missing session can be a delayed start. If Fn is
+                    // bound, continue observing while the chord is held.
+                    if try !prefs.bindings().contains(where: { $0.active && $0.keys == [63] }) {
+                        insertion = .empty
+                        return
+                    }
+                } while !released
+                log("Fn session unresolved at release")
             } catch is CancellationError { return }
             catch { log("could not dismiss Fn session") }
         }
@@ -57,25 +80,46 @@ import AppKit
         return .stop
     }
 
-    public var helperSeen: Bool { registration?.seen == true }
-    public var autoPaste = true {
-        didSet { registration?.suppress = !autoPaste }
-    }
-    private var registration: FlowPaste?
+    fileprivate private(set) var premature = false
+    public var interceptedPaste: Bool { registration?.seen == true }
+    private let gesture = FlowPaste.gesture
+    public var superseded: Bool { gesture != FlowPaste.gesture }
     public var log: (String) -> Void = { _ in }
-    private var slip = false
-    public func suppressPaste(slip: Bool) {
-        self.slip = slip
-        current?.slip = slip
-        autoPaste = false
-        current?.paste.suppress = true
+    private var registration: FlowPaste?
+    fileprivate private(set) var slip = false
+    fileprivate private(set) var locked = false
+    fileprivate private(set) var released = false
+    fileprivate let firstFn: Date?
+    fileprivate let functionLast: Bool
+    private weak var take: FlowTake?
+    fileprivate private(set) var session: FlowSession?
+    fileprivate var activation = FlowActivation()
+    var insertion = FlowInsertion.idle
+
+    public init(firstFn: Date? = nil, functionLast: Bool = false) {
+        self.firstFn = firstFn
+        self.functionLast = functionLast
     }
 
-    private let firstFn: Date?
-    private var current: FlowTake?
-    private var locked = false
+    public func cancelGesture(slip: Bool) { self.slip = slip }
 
-    public init(firstFn: Date? = nil) { self.firstFn = firstFn }
+    public func lock(proxy: CGEventTapProxy? = nil) {
+        guard !locked else { return }
+        locked = true
+        promoteIfNeeded(proxy: proxy)
+    }
+
+    fileprivate private(set) var interrupted = false
+
+    public func release(saving: Bool, interrupted: Bool = false) {
+        released = true
+        self.interrupted = interrupted
+        // A failed writer can end the chord before speech startup.
+        if take == nil { registration?.retire() }
+        if saving && !interrupted { take?.requestStop() }
+    }
+
+    public var mayInsertWords: Bool { insertion.mayInsertWords && !interceptedPaste }
 
     private func check() throws -> (pid_t, FlowPreferences.Session?) {
         guard Self.installed else { throw FlowFailure.missing }
@@ -84,10 +128,6 @@ import AppKit
         let prefs = try FlowPreferences.read()
         guard prefs.user?.email?.isEmpty == false else { throw FlowFailure.signedOut }
         guard prefs.user?.localDataPolicy != "never_store" else { throw FlowFailure.historyUnavailable }
-        if let active = prefs.activeDictationSession {
-            // An old warm event cannot claim an unrelated later dictation.
-            guard active.matches(firstFn) else { throw FlowFailure.busy }
-        }
         guard let helper = NSRunningApplication.runningApplications(
             withBundleIdentifier: Self.bundle + ".accessibility-mac-app").first else { throw FlowFailure.helperUnavailable }
         return (helper.processIdentifier, prefs.activeDictationSession)
@@ -103,57 +143,168 @@ import AppKit
 
     public func prepare(locale: Locale, vocabulary: [String]) {}
 
-    public func lock() {
-        locked = true
-        current?.lock()
+    // The capture engine can still be starting when Space and Fn-up arrive.
+    // Bind a running hold on chord-down, outside the keyboard event tap.
+    public func prepareHold() {
+        guard !superseded, registration == nil, firstFn != nil else { return }
+        do {
+            let (pid, active) = try check()
+            guard let active else {
+                // Flow can publish its UUID after both Space and Fn-up. Arm
+                // the Space relay now, but do not claim a paste without a UUID.
+                if !functionLast { register(pid).prepareShortcut() }
+                return
+            }
+            guard let hold = FlowSession(active, firstFn: firstFn) else { return }
+            bind(hold, paste: register(pid))
+            log("bound pushToTalk at chord")
+        } catch { log("hold unavailable at chord") }
+    }
+
+    fileprivate func bind(_ hold: FlowSession, paste: FlowPaste) {
+        session = hold
+        insertion = .pending
+        paste.follow()
+        if hold.origin == .pushToTalk { paste.prepareShortcut() }
+        promoteIfNeeded()
+    }
+
+    // Respond to Space itself. Either the key or the UUID can arrive first.
+    private func promoteIfNeeded(proxy: CGEventTapProxy? = nil) {
+        guard locked, !released, activation.pending, let paste = registration, paste.currentGesture,
+              session?.origin != .handsFree else { return }
+        do {
+            let prefs = try FlowPreferences.read()
+            let bindings = try prefs.bindings()
+            let matches: Bool
+            if let session {
+                matches = prefs.activeDictationSession?.uuid == session.id
+            } else {
+                // Only relay the actual Space on a live Fn-first grip. Never
+                // synthesize a delayed toggle for an unknown session.
+                matches = proxy != nil && !functionLast && firstFn != nil
+                    && bindings.contains(WisprBinding(keys: [63], action: "ptt"))
+                    && (prefs.activeDictationSession?.startedSince(firstFn) ?? true)
+            }
+            guard matches, bindings.contains(WisprBinding(keys: [49, 63], action: "popo")) else {
+                log("lock unavailable")
+                return
+            }
+            guard activation.relaySpace({ paste.promote(proxy: proxy) }) else {
+                log("lock relay unavailable")
+                return
+            }
+            log(proxy == nil ? "lock requested after session arrived" : "lock forwarded in key order")
+        } catch { log("lock preferences unavailable") }
+    }
+
+    private func register(_ pid: pid_t) -> FlowPaste {
+        let paste = FlowPaste(pid: pid)
+        registration = paste
+        paste.observed = { [weak self] in
+            guard let self else { return }
+            premature = !released
+            log(premature ? "helper arrived during capture" : "helper intercepted")
+        }
+        return paste
     }
 
     public func start() async throws -> any TranscriptionSession {
-        let (pid, active) = try check()
-        let paste = FlowPaste(pid: pid, suppress: !autoPaste)
-        registration = paste
-        paste.observed = { [log] in log("helper paste seen") }
-        if active != nil { paste.follow() }
-        let history: WisprHistory
-        do { history = try await Task.detached { try WisprHistory() }.value }
+        guard !superseded else { throw FlowFailure.interrupted }
+        if let registration, session != nil {
+            let primed = FlowTake(paste: registration, owner: self)
+            take = primed
+            return primed
+        }
+        let pid: pid_t
+        let active: FlowPreferences.Session?
+        do { (pid, active) = try check() }
+        catch let error as FlowFailure {
+            switch error {
+            case .missing, .stopped, .signedOut: break
+            default: insertion = .pending
+            }
+            throw error
+        }
+        if firstFn != nil || active != nil { insertion = .pending }
+        let paste = registration ?? register(pid)
+        // Own the live shortcut before waiting for SQLite. Space and Fn-up
+        // can both arrive while the history database is opening.
+        let take = FlowTake(paste: paste, owner: self)
+        self.take = take
+        do { try await take.begin(active) }
         catch {
             paste.retire()
             throw error
         }
-        guard paste.currentGesture else { throw FlowFailure.interrupted }
-        let take = FlowTake(history: history, paste: paste)
-        take.slip = slip
-        take.log = log
-        current = take
-        do { try await take.begin(active, firstFn: firstFn) }
-        catch {
-            paste.retire()
-            throw error
-        }
-        take.reportSession()
-        if locked && !Task.isCancelled { take.lock() }
         return take
+    }
+}
+
+// Both Space and a start link can start hands-free mode. Choose a single
+// route before waiting for the companion to publish the session UUID.
+struct FlowActivation {
+    private enum Route { case space, link }
+    private var route: Route?
+    var pending: Bool { route == nil }
+
+    mutating func relaySpace(_ send: () -> Bool) -> Bool {
+        guard pending, send() else { return false }
+        route = .space
+        return true
+    }
+
+    mutating func requestLink() -> Bool {
+        guard pending else { return false }
+        route = .link
+        return true
+    }
+}
+
+// A timeout transfers transcription to Apple, never permission to type words.
+enum FlowInsertion {
+    case idle, pending, empty
+    var mayInsertWords: Bool { self == .pending }
+
+    mutating func observe(_ row: FlowRow?) {
+        guard let row else { return }
+        // A NULL status is normal while listening. A missing/busy read
+        // never proves the helper abandoned this UUID.
+        if row.status == "error" || row.status == "dismissed" || row.status == "no_audio"
+            || (row.status == "formatted" && row.result == "")
+            || (row.status == "raw_transcript" && row.raw == "" && row.formatted == "") {
+            self = .empty
+        }
+    }
+}
+
+/// Only a UUID observed during our press or after our own start request
+/// can be attached to a recording. A replacement never inherits ownership.
+struct FlowSession {
+    enum Origin { case pushToTalk, handsFree }
+    let id: String
+    let origin: Origin
+
+    init?(_ session: FlowPreferences.Session, firstFn: Date?, link: Date? = nil) {
+        if session.startedSince(link) { origin = .handsFree }
+        else if session.startedSince(firstFn) { origin = .pushToTalk }
+        else { return nil }
+        id = session.uuid
     }
 }
 
 @MainActor private final class FlowTake: TranscriptionSession {
     nonisolated let updates = AsyncStream<TranscriptUpdate> { $0.finish() }
-    private let history: WisprHistory
-    let paste: FlowPaste
-    var log: (String) -> Void = { _ in }
-    func reportSession() {
-        if let uuid { log("\(adopted ? "adopted" : "started") \(uuid)") }
-    }
-    private var uuid: String? {
-        didSet { if uuid != nil { paste.follow() } }
-    }
-    var slip = false
-    private var adopted = false
+    private let history = Task.detached { try WisprHistory() }
+    private let paste: FlowPaste
+    private let owner: WisprFlow
+    private var session: FlowSession? { owner.session }
+    private var stopping: Task<Void, Error>?
     private var ended = false
 
-    init(history: WisprHistory, paste: FlowPaste) {
-        self.history = history
+    init(paste: FlowPaste, owner: WisprFlow) {
         self.paste = paste
+        self.owner = owner
     }
 
     private func send(_ action: String) async throws {
@@ -164,51 +315,69 @@ import AppKit
             let app = try await NSWorkspace.shared.open(url, configuration: config)
             guard app.bundleIdentifier == WisprFlow.bundle else { throw FlowFailure.deliveryFailed }
         } catch {
-            log("link failed")
+            owner.log("link failed")
             throw FlowFailure.deliveryFailed
         }
     }
 
-    func begin(_ active: FlowPreferences.Session?, firstFn: Date?) async throws {
-        if let active {
-            uuid = active.uuid
-            adopted = true
+    private func follow(_ value: FlowPreferences.Session, link: Date? = nil) throws {
+        guard let session = FlowSession(value, firstFn: owner.firstFn, link: link) else {
+            throw FlowFailure.interrupted
+        }
+        owner.bind(session, paste: paste)
+        owner.log("following \(session.origin)")
+    }
+
+    func begin(_ initial: FlowPreferences.Session?) async throws {
+        if let initial, initial.startedSince(owner.firstFn) {
+            try follow(initial)
             return
         }
-        // Fn may already have reached Wispr. Allow that session to appear
-        // even on a slip so cancellation can dismiss its exact UUID.
-        if let firstFn {
-            try await Task {
-                while Date().timeIntervalSince(firstFn) < 0.35 {
-                    guard paste.currentGesture else { throw FlowFailure.interrupted }
-                    if let session = try FlowPreferences.read().activeDictationSession {
-                        guard session.matches(firstFn) else { throw FlowFailure.busy }
-                        uuid = session.uuid
-                        adopted = true
-                        return
-                    }
-                    try await Task.sleep(for: .milliseconds(12))
+        // The preceding tap can still be retiring. Its UUID can never
+        // become ours. Wait for replacement or idle, never send it a stop.
+        if initial != nil || (owner.firstFn != nil && !owner.functionLast) {
+            let deadline = ContinuousClock.now + .milliseconds(350)
+            var previous = initial?.uuid
+            repeat {
+                guard paste.currentGesture else { throw FlowFailure.interrupted }
+                if let active = try FlowPreferences.read().activeDictationSession {
+                    if active.startedSince(owner.firstFn) { return try follow(active) }
+                    previous = active.uuid
+                } else if previous != nil {
+                    owner.log("previous dictation retired")
+                    break
                 }
-            }.value
-            if adopted { return }
+                try await Task.sleep(for: .milliseconds(15))
+            } while !owner.released && .now < deadline
         }
-        // Never initiate a new dictation for an already cancelled take.
+        // Never start a new dictation if history is unavailable.
+        _ = try await history.value
         try Task.checkCancellation()
-        guard paste.currentGesture else { throw FlowFailure.interrupted }
-        // Once the link is dispatched, cancellation must wait for its UUID.
+        try await resolveActivation()
+    }
+
+    private func resolveActivation() async throws {
+        // Once sent, resolve either request even if release races the reply.
         try await Task {
-            guard paste.currentGesture else { throw FlowFailure.interrupted }
-            let start = Date().timeIntervalSince1970 * 1000
-            try await send("start")
+            guard !ended, paste.currentGesture else { throw FlowFailure.interrupted }
+            if let active = try FlowPreferences.read().activeDictationSession {
+                try follow(active)
+                return
+            }
+            owner.insertion = .pending
+            var start: Date?
+            if owner.activation.pending {
+                guard !owner.released, owner.activation.requestLink() else { throw FlowFailure.interrupted }
+                start = Date()
+                try await send("start")
+            } else {
+                owner.log("waiting for relayed Space")
+            }
             let deadline = ContinuousClock.now + .seconds(2)
             while .now < deadline {
                 guard paste.currentGesture else { throw FlowFailure.interrupted }
-                if let session = try FlowPreferences.read().activeDictationSession {
-                    if session.startTimestamp < floor(start) {
-                        guard session.matches(firstFn) else { throw FlowFailure.busy }
-                        adopted = true
-                    }
-                    uuid = session.uuid
+                if let active = try FlowPreferences.read().activeDictationSession {
+                    try follow(active, link: start)
                     return
                 }
                 try await Task.sleep(for: .milliseconds(15))
@@ -217,68 +386,83 @@ import AppKit
         }.value
     }
 
-    func lock() {
-        guard adopted, !ended else { return }
-        do {
-            let prefs = try FlowPreferences.read()
-            guard prefs.activeDictationSession?.uuid == uuid,
-                  try prefs.bindings().contains(WisprBinding(keys: [49, 63], action: "popo")) else { return }
-            paste.promote()
-            adopted = false
-        } catch { log("lock unconfirmed") }
-    }
-
     func append(_ chunk: AudioChunk) {}
 
     func cancel() async {
-        guard !ended, let uuid else { return }
+        guard !ended else { return }
         ended = true
-        paste.suppress = true
         defer { paste.retire() }
-        // The user’s Escape already reaches Wispr. Never inject another.
-        // Give it time to close before requesting a stop for a still-owned session.
+        guard let session else { return }
         await Task {
             do {
-                if !slip { try await Task.sleep(for: .milliseconds(200)) }
-                let active = try FlowPreferences.read().activeDictationSession
-                let owned = paste.currentGesture && active?.uuid == uuid
-                if WisprFlow.cancellation(adopted: adopted, slip: slip, owned: owned) == .stop {
-                    log("cancel stop link \(uuid)")
-                    try await send("stop")
+                let prefs = try FlowPreferences.read()
+                let active = prefs.activeDictationSession
+                let owned = paste.currentGesture && active?.uuid == session.id
+                if WisprFlow.cancellation(adopted: session.origin == .pushToTalk, slip: owner.slip, owned: owned) == .stop {
+                    if try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
+                        paste.dismiss()
+                        owner.log("requested dismissal")
+                    } else {
+                        try await send("stop")
+                    }
                 }
-            } catch { log("cancel failed") }
+            } catch { owner.log("cancel failed") }
         }.value
     }
 
-    func finish() async throws -> Transcript {
-        guard !ended, let uuid else { throw FlowFailure.interrupted }
-        ended = true
-        defer { paste.retire() }
-        return try await collect(uuid)
+    // Stop on key release. Encoding, local speech and the last microphone
+    // callback may finish later. All callers await the same request.
+    func requestStop() {
+        guard stopping == nil, let session else { return }
+        stopping = Task {
+            let active = try FlowPreferences.read().activeDictationSession?.uuid
+            guard active == session.id, paste.currentGesture else {
+                owner.log("session released")
+                return
+            }
+            owner.log("request stop")
+            try await send("stop")
+        }
     }
 
-    /// How long History may lag Wispr's own paste before the take falls
-    /// back to Apple. The row normally lands within about 35 ms of the paste;
-    /// a tighter bound sends healthy takes to the fallback.
-    static let historyAfterPaste: Duration = .milliseconds(400)
+    func finish() async throws -> Transcript {
+        // A lost key source cannot send Fn-up. The hands-free stop URL
+        // does not end push-to-talk. Dismiss only our own active UUID,
+        // then use the local audio to finish the interrupted recording.
+        if owner.interrupted {
+            await cancel()
+            throw FlowFailure.interrupted
+        }
+        guard !ended else { throw FlowFailure.interrupted }
+        ended = true
+        defer { paste.retire() }
+        guard let session else { throw FlowFailure.interrupted }
+        requestStop()
+        try await stopping?.value
+        return try await collect(session.id)
+    }
 
     private func collect(_ id: String) async throws -> Transcript {
-        let active = try FlowPreferences.read().activeDictationSession
-        guard active == nil || active?.uuid == id else { throw FlowFailure.interrupted }
-        log(active == nil ? "session released" : "request stop")
-        if active != nil { try await send("stop") }
-        var deadline = ContinuousClock.now + .seconds(2)
+        let history = try await history.value
+        // The helper can paste several seconds before its History row
+        // finishes. The two events share one budget regardless of order.
+        let deadline = ContinuousClock.now + .seconds(5)
         var lastStatus: String?
         while .now < deadline {
-            if paste.seen {
-                // The helper has already delivered words. Bound how long a
-                // lagging History commit can hold up the recording line.
-                deadline = min(deadline, .now + Self.historyAfterPaste)
-            }
             if let row = try await history.row(for: id) {
-                if row.status != lastStatus {
-                    lastStatus = row.status
-                    log("row \(row.status)")
+                let status = row.status ?? "NULL"
+                if status != lastStatus {
+                    lastStatus = status
+                    owner.log("row \(status)")
+                }
+                owner.insertion.observe(row)
+                if owner.premature { throw FlowFailure.interrupted }
+                if owner.insertion == .empty {
+                    if row.result == nil { throw FlowFailure.interrupted }
+                }
+                if row.status == nil {
+                    try await Task.sleep(for: .milliseconds(60))
+                    continue
                 }
                 if let text = row.result {
                     return Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")

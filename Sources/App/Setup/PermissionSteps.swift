@@ -23,35 +23,49 @@ extension SetupController {
         guide?.hide()
         guide = nil
         freshScreen = nil
+        switchedOn = nil
         probe?.cancel()
         probe = nil
-        flight.window.level = normalLevel
     }
 
     func watchPermissions() {
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 self?.pollPermission()
-                try? await Task.sleep(for: .milliseconds(175))
+                try? await Task.sleep(for: .seconds(self?.untilNextPoll ?? 0))
             }
         }
     }
+    var untilNextPoll: Double {
+        let now = clock()
+        // Keep up while the person drags System Settings, and end the settle on time.
+        let pause = guide != nil && now - settingsMoved < 0.5 ? 1.0 / 30 : 0.175
+        guard let switchedOn else { return pause }
+        return min(pause, max(0.01, switchedOn + HandoffTiming.settle - now))
+    }
     func pollPermission() {
-        guard swap == nil, let permission = stage.permission else { return }
-        guide?.follow(permission)
+        handoff.update()
+        defer { reshape() }
+        guard swap == nil else { return }
+        if stage == .login { pollLogin() }
+        guard let permission = stage.permission else { return }
         let live = grants.contains(permission)
+        // macOS offers Quit & Reopen itself. Point at that, and keep ours for later.
+        let reopen = !live && freshScreen == true
+        follow(
+            permission.rawValue,
+            reopen ? Self.reopenCue : SetupPermission.guidance,
+            { reopen ? Self.laterCue : permission.detail($0, found: $1) })
         if permission == .screen && !live {
             if UserDefaults.standard.bool(forKey: Self.directKey) {
                 UserDefaults.standard.removeObject(forKey: Self.directKey)
             }
-            if guide != nil && probe == nil && ContinuousClock.now >= nextProbe
-                && (NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-                    == SetupSettings.bundleID || NSApp.isActive)
-                && !SetupSettings.promptShowing()
+            if guide != nil && probe == nil && clock() >= nextProbe && !handoff.prompt
+                && (handoff.front != .other || handoff.settings == nil)
             {
-                nextProbe = .now + .seconds(1)
-                probe = Task { [weak self] in
-                    let fresh = await ScreenProbe.fresh()
+                nextProbe = clock() + 1
+                probe = Task { [weak self, services] in
+                    let fresh = await services.screenAfterReopening()
                     guard !Task.isCancelled, let self else { return }
                     self.probe = nil
                     freshScreen = fresh
@@ -63,23 +77,54 @@ extension SetupController {
             refused: services.microphone != .notDetermined,
             requested: guide != nil || (!view.allowed.contains(permission) && permission != .direct)
         )
-        if view.allowed.contains(permission) != live {
+        if view.allowed.contains(permission) != live && decision != .advance {
             if live { view.allowed.insert(permission) } else { view.allowed.remove(permission) }
             view.needsDisplay = true
         }
+        if decision != .advance { switchedOn = nil }
         switch decision {
         case .advance:
-            stopGuide()
-            NSApp.activate()
-            flight.window.makeKeyAndOrderFront(nil)
+            guard landed() else { return }
+            comeBack()
             completePermission()
         case .restart:
-            stopGuide()
-            NSApp.activate()
-            flight.window.makeKeyAndOrderFront(nil)
+            // The macOS offer sits on System Settings, so ours waits until that has closed.
+            guard handoff.settings == nil, !handoff.prompt,
+                clock() - settingsSeen >= HandoffTiming.gone, handoff.desk.settingsClosed
+            else { return }
+            comeBack()
             move(.reopen)
-        case .refused: if stage == .mic { move(.refused) }
+        case .refused:
+            if stage == .mic {
+                comeBack()
+                move(.refused)
+            }
         case .ask, .allowed: break
+        }
+    }
+    /// The person sees the switch land before the card grows back.
+    private func landed() -> Bool {
+        guard handoff.settings != nil else { return true }
+        let now = clock()
+        let start = switchedOn ?? now
+        switchedOn = start
+        return now - start >= HandoffTiming.settle - 0.001
+    }
+    func pollLogin() {
+        guard guide != nil, handoff.away else { return }
+        follow("Login Items & Extensions", SetupPermission.guidance, { progress, _ in progress })
+        if switchedOn != nil {
+            // Moving on also brings the window back.
+            if landed() { advance() }
+            return
+        }
+        guard probe == nil && clock() >= nextProbe else { return }
+        nextProbe = clock() + 0.35
+        probe = Task { [weak self, services] in
+            let enabled = await services.opensAtLogin()
+            guard !Task.isCancelled, let self else { return }
+            probe = nil
+            if enabled { switchedOn = clock() }
         }
     }
     func completePermission() {
@@ -104,8 +149,12 @@ extension SetupController {
                 return
             }
             requesting = true
+            handoff.begin()  // A macOS prompt, with no card.
             Task {
-                defer { requesting = false }
+                defer {
+                    requesting = false
+                    if handoff.away { comeBack() }
+                }
                 do {
                     try await ScreenProbe.direct(on: flight.window.screen?.id ?? CGMainDisplayID())
                     UserDefaults.standard.set(true, forKey: Self.directKey)
@@ -120,9 +169,11 @@ extension SetupController {
         }
         let current = stage
         stopGuide()
-        if current != .reopen {
+        // The first microphone request is a macOS prompt, with no trip to System Settings.
+        let prompt = current == .mic && services.microphone == .notDetermined
+        if current != .reopen && !prompt {
             guide = PermissionGuide()
-            flight.window.level = .normal
+            handoff.begin(card: flight.window.frame)
         }
         permissionRequest = Task { [weak self] in
             guard let self else { return }
@@ -132,7 +183,7 @@ extension SetupController {
                 pollPermission()
             } catch {
                 guard !Task.isCancelled else { return }
-                stopGuide()
+                comeBack()
                 view.notice = "Open System Settings and choose Privacy & Security."
                 view.needsDisplay = true
             }

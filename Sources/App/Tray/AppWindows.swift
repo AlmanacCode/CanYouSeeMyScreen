@@ -7,20 +7,29 @@ import Recording
 import ServiceManagement
 import Shortcut
 import Transcription
+import os
 
 @MainActor final class AppWindows: NSObject, NSWindowDelegate {
     let coordinator: Coordinator
     let prefs: Preferences
-    let archive = Archive()
+    let archive: Archive
     let retention = Retention()
     lazy var services = MacSetup(coordinator)
-    lazy var view = Desk(frame: CGRect(x: 0, y: 0, width: 876, height: 518))
+    lazy var view = Desk(frame: CGRect(origin: .zero, size: Desk.size))
     lazy var window = NSWindow(
         contentRect: view.bounds, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
         backing: .buffered, defer: false)
     lazy var tray = Tray(owner: self)
     var readTask: Task<Void, Never>?
     var captureTask: Task<Void, Never>?
+    /// Keep is being written to disk, so what the last listing said about these is out of date.
+    private var marking = Set<URL>()
+    /// Back from the Trash and about to grow into place.
+    private var returning = Set<URL>()
+    /// Deletes the next recording to run out of time, even if nobody opens the window.
+    private var dueTask: Task<Void, Never>?
+    /// Moves the time left along while someone is looking at it.
+    private var minute: Timer?
     var clips = [Clip]()
     var devices = [(String, String)]()
     var installed = Set<Int>()
@@ -53,10 +62,13 @@ import Transcription
     var login = false, wispr = false
     var permission: Stage?
     var global: Any?, local: Any?
-    var logo: NSImage?
     var fixture = false
-    init(_ coordinator: Coordinator, prefs: Preferences = Preferences()) {
+    /// The gallery holds the clock still.
+    var pictured: Date?
+    var now: Date { pictured ?? .now }
+    init(_ coordinator: Coordinator, prefs: Preferences = Preferences(), archive: Archive = Archive()) {
         self.prefs = prefs
+        self.archive = archive
         self.coordinator = coordinator
         super.init()
         view.owner = self
@@ -67,13 +79,12 @@ import Transcription
         ui.onMenu = { [weak self] in self?.tray.toggle() }
         ui.onMode = { [weak self] mode in
             guard let self else { return }
-            if mode != .idle { tray.hide() }
             if mode == .copied { refresh() }
         }
         NSApp.setActivationPolicy(prefs.dock ? .regular : .accessory)
         replaceShortcut(prefs.shortcut, start: false)
         global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.outside()
+            self?.tray.close()
         }
         local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown, .keyUp, .flagsChanged]) {
             [weak self] event in
@@ -94,7 +105,7 @@ import Transcription
                 return nil
             }
             if event.type == .leftMouseDown {
-                if event.window !== tray.panel && event.window !== ui.menuWindow { outside() }
+                if event.window !== tray.panel { tray.close() }
             } else if view.binding {
                 if event.type == .keyDown
                     && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
@@ -113,7 +124,7 @@ import Transcription
                 view.capture(event)
                 return nil
             } else if event.type == .keyDown && event.keyCode == 53 {
-                view.dismiss()
+                view.escape()
                 return nil
             } else if event.type == .keyDown && event.modifierFlags.contains(.command)
                 && event.charactersIgnoringModifiers == "w"
@@ -130,6 +141,8 @@ import Transcription
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(recheck), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
         Task { await Canvas.preload((0..<8).map { "agents" + String($0) }) }
         permission = checkPermission()
         if let issue = permission {
@@ -138,20 +151,13 @@ import Transcription
         }
         activated()
     }
-    func outside() {
-        let screen = NSScreen.pointer
-        if NotchGeometry(screen).cutout?.contains(NSEvent.mouseLocation) == true {
-            tray.toggle()
-        } else {
-            tray.close()
-        }
-    }
     @objc func recheck() {
         let previous = permission
         permission = checkPermission()
         if previous != nil, permission == nil, tray.content.issue != nil { tray.close() }
         view.needsDisplay = true
     }
+    @objc func woke() { refresh() }
     @objc func activated() {
         view.checkShortcut()
         permission = checkPermission()
@@ -173,6 +179,11 @@ import Transcription
         }
     }
     func replaceShortcut(_ chord: Shortcut, start: Bool) {
+        // Reset can replace the monitor directly, without entering shortcut capture.
+        guard !start || coordinator.phase.acceptsRecording else {
+            view.notice = "Wait until the recording finishes before changing the shortcut."
+            return
+        }
         let old = coordinator.shortcut
         let next = ShortcutMonitor(shortcut: chord) { [weak self] event, time in
             DispatchQueue.main.async {
@@ -231,20 +242,19 @@ import Transcription
             do {
                 let result = try await archive.list()
                 try Task.checkCancellation()
-                let changed = clips.isEmpty != result.clips.isEmpty
                 clips = result.clips
-                if changed && tray.target == 1 { tray.position() }
+                if !clips.isEmpty || result.failed > 0 { prefs.hasRecorded = true }
+                for url in returning { view.glide.place("gone." + url.path, at: 1) }
+                returning = []
                 view.failed.removeAll()
                 if result.failed > 0 {
                     view.notice = "Some recordings couldn’t be read. Check their folders in Finder."
                 }
                 view.reload()
                 tray.content.needsDisplay = true
-                _ = try await retention.expire(clips, days: prefs.days, in: archive) {
-                    var protected = self.view.chosen
-                    if let detail = self.view.detail { protected.insert(detail.url) }
-                    protected.formUnion(self.view.confirmation.map(\.url))
-                    return protected
+                defer { if !Task.isCancelled { waitForNext() } }
+                _ = try await retention.expire(clips, hours: prefs.hours, in: archive) {
+                    self.view.inUse.union(self.marking)
                 }
             } catch is CancellationError {
                 return
@@ -253,6 +263,14 @@ import Transcription
             } catch {
                 view.notice = "Couldn’t update Recordings. Check the folder in Finder."
             }
+        }
+    }
+    private func waitForNext() {
+        dueTask?.cancel()
+        guard let next = clips.compactMap({ $0.due(after: prefs.hours) }).filter({ $0 > .now }).min() else { return }
+        dueTask = Task {
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSinceNow + 1)) } catch { return }
+            refresh()
         }
     }
     func available(_ clip: Clip) -> Bool {
@@ -267,7 +285,6 @@ import Transcription
                 guard let original = removed[clip.url] else { return false }
                 return original.identity == clip.identity
             }
-            if clips.isEmpty && tray.target == 1 { tray.position() }
             view.reload()
         }
         view.focused = nil
@@ -275,20 +292,90 @@ import Transcription
         view.needsDisplay = true
         tray.content.needsDisplay = true
     }
-    func remove(_ items: [Clip]) {
+    /// Every deletion someone asks for goes through here, so every one can be undone.
+    @discardableResult func remove(_ items: [Clip], undoing earlier: (() -> Void)? = nil) -> Task<Void, Never> {
         let batch = retention.reserve(items)
-        guard !batch.isEmpty else { return }
-        Task {
-            do {
-                _ = try await retention.moveReserved(batch, in: archive)
-            } catch {
-                view.notice = error.localizedDescription
+        return Task {
+            guard !batch.isEmpty else { return }
+            // Let the tiles shrink away before the others close the gap.
+            if view.moves { try? await Task.sleep(for: .milliseconds(180)) }
+            let result = await retention.moveReserved(batch, in: archive)
+            if let failure = result.failure { view.notice = failure.localizedDescription }
+            guard !result.trashed.isEmpty else { return }
+            let n = result.trashed.count
+            view.present("\(n == 1 ? "Recording" : quantity(n, "recording")) moved to Trash", "Undo") { [weak self] in
+                earlier?()
+                self?.undo(result.trashed)
             }
         }
     }
+    @discardableResult func undo(_ trashed: [Trashed]) -> Task<Void, Never> {
+        Task {
+            do {
+                for item in trashed {
+                    returning.insert(try await archive.restore(item))
+                }
+            } catch Archive.Failure.emptied {
+                view.notice = "Couldn’t undo. The Trash was emptied."
+            } catch {
+                view.notice = "Couldn’t undo. Drag the recording out of the Trash."
+            }
+            refresh()
+            await readTask?.value
+        }
+    }
+    /// With `thenAfter`, the new time applies once the recordings are safely marked.
+    @discardableResult func keep(_ items: [Clip], _ on: Bool, thenAfter hours: Int? = nil) -> Task<Void, Never> {
+        let urls = Set(items.map(\.url))
+        marking.formUnion(urls)
+        for i in clips.indices where urls.contains(clips[i].url) { clips[i].kept = on }
+        view.reload()
+        let late = clips.filter { urls.contains($0.url) && $0.overdue(after: prefs.hours) }
+        if !late.isEmpty {
+            let one = late.count == 1
+            view.present(
+                "\(one ? "This recording is" : "These recordings are") past \(span(prefs.hours)), so "
+                    + "\(one ? "it" : "they") will be deleted.", "Keep", holding: Set(late.map(\.url))
+            ) { [weak self] in self?.keep(late, true) }
+        }
+        return Task {
+            guard !fixture else { return }
+            do {
+                for item in items { try await archive.keep(item.url, on) }
+                if let hours { prefs.hours = hours }
+                marking.subtract(urls)
+            } catch {
+                // They stay in `marking`, so what someone wanted to keep is not deleted.
+                view.notice = "Couldn’t save Keep. Check the folder in Finder."
+            }
+            refresh()
+            await readTask?.value
+        }
+    }
+    /// Changes how long recordings stay, unless that would delete some now. Then it returns those
+    /// and changes nothing.
+    func changeRetention(to hours: Int) -> [Clip]? {
+        let late = clips.filter { $0.overdue(after: hours) }
+        guard late.isEmpty else { return late }
+        prefs.hours = hours
+        refresh()
+        return nil
+    }
+    @discardableResult func deleteOverdue(_ late: [Clip], changingTo hours: Int) -> Task<Void, Never> {
+        let before = prefs.hours
+        // Reserve them before the new time applies, or automatic deletion would take them without an undo.
+        let removal = remove(late) { [weak self] in
+            self?.prefs.hours = before
+            self?.view.custom = CustomTime(before)
+        }
+        prefs.hours = hours
+        refresh()
+        return removal
+    }
     func open(_ page: Desk.Page) {
         tray.close()
-        if window.contentView !== view {
+        let firstOpen = window.contentView !== view
+        if firstOpen {
             window.isReleasedWhenClosed = false
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -296,33 +383,48 @@ import Transcription
             window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = view
             window.delegate = self
-            window.center()
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        }
+        // A single window follows the notch that opened it. Keep the person's
+        // placement when reopening on the same display.
+        let screen = NSScreen.pointer
+        if firstOpen || window.screen != screen {
+            let area = screen.visibleFrame
+            let origin = CGPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2)
+            window.setFrame(window.constrainFrameRect(CGRect(origin: origin, size: window.frame.size), to: screen),
+                            display: false)
         }
         view.navigate(page)
-        window.makeKeyAndOrderFront(nil)
+        minute?.invalidate()
+        minute = .scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.view.needsDisplay = true }
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
         refresh()
     }
     func windowWillClose(_ notification: Notification) {
-        view.dismiss()
+        minute?.invalidate()
+        view.navigate(view.page)
+        view.closeOffer()
         view.stopMotion()
     }
     func windowDidResignKey(_ notification: Notification) { view.cancelBinding() }
     func copy(_ clip: Clip) {
-        guard available(clip) else { return }
+        let log = Logger(subsystem: "dev.almanac.cysms", category: "library")
+        guard available(clip) else {
+            log.notice("Copy skipped because the recording changed")
+            open(.library)
+            view.notice = "That recording is no longer available. Choose another recording."
+            return
+        }
         do {
-            try RecordingPaste(.general).publish(Library.paste(clip.text, folder: clip.url))
-            if tray.panel.isVisible {
-                tray.close()
-                coordinator.indicator.show(.copied)
-                Task {
-                    try await Task.sleep(for: .seconds(1))
-                    if coordinator.indicator.showingCopy { coordinator.indicator.show(.idle) }
-                }
-            } else {
-                view.notice = "Copied"
-            }
+            try RecordingPaste(coordinator.clipboard).publish(RecordingPaste.message(text: clip.text, folder: clip.url))
+            if tray.isOpen { tray.content.confirmCopy(clip) } else { view.confirmCopy(clip) }
+            log.notice("Manual copy succeeded tray=\(self.tray.isOpen, privacy: .public)")
         } catch {
+            log.error("Manual copy failed code=\((error as NSError).code, privacy: .public)")
             open(.library)
             view.notice = "Couldn’t copy. Try Copy again."
         }

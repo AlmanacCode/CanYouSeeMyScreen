@@ -1,18 +1,88 @@
 # Wispr Flow and the clipboard
 
-## One session
+## Which dictation belongs to a take?
 
-The app reads the installed helper and preferences. The Fn event timestamp identifies the active push-to-talk session even if Control comes much later. When there is no matching session after the short adoption window, the app requests hands-free dictation. An unrelated active session is left alone. Lock promotes an adopted Fn session using the configured shortcut. An explicit cancellation dismisses the owned active UUID. For a slip, Fn release ends an adopted push-to-talk session without sending Escape. A hands-free session started through a link still needs a stop. When Apple is selected and Fn has already triggered Wispr, the app dismisses only the matching push-to-talk session and never opens a start link.
+**Measured on Dec 21.** Compared shortcut, take and Wispr events from
+`/usr/bin/log show --predicate 'subsystem == "dev.almanac.cysms"'` with
+History timestamps, statuses, durations and word counts from `sqlite3 -readonly`.
+History time and log time are proxies for the live settings and event clocks.
 
-A read-only SQLite connection looks up that UUID in History. A missing or processing row and a raw row with speech are pending. A raw row with empty ASR text or a no-audio row completes immediately as silence. A formatted row supplies the saved words. The history actor runs separately from capture. The writer needs the transcript before it can publish the final folder name. A missing result after two seconds or unavailable Wispr uses the already-running Apple recognizer and records the reason. When the helper key arrives before the row commits, the remaining history wait is capped at 100 ms. A helper event carries no UUID and never supplies transcript text.
+* Three refusals had nearby starts at −39, −37 and +2 ms from the logged
+  function press. The old 0…500 ms check rejects the first two in replay.
+  It accepts +2 ms. The actual active UUID and settings time at refusal
+  were not logged, so that refusal remains unexplained.
+* All three Space gestures reached lock. The first rows were dismissed,
+  NULL and NULL. One replacement started 391 ms after the chord and
+  finished formatted with 78 words. In another take Control followed
+  function by 153 ms, lock followed 370 ms later, two further rows were
+  NULL and the original UUID timed out after 2,018 ms.
+* This supports a startup race. It does not prove which physical key,
+  synthetic promotion or competing app cancelled Wispr. A session tap
+  cannot hide keys from earlier observers. HeyClicky reportedly shares
+  function + control. This change does not detect or reconfigure it.
 
-## Two applications insert text
+## Current recording contract
 
-For a spoken Wispr take the companion inserts the words. The keyboard tap observes its Command-V and lets it through. The editor still needs time to read the clipboard. The app checks the original text field for a change before posting the recording line. The backup is a formatted row with an observed editor change. A 250 ms limit bounds waiting for the edit. With automatic paste turned off, only the matching helper key pair is intercepted. A new Fn gesture retires that candidate.
+A hold starts with a real Function edge. Both modifier orders work. The
+second key starts screen capture. The time between keys has no upper limit.
+An active session that started before Function is ineligible. An older
+session can disappear while the previous tap retires. The recorder waits
+for the new UUID or an idle provider and never promotes or stops that old
+UUID. Session start dates come from Wispr. A clock discrepancy can still
+make a valid hold ineligible. The integration cannot prove which process
+initiated a concurrent start.
 
-Apple and silent takes insert the complete message once. A silent message begins with the recording label. The app checks the same focused accessibility element and process before posting Command-V to that process. A changed value containing the insertion confirms delivery within 350 ms. Secure input, a missing text target or missing access leaves a copy. Editors without readable accessibility values may receive text without confirming it.
+A cold start can defer speech startup past the first Space and Fn release.
+In the 20:35 live log the lock arrived 93 ms after chord-down, a key lifted
+17 ms later and the recorder first followed the hold about a second later.
+On chord-down the coordinator now binds an already visible matching UUID
+before starting the capture engine. The async recorder uses that same
+session and helper registration. This does not guarantee promotion when
+the UUID is still missing as the user lifts Fn.
 
-The clipboard ends with the full message. For two seconds after a spoken Wispr result the app watches for clipboard changes. This task is independent of the keyboard observer and remains alive after publication. It skips an intermediate clear, repairs returns to the old text, the exact current recording suffix or this dictation, and stops when it sees unrelated content. The next publication cancels the old watch. Another copy of precisely the previous text is indistinguishable from a restore. The clipboard has no atomic comparison and replacement. A delayed helper, a change of focus during delivery, non-text contents or another writer racing the write can still defeat the heuristic.
+The recorder remembers Space if it arrives before Wispr reports its UUID.
+Once both are known it requests promotion on that same hold. Release checks
+the current UUID and requests stop without waiting for local audio to drain.
+The matching History row is the only source of Wispr text. Apple runs on
+the recording audio and supplies local timing or fallback words.
+
+The app intercepts a matching companion Command-V and publishes one
+message with the complete transcript and folder. There is no suffix-only
+paste. When automatic insertion is uncertain it keeps the full message
+available to copy. An unreadable or secure target, a changed editor, or a
+moved selection prevents insertion. The app checks for the actual message
+in the editor after posting. It never repeats a paste on an uncertain result.
+
+## Which delays remain and why
+
+* 300 ms is the user gesture policy for a tap or a finger slip. Space
+  commits the hold immediately. See [shortcut audit](input-audit.md).
+* The 350 ms startup budget gives an asynchronous hold time to appear.
+  URL activation has a two-second response budget. Neither establishes
+  identity by itself. Polling exists because the installed provider
+  exposes no session callback to this app.
+* History has five seconds to finish even if the helper posts first.
+  The [receiver study](wispr-receiver-study.md) found formatted rows
+  arriving after the helper. One observed gap was 2,935 ms. The old
+  400 ms cap could discard the only transcript covering speech before
+  Control. Missing data cannot establish that a paste was abandoned.
+* If formatting arrives first, allow up to 250 ms for the intercepted key.
+  Expiry leaves a copy. Never infer that the editor already has the words.
+* Accessibility readback backs off from 16 ms to 512 ms. It can miss a
+  slow or transformed edit. Only the positive check reports success.
+* The companion can restore the prior clipboard after insertion. The
+  two-second watch repairs attributable temporary values and yields on a
+  new gesture, a manual copy or unrelated content. A copy identical to the
+  previous text and a third-party restoration remain indistinguishable.
+
+## Limits of this integration
+
+The companion's key carries its process ID, not a transcript UUID. Two
+overlapping dictations can race. A local configuration file, database
+and URL scheme are not a supported transactional API. Keep real-editor
+checks in [the live probe](../../Tests/Wispr/README.md) and record
+provider versions before shipping. The evidence below includes trials
+from earlier implementations and must not be treated as a release result.
 
 ## Evidence
 
@@ -57,3 +127,13 @@ The table shows the second take in each sequence. The last two columns come from
 | Spoken | 1929-4 | 470 | 524 | 994 | 103 |
 
 A separate setup observation saw 74 characters after a 97-character write. Length alone cannot identify the old value. In particular, it cannot distinguish a previous recording from the temporary suffix. The old watch retired on the first clipboard change. The revised watch survives an intermediate clear and known temporary writes. A genuinely newer unrelated copy ends it. The scratch results above verify these sequences, not the exact cause of the earlier observation.
+
+
+## Clipboard handoff test
+
+The isolated pasteboard test `newerCopyWinsAtCommitAndDuringEditorVerification`
+replaced the clipboard after commit and during rejected editor verification.
+Before the fix it reported four failed assertions. It now preserves the newer
+copy in both cases, does not post a paste for a lost commit and does not report
+a recoverable copy after losing verification. The checks use a stable clipboard
+revision. There is no atomic macOS operation spanning the clipboard and editor.

@@ -18,13 +18,18 @@ import Testing
     #expect(
         SetupPermission.screen.decision(live: false, fresh: false, refused: false, requested: true)
             == .ask)
-    #expect(SetupPermission.screen.guidance(found: false).contains("Drag"))
-    #expect(SetupPermission.screen.guidance(found: true).contains("Switch on"))
+    #expect(SetupPermission.screen.detail("2 of 11", found: false).contains("Drag"))
+    #expect(SetupPermission.screen.detail("2 of 11", found: true) == "2 of 11")
+    #expect(SetupPermission.microphone.detail("1 of 11", found: false) == "1 of 11")
 }
 
 @Test func permissionCheckpointAndHistory() {
     let all = Set(SetupPermission.allCases)
-    #expect(SetupPermission.resume(.reopen, granted: all) == .screen)
+    // Allowing screen recording closes the app. Whoever reopens it, setup goes on from there.
+    #expect(SetupPermission.resume(.screen, granted: [.microphone, .screen]) == .direct)
+    #expect(SetupPermission.resume(.reopen, granted: [.microphone, .screen]) == .direct)
+    #expect(SetupPermission.resume(.reopen, granted: [.microphone]) == .screen)
+    #expect(SetupPermission.resume(.reopen, granted: all) == .voice)
     #expect(SetupPermission.resume(.trySay, granted: all) == .tryHold)
     for p in all {
         #expect(SetupPermission.resume(.login, granted: all.subtracting([p])) == p.stage)
@@ -56,8 +61,7 @@ import Testing
 @MainActor @Test func permissionCards() throws {
     let settings = CGRect(x: 300, y: 220, width: 760, height: 640)
     let area = CGRect(x: 0, y: 0, width: 1440, height: 900)
-    let origin = PermissionGuide.origin(settings, area, nil)
-    #expect(!CGRect(origin: origin, size: PermissionCard.size).intersects(settings))
+    #expect(PermissionGuide.place(settings, [area], nil)?.intersects(settings) == false)
     guard let path = ProcessInfo.processInfo.environment["SETUP_PERMISSION_GALLERY"] else { return }
     _ = NSApplication.shared
     let view = SetupView(frame: Canvas.bounds)

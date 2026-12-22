@@ -8,7 +8,8 @@ import Metal
     private var points: [Sample] = []
     private var newStroke = false
     public func lift() { newStroke = true }
-    private let layer = CAMetalLayer()
+    private let frames = Drawable()
+    private var layer: CAMetalLayer { frames.layer }
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     public var color = Paint().drawing
@@ -19,10 +20,11 @@ import Metal
     public init(view: NSView, width: CGFloat, scale: CGFloat) {
         self.width = width
         self.scale = scale
+        let layer = frames.layer
         let device = MTLCreateSystemDefaultDevice()!
         queue = device.makeCommandQueue()!
         layer.device = device
-        layer.presentsWithTransaction = true
+        layer.presentsWithTransaction = false
         layer.isOpaque = false
         layer.colorspace = Paint.space
         layer.frame = view.bounds
@@ -74,8 +76,12 @@ import Metal
         }
         let v = SIMD2<Float>(Float(p.x * scale), Float(layer.drawableSize.height - p.y * scale))
         if newStroke || points.last?.p != v {
+            let firstSegment = !newStroke && points.last?.begins == true
             points.append(Sample(p: v, time: now, begins: newStroke))
             newStroke = false
+            // Submit as soon as the stroke has a line. The display link
+            // drives subsequent motion and fading at the screen cadence.
+            if firstSegment { draw(now) }
         }
     }
     public func draw(_ now: Double) {
@@ -87,7 +93,13 @@ import Metal
             layer.drawableSize = CGSize(width: 1, height: 1)
             return
         }
-        guard let drawable = layer.nextDrawable(), let cmd = queue.makeCommandBuffer() else { return }
+        frames.request { [weak self] drawable in
+            self?.render(drawable, at: CACurrentMediaTime())
+        }
+    }
+
+    private func render(_ drawable: CAMetalDrawable, at now: Double) {
+        guard hasInk, let cmd = queue.makeCommandBuffer() else { return }
         let pass = MTLRenderPassDescriptor()
         let a = pass.colorAttachments[0]!
         a.texture = drawable.texture
@@ -123,8 +135,9 @@ import Metal
         }
         enc.endEncoding()
         if let presented { drawable.addPresentedHandler { @Sendable drawable in presented(drawable.presentedTime) } }
+        // Ink has its own overlay. The keyboard tap and window actions
+        // share this run loop, so never wait here for GPU scheduling.
+        cmd.present(drawable)
         cmd.commit()
-        cmd.waitUntilScheduled()
-        drawable.present()
     }
 }

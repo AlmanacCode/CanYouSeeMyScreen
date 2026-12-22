@@ -104,7 +104,6 @@ final class Movie {
     func frame(_ image: CVPixelBuffer, at pts: CMTime) {
         guard error == nil, pts.isNumeric, lastVideo.map({ pts > $0 }) ?? true else { return }
         do {
-            if origin == nil { try begin(pts) }
             guard video.isReadyForMoreMediaData else {
                 if lastVideo == nil { throw CaptureError.writerFailed }
                 return
@@ -118,36 +117,41 @@ final class Movie {
     }
 
     func microphone(_ sample: CMSampleBuffer) {
-        guard let audio, !lostAudio, error == nil else { return }
         let pts = sample.presentationTimeStamp
-        guard pts.isNumeric else { return }
-        do {
-            if origin == nil { try begin(pts) }
-            guard let origin, pts >= origin, audio.isReadyForMoreMediaData else {
-                throw CaptureError.writerFailed
-            }
+        guard let origin, pts.isNumeric, pts >= origin else { speechGap = true; return }
 
-            guard let description = sample.formatDescription,
-                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description),
-                  let format = AVAudioFormat(streamDescription: asbd),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sample.numSamples))
-            else { throw CaptureError.cannotReadAudio }
-            buffer.frameLength = buffer.frameCapacity
-            let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
-                sample, at: 0, frameCount: Int32(sample.numSamples), into: buffer.mutableAudioBufferList
-            )
-            guard status == noErr else { throw CaptureError.cannotReadAudio }
-            guard audio.append(sample) else { throw writer.error ?? CaptureError.writerFailed }
-            lastAudioEnd = pts + sample.duration
-            do { try feedSpeech(buffer, at: (pts - origin).seconds) }
-            catch { speechGap = true }
-        } catch {
-            if writer.status == .failed { self.error = error }
-            else { lostAudio = true }
+        // A busy AAC encoder can drop a packet. It must never cut off
+        // transcription or disable the microphone for the rest of the take.
+        do { try feedSpeech(sample, at: (pts - origin).seconds) }
+        catch { speechGap = true }
+        guard let audio, !lostAudio, error == nil else { return }
+        guard audio.isReadyForMoreMediaData else {
+            if writer.status == .failed { error = writer.error ?? CaptureError.writerFailed }
+            else { speechGap = true }
+            return
         }
+        guard audio.append(sample) else {
+            error = writer.error ?? CaptureError.writerFailed
+            return
+        }
+        lastAudioEnd = pts + sample.duration
     }
 
-    private func feedSpeech(_ source: AVAudioPCMBuffer, at time: Double) throws {
+    private func feedSpeech(_ sample: CMSampleBuffer, at time: Double) throws {
+        guard let description = sample.formatDescription,
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              let format = AVAudioFormat(streamDescription: asbd),
+              let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sample.numSamples))
+        else { throw CaptureError.cannotReadAudio }
+        source.frameLength = source.frameCapacity
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sample, at: 0, frameCount: Int32(sample.numSamples), into: source.mutableAudioBufferList
+        )
+        guard status == noErr else { throw CaptureError.cannotReadAudio }
+        try convert(source, at: time)
+    }
+
+    private func convert(_ source: AVAudioPCMBuffer, at time: Double) throws {
         let format = speechFormat
         if converter?.inputFormat != source.format {
             converter = AVAudioConverter(from: source.format, to: format)

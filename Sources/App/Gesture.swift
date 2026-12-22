@@ -50,11 +50,13 @@ enum TakeReport: Equatable {
 }
 
 enum TakeEnding {
-    static let minimumHold = 0.3
-    case save, cancel, tooShort
+    static let minimumHold = Double(ShortcutState.settle) / 1e9
+    /// Escape on more than this much recording is recoverable from the Trash.
+    static let worthKeeping = 10.0
+    case save, cancel, tooShort, trash
 
     init(duration: Double, locked: Bool, cancelled: Bool) {
-        if cancelled { self = .cancel }
+        if cancelled { self = duration > Self.worthKeeping ? .trash : .cancel }
         else if !locked && duration < Self.minimumHold { self = .tooShort }
         else { self = .save }
     }

@@ -87,6 +87,11 @@ public struct Inspection: Sendable {
         return generator
     }
 
+    /// Accept the endpoint as printed by the millisecond-precision brief.
+    public func resolveTime(_ time: Double) -> Double {
+        time > duration && time == Double(seconds(duration)) ? duration : time
+    }
+
     private func pointer(_ time: Double) -> Point? {
         take.events.pointer.last { $0.time <= time }
     }
@@ -110,7 +115,8 @@ public struct Inspection: Sendable {
         guard bounds.contains(rect), !rect.isEmpty, let image = frame.cropping(to: rect) else { throw MediaError.crop }
         if plain { return image }
 
-        let width = max(image.width, 640)
+        let subtitles = take.manifest.subtitles != false
+        let width = subtitles ? max(image.width, 640) : image.width
         let font = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, Self.captionSize(width), nil)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
@@ -121,12 +127,14 @@ public struct Inspection: Sendable {
         let limit = CGSize(width: width - 32, height: 10000)
         let range = CFRange(location: 0, length: 0)
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(setter, range, nil, limit, nil)
-        let strip = Int(ceil(fit.height)) + 30
+        let strip = subtitles ? Int(ceil(fit.height)) + 30 : 0
         let context = try canvas(width, image.height + strip)
         context.setFillColor(gray: 0.08, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: context.height))
-        let text = CGRect(x: 16, y: 12, width: width - 32, height: strip - 24)
-        CTFrameDraw(CTFramesetterCreateFrame(setter, range, CGPath(rect: text, transform: nil), nil), context)
+        if subtitles {
+            let text = CGRect(x: 16, y: 12, width: width - 32, height: strip - 24)
+            CTFrameDraw(CTFramesetterCreateFrame(setter, range, CGPath(rect: text, transform: nil), nil), context)
+        }
         context.translateBy(x: 0, y: CGFloat(strip))
         let picture = CGRect(origin: .zero, size: rect.size)
         context.clip(to: picture)
@@ -177,6 +185,55 @@ public struct Inspection: Sendable {
         let rows = try IndexState.read(folder).rows
         guard number > 0, number <= rows.count else { throw MediaError.target }
         return min(rows[number - 1].time, duration)
+    }
+
+    /// Include motion on both sides of the request even if the brief omitted it.
+    public func context(at time: Double) throws -> (summary: String, times: [Double]) {
+        guard time.isFinite, time >= 0, time <= duration else { throw MediaError.target }
+        let window = max(0, time - 2)...min(duration, time + 2)
+        let brief = Brief(take)
+        let speech = brief.words.filter { $0.end >= window.lowerBound && $0.start <= window.upperBound }
+        let strokes = take.events.strokes.compactMap { stroke -> ClosedRange<Double>? in
+            guard let first = stroke.points.first, let last = stroke.points.last,
+                  first.time <= last.time else { return nil }
+            let span = first.time...last.time
+            return span.overlaps(window) ? span.clamped(to: window) : nil
+        }
+        let nearest = strokes.min {
+            max($0.lowerBound - time, time - $0.upperBound, 0) <
+            max($1.lowerBound - time, time - $1.upperBound, 0)
+        }
+        var times = [window.lowerBound, time, window.upperBound]
+        if let span = nearest {
+            times += [span.lowerBound, (span.lowerBound + span.upperBound) / 2, span.upperBound]
+        } else {
+            times += [(window.lowerBound + time) / 2, (time + window.upperBound) / 2]
+        }
+        let clicks = take.events.clicks.filter { $0.down && window.contains($0.point.time) }
+        // At most 60 frames per second. Tiny strokes can otherwise request
+        // the same frame three times and crowd out the surrounding movement.
+        var ordered = [time]
+        for candidate in times where ordered.allSatisfy({ abs($0 - candidate) >= 1.0 / 60 }) {
+            ordered.append(candidate)
+        }
+        ordered.sort()
+        let samples = take.events.pointer.filter { window.contains($0.time) }
+        let invalid = samples.filter { $0.location(in: size) == nil }.count
+        var lines = ["Drawings: \(strokes.count) · Clicks: \(clicks.count)"]
+        let displays = samples.reduce(into: [UInt32]()) { ids, sample in
+            if ids.last != sample.display { ids.append(sample.display) }
+        }
+        if !samples.isEmpty {
+            let route = displays.prefix(8).map(String.init).joined(separator: " → ")
+            lines.append("Pointer samples: \(samples.count) · Displays: " + route + (displays.count > 8 ? " …" : ""))
+        }
+        if invalid > 0 { lines.append("Pointer outside video bounds in \(invalid) samples. Verify against the movie.") }
+        if !speech.isEmpty {
+            lines.append((brief.estimated ? "Approximate speech timing: " : "Speech: ") +
+                         speech.map(\.text).joined(separator: " "))
+        }
+        lines.append("Frames (seconds): " + ordered.map(seconds).joined(separator: ", "))
+        return (lines.joined(separator: "\n"), ordered)
     }
 
     public func matches(_ phrase: String) -> [Double] {

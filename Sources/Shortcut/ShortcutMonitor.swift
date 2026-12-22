@@ -30,30 +30,67 @@ public struct Shortcut: Sendable {
         self.key = key
     }
 
+    func includesModifier(_ code: CGKeyCode) -> Bool {
+        switch Int(code) {
+        case kVK_Function: flags.contains(.maskSecondaryFn)
+        case kVK_Control, kVK_RightControl: flags.contains(.maskControl)
+        case kVK_Shift, kVK_RightShift: flags.contains(.maskShift)
+        case kVK_Option, kVK_RightOption: flags.contains(.maskAlternate)
+        case kVK_Command, kVK_RightCommand: flags.contains(.maskCommand)
+        default: false
+        }
+    }
+
     public static let standard = Shortcut(flags: [.maskControl, .maskSecondaryFn])!
 }
 
 // Independent of WindowServer so the same transitions can be exercised in the demo.
+//
+// The grip is what the fingers do: closed when every key is down, loose when one
+// has lifted, open when all have. A loose grip that closes again within `settle`
+// never happened. The phase is what the grip means.
 public struct ShortcutState {
+    /// The only gesture timer. It forgives a slip and separates a tap from a hold.
+    public static let settle: UInt64 = 300_000_000
+
     private enum Phase {
         case idle, held, lockedHeld, locked
     }
 
     public let shortcut: Shortcut
     private var phase = Phase.idle
-    private var polledFlags: CGEventFlags = []
+    private var pressedAt: UInt64 = 0
+    private var observedGrip = false
     private var letterDown = false
+    fileprivate private(set) var functionDown = false
+    private var spaceDown = false
     private var awaitingRelease = false
     private var consumed = Set<CGKeyCode>()
+    /// When the first key lifted, while the others are still down.
+    public private(set) var looseSince: UInt64?
+    /// When the recording really ended. A loose grip is only judged later.
+    public private(set) var endedAt: UInt64?
+    /// Space was already down when the last key arrived.
+    public private(set) var lockPending = false
 
     public init(shortcut: Shortcut = .standard) {
         self.shortcut = shortcut
+    }
+
+    public var gripped: Bool { phase == .held || phase == .lockedHeld }
+
+    fileprivate var locked: Bool { phase == .locked || phase == .lockedHeld }
+
+    private var functionStops: Bool {
+        shortcut.key == nil && shortcut.flags.contains(.maskSecondaryFn)
     }
 
     public mutating func cancel() -> ShortcutEvent? {
         guard phase != .idle else { return nil }
         awaitingRelease = phase != .locked
         phase = .idle
+        looseSince = nil
+        lockPending = false
         return .cancel
     }
 
@@ -61,53 +98,74 @@ public struct ShortcutState {
         self = ShortcutState(shortcut: shortcut)
     }
 
-    public mutating func reconcile(
-        flags: CGEventFlags, keyDown: Bool, physicalFn: Bool? = nil
-    ) -> ShortcutEvent? {
-        var flags = flags
-        if let physicalFn, shortcut.flags.contains(.maskSecondaryFn) {
-            if physicalFn {
-                flags.insert(.maskSecondaryFn)
-            } else {
-                flags.remove(.maskSecondaryFn)
-                letterDown = keyDown
-                return releaseIfNeeded(flags)
-            }
-        }
-        letterDown = keyDown
-        if phase == .held || phase == .lockedHeld {
-            // Session state can omit Fn for the entire chord. A missing bit
-            // is a release only if polling saw it set, or all modifiers are up.
-            let present = flags.intersection(shortcut.flags)
-            let lost = !polledFlags.isSubset(of: present)
-            polledFlags = present
-            if !present.isEmpty && !lost && (shortcut.key == nil || keyDown) { return nil }
-        }
-        return releaseIfNeeded(flags)
+    public mutating func takeLock() -> ShortcutEvent? {
+        guard lockPending, phase == .held else { return nil }
+        lockPending = false
+        phase = .lockedHeld
+        return .lock
     }
 
-    private mutating func releaseIfNeeded(_ flags: CGEventFlags) -> ShortcutEvent? {
-        if flags.intersection(shortcut.flags).isEmpty && !letterDown {
-            awaitingRelease = false
+    /// Ends a grip that stayed loose for longer than a slip.
+    public mutating func expire(at time: UInt64) -> ShortcutEvent? {
+        guard let since = looseSince, time >= since, time - since >= Self.settle else { return nil }
+        return open(at: since)
+    }
+
+    private mutating func open(at time: UInt64) -> ShortcutEvent? {
+        looseSince = nil
+        lockPending = false
+        if phase == .lockedHeld { phase = .locked }
+        guard phase == .held else { return nil }
+        phase = .idle
+        endedAt = time
+        // One finger may rest on its key and start the next recording with the other.
+        awaitingRelease = false
+        return .up
+    }
+
+    public mutating func reconcile(
+        flags: CGEventFlags, keyDown: Bool, physicalFn: Bool? = nil, at time: UInt64
+    ) -> ShortcutEvent? {
+        var flags = flags
+        guard gripped else { return nil }
+        if let physicalFn {
+            if physicalFn { flags.insert(.maskSecondaryFn) } else { flags.remove(.maskSecondaryFn) }
         }
-        guard !flags.contains(shortcut.flags) || (shortcut.key != nil && !letterDown) else { return nil }
-        switch phase {
-        case .held:
-            phase = .idle
-            return .up
-        case .lockedHeld:
-            phase = .locked
-            awaitingRelease = !flags.intersection(shortcut.flags).isEmpty || letterDown
-        case .idle, .locked: break
+        // A synthetic chord may never appear in hardware. Only infer a
+        // release after this same source observed every key of this hold.
+        if flags.isSuperset(of: shortcut.flags), shortcut.key == nil || keyDown {
+            observedGrip = true
+        }
+        guard observedGrip else { return nil }
+        letterDown = keyDown
+        if !flags.contains(.maskSecondaryFn) { functionDown = false }
+        // Polling can lag an event, so it may loosen the grip but never close it.
+        return settle(flags, closes: false, at: time)
+    }
+
+    private mutating func settle(_ flags: CGEventFlags, closes: Bool, at time: UInt64) -> ShortcutEvent? {
+        if let event = expire(at: time) { return event }
+        let present = flags.intersection(shortcut.flags)
+        if present.isEmpty && !letterDown {
+            awaitingRelease = false
+            spaceDown = false
+            return gripped ? open(at: looseSince ?? time) : nil
+        }
+        guard gripped else { return nil }
+        if present == shortcut.flags && (shortcut.key == nil || letterDown) {
+            if closes { looseSince = nil }
+        } else if looseSince == nil {
+            looseSince = time
         }
         return nil
     }
 
     public mutating func handle(
-        _ type: CGEventType, flags: CGEventFlags, key: CGKeyCode, repeated: Bool = false
+        _ type: CGEventType, flags: CGEventFlags, key: CGKeyCode, repeated: Bool = false, at time: UInt64
     ) -> (event: ShortcutEvent?, swallow: Bool) {
         var swallow = false
         if type == .keyUp {
+            if key == 49 { spaceDown = false }
             swallow = consumed.remove(key) != nil
             guard key == shortcut.key else { return (nil, swallow) }
             letterDown = false
@@ -117,19 +175,30 @@ public struct ShortcutState {
             if key == shortcut.key { letterDown = true }
         }
         if type == .flagsChanged || type == .keyUp {
-            return advance(flags, activation: type == .flagsChanged, swallow: swallow)
+            return advance(flags, activation: type == .flagsChanged, swallow: swallow, at: time)
         }
         guard type == .keyDown else { return (nil, false) }
+        if let event = expire(at: time) {
+            // The grip was already open when this key arrived.
+            return (event, false)
+        }
         if key == 53 { return (cancel(), false) }
-        if phase == .held {
-            if key == 49 {
+        if key == 49 {
+            if gripped {
                 consumed.insert(key)
+                guard phase == .held else { return (nil, true) }
                 phase = .lockedHeld
                 return (.lock, true)
             }
+            spaceDown = phase == .idle && !flags.intersection(shortcut.flags).isEmpty
+            return (nil, false)
+        }
+        if gripped && key != shortcut.key {
+            // Once the hold is committed, only Escape can discard it.
+            guard phase == .held, time - min(time, pressedAt) < Self.settle else { return (nil, false) }
             return (cancel(), false)
         }
-        let result = advance(flags, activation: key == shortcut.key, swallow: false)
+        let result = advance(flags, activation: key == shortcut.key, swallow: false, at: time)
         if result.event != nil {
             consumed.insert(key)
             return (result.event, true)
@@ -138,22 +207,35 @@ public struct ShortcutState {
     }
 
     private mutating func advance(
-        _ flags: CGEventFlags, activation: Bool, swallow: Bool
+        _ flags: CGEventFlags, activation: Bool, swallow: Bool, at time: UInt64
     ) -> (event: ShortcutEvent?, swallow: Bool) {
-        if let event = releaseIfNeeded(flags) { return (event, swallow) }
-        guard activation, !awaitingRelease, phase == .idle || phase == .locked,
-              flags.intersection(Shortcut.modifiers) == shortcut.flags,
-              shortcut.key == nil || letterDown else { return (nil, swallow) }
-        if phase == .locked {
-            phase = .idle
-            awaitingRelease = true
-            return (.up, swallow)
+        let functionPressed = activation && flags.contains(.maskSecondaryFn) && !functionDown
+        if activation { functionDown = flags.contains(.maskSecondaryFn) }
+        if let event = settle(flags, closes: true, at: time) { return (event, swallow) }
+        let modifiers = flags.intersection(Shortcut.modifiers)
+        if phase == .locked, functionStops, functionPressed, modifiers.isSubset(of: shortcut.flags) {
+            return (stop(at: time), swallow)
         }
-        polledFlags = []
+        guard activation, !awaitingRelease, phase == .idle || phase == .locked,
+              modifiers == shortcut.flags, shortcut.key == nil || letterDown else { return (nil, swallow) }
+        if phase == .locked { return (stop(at: time), swallow) }
+        observedGrip = false
         phase = .held
+        pressedAt = time
+        endedAt = nil
+        looseSince = nil
+        lockPending = spaceDown
+        if spaceDown { consumed.insert(49) }
         return (.down, swallow)
     }
 
+    // The press that stops a recording never starts the next one.
+    private mutating func stop(at time: UInt64) -> ShortcutEvent {
+        phase = .idle
+        awaitingRelease = true
+        endedAt = time
+        return .up
+    }
 }
 
 struct TapPolicy: Equatable {
@@ -178,16 +260,33 @@ struct TapPolicy: Equatable {
     public var onCancel: (@MainActor () -> Void)?
     public var onInterruption: (@MainActor (String) -> Void)?
     public var onInput: (@MainActor (Input) -> Void)?
-    private var locked = false
-    private var hardwareFn = false
+    private var watched: UInt64 = 0
+    // Private event sources have their own modifier state. Mixing that
+    // state with the Mac keyboard can manufacture a release in either direction.
+    private var gripSource: Int64?
+    // The process that posted a private hold can exit without releasing
+    // its keys. A physical modifier poll cannot see that private state.
+    private var gripSender: pid_t?
     public var stopRegion: CGRect?
-    private var stopTap: CFMachPort?
-    private var functionHeld = false
+    private enum LeftPress { case plain, stop }
+    private var leftPress: LeftPress?
+    private var clickTap: CFMachPort?
+    private var pasteTap: CFMachPort?
+    private var consumedEscape = false
     private var state: ShortcutState
     private let onEvent: @MainActor (ShortcutEvent, UInt64) -> Void
     public var filterPaste: ((pid_t, Bool) -> Bool)?
+    /// Only valid inside the input callback. Do not retain the proxy.
+    public var onLock: ((CGEventTapProxy) -> Void)?
     public var onFunctionDown: (() -> Void)?
-    private var mouse: CFMachPort?
+    /// Escape outside a recording. Returns true when it was ours.
+    public var onIdleEscape: @MainActor () -> Bool = { false }
+    /// One key has lifted and may still come back.
+    public var loose: Bool { state.looseSince != nil }
+    private var pointerTimer: Timer?
+    private var lastPointerSample: UInt64?
+    private var longestPointerGap: UInt64 = 0
+    private var pointerSamples = 0
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var timer: Timer?
@@ -214,25 +313,29 @@ struct TapPolicy: Equatable {
             tick()
             return true
         }
-        guard let (port, runLoopSource) = install([.flagsChanged, .keyDown, .keyUp]) else { return false }
+        // Wispr also listens for Fn, and hides Fn and Escape from everyone after
+        // it. Session taps run newest first, so our place there would depend on
+        // which app opened last. The HID tap always runs before all of them.
+        let keys: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
+        guard let (port, runLoopSource) = install(keys, at: .cghidEventTap) ?? install(keys) else { return false }
         tap = port
         source = runLoopSource
-        guard let (mouse, mouseSource) = install([
-            .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
-            .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged
-        ], options: .listenOnly) else {
+        // The session sees Wispr's paste after the HID keyboard tap.
+        guard let (pasteTap, pasteSource) = install([.keyDown, .keyUp], callback: pasteCallback),
+              let (clickTap, clickSource) = install([
+                  .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                  .otherMouseDown, .otherMouseUp
+              ], callback: clickCallback)
+        else {
             tearDown()
             return false
         }
-        self.mouse = mouse
-        CFRunLoopAddSource(CFRunLoopGetMain(), mouseSource, .commonModes)
-        guard let (stopTap, stopSource) = install([.leftMouseDown], stopOnly: true) else {
-            tearDown()
-            return false
+        self.pasteTap = pasteTap
+        self.clickTap = clickTap
+        for source in [pasteSource, clickSource] {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
-        self.stopTap = stopTap
-        CFRunLoopAddSource(CFRunLoopGetMain(), stopSource, .commonModes)
-        tick()
+        rearm()
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         let center = NSWorkspace.shared.notificationCenter
         for name in [
@@ -248,26 +351,15 @@ struct TapPolicy: Equatable {
         return true
     }
 
-    private func install(_ types: [CGEventType], options: CGEventTapOptions = .defaultTap, stopOnly: Bool = false) -> (CFMachPort, CFRunLoopSource)? {
+    private func install(
+        _ types: [CGEventType], at location: CGEventTapLocation = .cgSessionEventTap,
+        options: CGEventTapOptions = .defaultTap, callback: @escaping CGEventTapCallBack = eventCallback
+    ) -> (CFMachPort, CFRunLoopSource)? {
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: options == .listenOnly ? .tailAppendEventTap : .headInsertEventTap, options: options,
-            eventsOfInterest: mask, callback: stopOnly ? { _, type, event, context in
-                let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
-                let location = event.location
-                let timestamp = event.timestamp
-                let swallow = MainActor.assumeIsolated {
-                    monitor.stopClick(type, location: location, at: timestamp)
-                }
-                return swallow ? nil : Unmanaged.passUnretained(event)
-            } : { _, type, event, context in
-                let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
-                let pointer = Unmanaged.passUnretained(event).toOpaque()
-                let swallow = MainActor.assumeIsolated {
-                    monitor.receive(type, Unmanaged<CGEvent>.fromOpaque(pointer).takeUnretainedValue())
-                }
-                return swallow ? nil : Unmanaged.passUnretained(event)
-            }, userInfo: Unmanaged.passUnretained(self).toOpaque()
+            tap: location, place: options == .listenOnly ? .tailAppendEventTap : .headInsertEventTap,
+            options: options, eventsOfInterest: mask, callback: callback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return nil }
         guard let runLoopSource = CFMachPortCreateRunLoopSource(nil, port, 0) else {
             CFMachPortInvalidate(port)
@@ -285,6 +377,7 @@ struct TapPolicy: Equatable {
 
     public func resume() {
         suspended = false
+        rearm()
         tick()
     }
 
@@ -306,11 +399,13 @@ struct TapPolicy: Equatable {
         observers.removeAll()
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
-        if let mouse { CFMachPortInvalidate(mouse) }
-        if let stopTap { CFMachPortInvalidate(stopTap) }
-        stopTap = nil
-        functionHeld = false
-        mouse = nil
+        stopPointer()
+        if let clickTap { CFMachPortInvalidate(clickTap) }
+        if let pasteTap { CFMachPortInvalidate(pasteTap) }
+        clickTap = nil
+        leftPress = nil
+        pasteTap = nil
+        consumedEscape = false
         source = nil
         tap = nil
     }
@@ -323,6 +418,7 @@ struct TapPolicy: Equatable {
         case NSWorkspace.sessionDidBecomeActiveNotification: sessionInactive = false
         default: return
         }
+        rearm()
         tick()
     }
 
@@ -333,34 +429,79 @@ struct TapPolicy: Equatable {
         func set(_ port: CFMachPort?, enabled: Bool) {
             guard let port, CGEvent.tapIsEnabled(tap: port) != enabled else { return }
             CGEvent.tapEnable(tap: port, enable: enabled)
-            let name = port === tap ? "keyboard" : (port === mouse ? "mouse" : "stop")
+            let name = port === tap ? "keyboard" : port === pasteTap ? "paste" : "click"
             log.notice("\(name, privacy: .public) tap enabled=\(enabled, privacy: .public)")
         }
         set(tap, enabled: policy.keyboard)
-        set(mouse, enabled: policy.mouse)
-        set(stopTap, enabled: policy.mouse && locked)
+        // Setup can lose focus while Flow is finishing. Its pending paste
+        // still needs filtering even when shortcut capture is suspended.
+        set(pasteTap, enabled: !sleeping && !sessionInactive)
+        if paused { leftPress = nil }
+        set(clickTap, enabled: policy.mouse || leftPress != nil)
     }
 
-    private func stopClick(_ type: CGEventType, location: CGPoint, at time: UInt64) -> Bool {
-        guard type == .leftMouseDown else {
-            if type == .tapDisabledByTimeout { log.notice("stop tap disabled by timeout") }
+    // The down edge owns the complete button sequence. The person may
+    // release the shortcut before finishing a drag or a click on Stop.
+    func click(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        switch type {
+        case .leftMouseDown:
+            leftPress = nil
+            guard !paused, timer != nil else { rearm(); return false }
+            if state.locked, stopRegion?.contains(event.location) == true {
+                leftPress = .stop
+                _ = state.cancel()
+                emit(.up)
+            } else if state.gripped {
+                leftPress = .plain
+            }
+        case .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            break
+        default:
+            if type == .tapDisabledByTimeout { log.notice("click tap disabled by timeout") }
+            leftPress = nil
             rearm()
             return false
         }
-        guard !paused, timer != nil, locked, stopRegion?.contains(location) == true else { return false }
-        _ = state.cancel()
-        emit(.up, at: time)
-        return true
+        defer {
+            if type == .leftMouseUp, leftPress != nil {
+                leftPress = nil
+                if timer == nil { rearm() }
+            }
+        }
+        let left = type == .leftMouseDown || type == .leftMouseUp || type == .leftMouseDragged
+        if timer != nil, type != .leftMouseDragged, !left || leftPress != .stop {
+            onInput?(Input(type: type, timestamp: DispatchTime.now().uptimeNanoseconds,
+                           location: event.location, button: Int(event.getIntegerValueField(.mouseEventButtonNumber))))
+        }
+        guard left else { return false }
+        switch leftPress {
+        case .stop: return true
+        case .plain: event.flags.subtract(state.shortcut.flags)
+        case nil: break
+        }
+        return false
     }
 
-    private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    fileprivate func pasteKey(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard type == .keyDown || type == .keyUp else {
+            rearm()
+            return false
+        }
+        guard !sleeping, !sessionInactive, event.getIntegerValueField(.keyboardEventKeycode) == 9,
+              event.flags.contains(.maskCommand), let filterPaste else { return false }
+        return filterPaste(pid_t(truncatingIfNeeded: event.getIntegerValueField(.eventSourceUnixProcessID)),
+                           type == .keyDown)
+    }
+
+    func receive(_ type: CGEventType, _ event: CGEvent, proxy: CGEventTapProxy? = nil) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if type == .tapDisabledByTimeout { log.notice("tap disabled by timeout") }
-            if type == .tapDisabledByUserInput, let tap, !CGEvent.tapIsEnabled(tap: tap), !paused {
-                log.notice("keyboard tap disabled by system")
-                interrupt("macOS stopped sending keyboard input.")
-            }
-            tick()
+            // A timeout signals lost events, not a key release. Re-enable the
+            // port at the notification, then reconcile a witnessed physical hold.
+            // Hands-free has no held keys to reconcile.
+            log.notice("keyboard tap interrupted; restoring input")
+            if let tap, !paused { CGEvent.tapEnable(tap: tap, enable: true) }
+            if type == .tapDisabledByUserInput { interrupt("macOS restricted keyboard input.") }
+            else if tap != nil { tick() }
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
@@ -368,53 +509,83 @@ struct TapPolicy: Equatable {
             return false
         }
 
-        let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(type)
-        if !keyboard && timer != nil {
-            onInput?(Input(type: type, timestamp: event.timestamp, location: event.location,
-                           button: Int(event.getIntegerValueField(.mouseEventButtonNumber))))
-        }
-        guard keyboard else { return false }
+        // HID timestamps on Apple silicon can be Mach ticks. Polls, pointer
+        // samples and capture all use uptime nanoseconds. Stamp once at entry.
+        let now = DispatchTime.now().uptimeNanoseconds
         // The dictation bridge posts its own modifier and Space events.
-        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return false }
+        let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
+        guard pid != Int64(getpid()) else { return false }
+        let source = event.getIntegerValueField(.eventSourceStateID)
         let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-        if key == 9, type == .keyDown || type == .keyUp, event.flags.contains(.maskCommand),
-           let filterPaste, filterPaste(pid_t(truncatingIfNeeded: event.getIntegerValueField(.eventSourceUnixProcessID)),
-                                        type == .keyDown) { return true }
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if type == .flagsChanged {
-            let down = event.flags.contains(.maskSecondaryFn)
-            if down && !functionHeld {
+            if state.gripped && source != gripSource { return false }
+            // Navigation and function-row keys can carry the Fn bit. Only
+            // an actual Fn press can identify the start of a dictation.
+            if key == kVK_Function, event.flags.contains(.maskSecondaryFn),
+               !state.functionDown, !state.locked, !state.gripped {
                 onFunctionDown?()
-                emit(.warm, at: event.timestamp)
+                if state.shortcut.flags.contains(.maskSecondaryFn) { emit(.warm, at: now) }
             }
-            functionHeld = down
+            // Unrelated modifier snapshots cannot open or close a grip.
+            guard state.shortcut.includesModifier(key) else { return false }
         }
         var next = state
-        let result = next.handle(type, flags: event.flags, key: key, repeated: repeated)
+        if key == 53, type == .keyUp || repeated, consumedEscape {
+            if type == .keyUp { consumedEscape = false }
+            return true
+        }
+        let result = next.handle(type, flags: event.flags, key: key, repeated: repeated, at: now)
         if result.event == .down && !canStart() {
             log.notice("chord rejected while unavailable")
             return false
         }
         if result.event == .cancel { onCancel?() }
         if result.event == .down {
-            hardwareFn = event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-                || CGEventSource.keyState(.hidSystemState, key: 63)
+            gripSource = source
+            gripSender = source != Int64(CGEventSourceStateID.hidSystemState.rawValue)
+                && source != Int64(CGEventSourceStateID.combinedSessionState.rawValue)
+                && pid > 1 ? pid_t(exactly: pid) : nil
+            log.notice("hardware grip=\(source == CGEventSourceStateID.hidSystemState.rawValue, privacy: .public)")
         }
         state = next
-        emit(result.event, at: event.timestamp)
+        // The local chord may outlive Fn during staggered release. Only
+        // forward Space in key order while Fn is still physically present.
+        if result.event == .lock, state.functionDown, event.flags.contains(.maskSecondaryFn), let proxy {
+            onLock?(proxy)
+        }
+        emit(result.event, at: result.event == .up ? state.endedAt ?? now : now)
+        emit(state.takeLock(), at: now)
+        watchLoose()
+        if key == 53, type == .keyDown, !repeated {
+            consumedEscape = result.event == .cancel || (result.event == nil && onIdleEscape())
+            return consumedEscape
+        }
         return result.swallow
+    }
+
+    // Polling runs every 100 ms. A finished hold should not wait for the next one.
+    private func watchLoose(polled: Bool = false) {
+        guard let since = state.looseSince, since != watched else { return }
+        watched = since
+        log.notice("one key lifted polled=\(polled, privacy: .public)")
+        DispatchQueue.main.asyncAfter(deadline: DispatchTime(uptimeNanoseconds: since + ShortcutState.settle)) {
+            [weak self] in
+            guard let self, state.looseSince == since else { return }
+            let now = max(DispatchTime.now().uptimeNanoseconds, since + ShortcutState.settle)
+            let event = state.expire(at: now)
+            emit(event, at: state.endedAt ?? now)
+        }
     }
 
     // A stop already handled by the owner must not report a second interruption.
     @discardableResult public func endGesture() -> Bool {
         let active = state.cancel() != nil
         state.reset()
-        functionHeld = false
-        hardwareFn = false
         guard active else { return false }
         timer?.invalidate()
         timer = nil
-        locked = false
+        stopPointer()
         rearm()
         return true
     }
@@ -430,29 +601,64 @@ struct TapPolicy: Equatable {
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
+        // One position per frame drives display choice, recording and live ink.
+        // High-rate mice must never enqueue thousands of callbacks on the UI thread.
+        let pointer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.samplePointer() }
+        }
+        pointerTimer = pointer
+        // Establish the anchor on the first turn after the shortcut callback.
+        // Do not wait two sampling intervals to see the first line.
+        pointer.fireDate = Date()
+        RunLoop.main.add(pointer, forMode: .common)
+    }
 
+    private func samplePointer() {
+        guard let onInput, let location = CGEvent(source: nil)?.location else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let lastPointerSample { longestPointerGap = max(longestPointerGap, now - lastPointerSample) }
+        lastPointerSample = now
+        pointerSamples += 1
+        onInput(Input(type: .mouseMoved, timestamp: now,
+                      location: location, button: 0))
+    }
+
+    private func stopPointer() {
+        pointerTimer?.invalidate()
+        pointerTimer = nil
+        // Saved events omit stationary samples. Measure before compaction,
+        // including a stall that lasted until stop. Never log positions.
+        if let lastPointerSample {
+            let gap = max(longestPointerGap, DispatchTime.now().uptimeNanoseconds - lastPointerSample)
+            log.notice("pointer samples=\(self.pointerSamples, privacy: .public) maxGapMs=\(gap / 1_000_000, privacy: .public)")
+        }
+        lastPointerSample = nil
+        longestPointerGap = 0
+        pointerSamples = 0
     }
 
     private func tick() {
-        rearm()
-        guard let tap, !paused, !IsSecureEventInputEnabled(),
-              CGEvent.tapIsEnabled(tap: tap) else {
+        guard let tap, !paused, !IsSecureEventInputEnabled(), CFMachPortIsValid(tap) else {
             if sleeping { interrupt("The Mac went to sleep.") }
             else if sessionInactive { interrupt("The session ended.") }
             else if IsSecureEventInputEnabled() { interrupt("macOS restricted keyboard input.") }
             else { interrupt("Keyboard monitoring became unavailable.") }
             return
         }
-        let flags = CGEventSource.flagsState(.combinedSessionState)
-        let keyDown = state.shortcut.key.map { CGEventSource.keyState(.combinedSessionState, key: $0) } ?? false
-        // A posted chord may never register as a physical Fn press.
-        let physicalFn = hardwareFn ? (CGEventSource.keyState(.hidSystemState, key: 63)
-            || CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)) : nil
-        let event = state.reconcile(flags: flags, keyDown: keyDown, physicalFn: physicalFn)
-        if physicalFn == false || (!flags.contains(.maskSecondaryFn) && (event != nil || timer == nil)) {
-            functionHeld = false
+        if state.gripped, let gripSender, kill(gripSender, 0) == -1, errno == ESRCH {
+            interrupt("The app holding the shortcut closed.")
+            return
         }
-        emit(event, reconciled: true)
+        // A downstream app can consume Fn or rewrite Control. Never infer
+        // a release from the combined session flags it leaves behind.
+        guard state.gripped, gripSource == Int64(CGEventSourceStateID.hidSystemState.rawValue) else { return }
+        let flags = CGEventSource.flagsState(.hidSystemState)
+        let physicalFn = flags.contains(.maskSecondaryFn) || CGEventSource.keyState(.hidSystemState, key: 63)
+        let keyDown = state.shortcut.key.map { CGEventSource.keyState(.hidSystemState, key: $0) } ?? false
+        let now = DispatchTime.now().uptimeNanoseconds
+        let event = state.reconcile(flags: flags, keyDown: keyDown, physicalFn: physicalFn, at: now)
+        watchLoose(polled: true)
+        emit(event, at: state.endedAt ?? now, reconciled: true)
     }
 
     private func emit(_ event: ShortcutEvent?, at timestamp: UInt64 = DispatchTime.now().uptimeNanoseconds, reconciled: Bool = false) {
@@ -460,25 +666,50 @@ struct TapPolicy: Equatable {
         switch event {
         case .down:
             log.notice("chord down")
-            locked = false
             reconcileWhileActive()
             rearm()
         case .up, .cancel:
-            hardwareFn = false
             if event == .cancel { log.notice("cancel non-modifier") }
             else if reconciled { log.notice("up after missed release") }
             else { log.notice("up") }
             timer?.invalidate()
             timer = nil
-            locked = false
+            stopPointer()
             rearm()
         case .lock:
             log.notice("lock")
-            locked = true
             rearm()
         case .warm:
             log.notice("fn down at \(timestamp, privacy: .public)")
         }
         onEvent(event, timestamp)
     }
+}
+
+private func monitor(_ context: UnsafeMutableRawPointer?) -> ShortcutMonitor {
+    Unmanaged<ShortcutMonitor>.fromOpaque(context!).takeUnretainedValue()
+}
+
+// The taps are on the main run loop. The event pointer cannot cross into the actor directly.
+private func handle(_ event: CGEvent, _ context: UnsafeMutableRawPointer?,
+                    _ body: @MainActor (ShortcutMonitor, CGEvent) -> Bool) -> Unmanaged<CGEvent>? {
+    let monitor = monitor(context)
+    let pointer = UInt(bitPattern: Unmanaged.passUnretained(event).toOpaque())
+    let swallow = withoutActuallyEscaping(body) { body in
+        MainActor.assumeIsolated {
+            body(monitor, Unmanaged<CGEvent>.fromOpaque(UnsafeRawPointer(bitPattern: pointer)!).takeUnretainedValue())
+        }
+    }
+    return swallow ? nil : Unmanaged.passUnretained(event)
+}
+
+private let eventCallback: CGEventTapCallBack = { proxy, type, event, context in
+    let address = UInt(bitPattern: proxy)
+    return handle(event, context) { $0.receive(type, $1, proxy: CGEventTapProxy(bitPattern: address)) }
+}
+private let pasteCallback: CGEventTapCallBack = { _, type, event, context in
+    handle(event, context) { $0.pasteKey(type, $1) }
+}
+private let clickCallback: CGEventTapCallBack = { _, type, event, context in
+    handle(event, context) { $0.click(type, $1) }
 }

@@ -21,17 +21,17 @@ import Recording
     var state = ShortcutState()
     var phase = Phase.idle
     let flags = Shortcut.standard.flags
-    #expect(state.handle(.flagsChanged, flags: .maskSecondaryFn, key: 63).event == nil)
-    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .down)
+    #expect(state.handle(.flagsChanged, flags: .maskSecondaryFn, key: 63, at: 0).event == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59, at: 0).event == .down)
     #expect(phase.accept(.shortcut(.down)) == true)
-    let lock = state.handle(.keyDown, flags: flags, key: 49)
+    let lock = state.handle(.keyDown, flags: flags, key: 49, at: 0)
     #expect(lock.swallow && lock.event == .lock)
     #expect(phase.accept(.shortcut(.lock)) == true)
     #expect(!phase.accept(.started) == true)
-    #expect(state.handle(.keyUp, flags: flags, key: 49).swallow)
-    #expect(state.handle(.flagsChanged, flags: .maskControl, key: 63).event == nil)
-    #expect(state.handle(.flagsChanged, flags: [], key: 59).event == nil)
-    #expect(state.handle(.flagsChanged, flags: flags, key: 63).event == .up)
+    #expect(state.handle(.keyUp, flags: flags, key: 49, at: 0).swallow)
+    #expect(state.handle(.flagsChanged, flags: .maskControl, key: 63, at: 0).event == nil)
+    #expect(state.handle(.flagsChanged, flags: [], key: 59, at: 0).event == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 63, at: 0).event == .up)
     #expect(phase.accept(.shortcut(.up)) == true)
     #expect(phase == .finishing)
 }
@@ -39,10 +39,10 @@ import Recording
 @Test func unrelatedKeyPassesThroughAndCancels() {
     var state = ShortcutState()
     let flags = Shortcut.standard.flags
-    #expect(state.handle(.flagsChanged, flags: flags, key: 63).event == .down)
-    let arrow = state.handle(.keyDown, flags: flags, key: 123)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 63, at: 0).event == .down)
+    let arrow = state.handle(.keyDown, flags: flags, key: 123, at: 0)
     #expect(arrow.event == .cancel && !arrow.swallow)
-    #expect(state.handle(.flagsChanged, flags: [], key: 59).event == nil)
+    #expect(state.handle(.flagsChanged, flags: [], key: 59, at: 0).event == nil)
 }
 
 @Test func publicationIsAtomicAndCollisionsKeepBoth() throws {
@@ -65,7 +65,7 @@ import Recording
     let other = try second.publish(data)
     #expect(other.lastPathComponent == folder.lastPathComponent + "-2")
     #expect(try reader.list(root: root).count == 2)
-    #expect(Library.paste("", folder: folder) == "\nHere's my screen recording:\n~/Movies/CanYouSeeMyScreen/\(folder.lastPathComponent)/")
+    #expect(Library.paste("", folder: folder) == "@~/Movies/CanYouSeeMyScreen/\(folder.lastPathComponent) ")
     let cancelled = try Writer(root: root)
     try cancelled.discard()
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
@@ -91,14 +91,15 @@ import Recording
 @Test func missedReleaseEndsNormallyAndOnlyOnce() {
     var state = ShortcutState()
     let flags = Shortcut.standard.flags
-    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .down)
-    #expect(state.reconcile(flags: flags, keyDown: false) == nil)
-    #expect(state.reconcile(flags: [], keyDown: false) == .up)
-    #expect(state.handle(.flagsChanged, flags: [], key: 59).event == nil)
-    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .down)
-    #expect(state.handle(.keyDown, flags: flags, key: 49).event == .lock)
-    #expect(state.reconcile(flags: [], keyDown: false) == nil)
-    #expect(state.handle(.flagsChanged, flags: flags, key: 59).event == .up)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59, at: 0).event == .down)
+    #expect(state.reconcile(flags: flags, keyDown: false, at: 0) == nil)
+    #expect(state.reconcile(flags: [], keyDown: false, at: 0) == .up)
+    #expect(state.handle(.flagsChanged, flags: [], key: 59, at: 0).event == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59, at: 0).event == .down)
+    #expect(state.handle(.keyDown, flags: flags, key: 49, at: 0).event == .lock)
+    #expect(state.reconcile(flags: flags, keyDown: false, at: 0) == nil)
+    #expect(state.reconcile(flags: [], keyDown: false, at: 0) == nil)
+    #expect(state.handle(.flagsChanged, flags: flags, key: 59, at: 0).event == .up)
 }
 
 @Test func holdThresholdUsesGestureTimeAndExemptsLockedTakes() {
@@ -109,4 +110,6 @@ import Recording
     #expect(TakeEnding(duration: trace.seconds(300_000_101), locked: false, cancelled: false) == .save)
     #expect(TakeEnding(duration: 0.1, locked: true, cancelled: false) == .save)
     #expect(TakeEnding(duration: 1, locked: false, cancelled: true) == .cancel)
+    #expect(TakeEnding(duration: 10, locked: true, cancelled: true) == .cancel)
+    #expect(TakeEnding(duration: 10.1, locked: true, cancelled: true) == .trash)
 }

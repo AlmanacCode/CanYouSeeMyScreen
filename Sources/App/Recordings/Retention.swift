@@ -13,42 +13,65 @@ import Foundation
     private(set) var moving = Set<URL>()
     var onChange: ([Clip]) -> Void = { _ in }
 
-    // Claim the entire selection in the confirmation handler, before creating a Task.
+    // Claim the entire selection in the button handler, before creating a Task.
     func reserve(_ clips: [Clip]) -> [Clip] {
         let batch = clips.filter { moving.insert($0.url).inserted }
         if !batch.isEmpty { onChange([]) }
         return batch
     }
 
-    func moveReserved(_ batch: [Clip], in archive: Archive) async throws -> [URL] {
-        var trashed = [URL]()
+    /// Stops at the first failure. Whatever moved before it is still returned, so it can be undone.
+    func moveReserved(_ batch: [Clip], in archive: Archive) async -> (trashed: [Trashed], failure: Failure?) {
+        var trashed = [Trashed]()
         defer {
             moving.subtract(batch.map(\.url))
             // Publish successful moves together, even if the next item failed.
-            onChange(Array(batch.prefix(trashed.count)))
+            onChange(trashed.map(\.clip))
         }
         for clip in batch {
-            try Task.checkCancellation()
             do {
-                trashed.append(try await archive.delete(clip))
+                try Task.checkCancellation()
+                trashed.append(.init(clip: clip, url: try await archive.delete(clip)))
             } catch is CancellationError {
-                throw CancellationError()
+                break
             } catch {
-                throw Failure(clip: clip, cause: error)
+                return (trashed, Failure(clip: clip, cause: error))
             }
         }
-        return trashed
+        return (trashed, nil)
     }
 
     func expire(
-        _ clips: [Clip], days: Int, in archive: Archive,
-        protected: () -> Set<URL>
-    ) async throws -> [URL] {
-        guard days > 0 else { return [] }
-        let cutoff = Date.now.addingTimeInterval(-86400 * Double(days))
+        _ clips: [Clip], hours: Int, in archive: Archive, protected: () -> Set<URL>
+    ) async throws -> [Trashed] {
         let excluded = protected()
-        let batch = reserve(clips.filter { $0.date < cutoff && !excluded.contains($0.url) })
-        guard !batch.isEmpty else { return [] }
-        return try await moveReserved(batch, in: archive)
+        let batch = reserve(clips.filter { $0.overdue(after: hours) && !excluded.contains($0.url) })
+        let result = await moveReserved(batch, in: archive)
+        if let failure = result.failure { throw failure }
+        return result.trashed
     }
+}
+
+/// How long recordings stay. Zero hours means they stay until someone deletes them.
+extension Clip {
+    func due(after hours: Int) -> Date? {
+        hours > 0 && !kept ? date.addingTimeInterval(3600 * Double(hours)) : nil
+    }
+    func overdue(after hours: Int, now: Date = .now) -> Bool {
+        due(after: hours).map { $0 <= now } ?? false
+    }
+    func left(after hours: Int, now: Date = .now) -> (text: String, soon: Bool) {
+        if kept { return ("Kept", false) }
+        guard let due = due(after: hours) else { return ("", false) }
+        let minutes = due.timeIntervalSince(now) / 60
+        if minutes < 60 { return ("\(max(1, Int(minutes.rounded(.up)))) min left", true) }
+        return ((minutes < 2880 ? quantity(Int(minutes / 60), "hour") : quantity(Int(minutes / 1440), "day")) + " left", false)
+    }
+}
+
+func quantity(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
+/// 24 hours reads as 1 day, 36 as 36 hours.
+func span(_ hours: Int) -> String {
+    hours % 24 == 0 ? quantity(hours / 24, "day") : quantity(hours, "hour")
 }

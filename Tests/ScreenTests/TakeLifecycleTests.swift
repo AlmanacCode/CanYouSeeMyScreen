@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import SQLite3
 @testable import Recording
 import Testing
 @testable import App
@@ -196,25 +197,22 @@ private func fixture(_ reason: String?) -> Recording {
 }
 
 
-@Test @MainActor func onlyCopyModeSuppressesTheMatchingHelper() {
-    for suppress in [true, false] {
-        let take = FlowPaste(pid: 17, suppress: suppress)
-        take.follow()
-        #expect(!FlowPaste.filter(18, down: true))
-        #expect(FlowPaste.filter(17, down: true) == suppress)
-        #expect(take.seen)
-        #expect(FlowPaste.filter(17, down: false) == suppress)
-        #expect(!FlowPaste.filter(17, down: true))
-        take.follow()
-        #expect(!FlowPaste.filter(17, down: true))
-        let cancelled = FlowPaste(pid: 17, suppress: true)
-        cancelled.follow()
-        cancelled.retire()
-        WisprFlow.nextGesture()
-        #expect(!cancelled.currentGesture)
-        cancelled.follow()
-        #expect(!FlowPaste.filter(17, down: true))
-    }
+@Test @MainActor func filterOnlyOwnsOneMatchingHelperKeyPair() {
+    let take = FlowPaste(pid: 17)
+    take.follow()
+    #expect(!FlowPaste.filter(18, down: true))
+    #expect(FlowPaste.filter(17, down: true))
+    #expect(take.seen)
+    #expect(FlowPaste.filter(17, down: false))
+    take.follow()
+    #expect(!FlowPaste.filter(17, down: true))
+    let cancelled = FlowPaste(pid: 17)
+    cancelled.follow()
+    cancelled.retire()
+    WisprFlow.nextGesture()
+    #expect(!cancelled.currentGesture)
+    cancelled.follow()
+    #expect(!FlowPaste.filter(17, down: true))
 }
 
 @Test func silenceIsTerminalAndRawSpeechWaitsForFormatting() {
@@ -225,19 +223,11 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(FlowRow(status: "processing", formatted: "", raw: "").result == nil)
 }
 
-@Test @MainActor func completeClipboardAndOnlyMissingTextAtCursor() {
+@Test @MainActor func singleMessageForSpokenAndSilentTakes() {
     let folder = URL(filePath: "/tmp/take")
     let suffix = Library.paste("", folder: folder)
-    for auto in [false, true] {
-        for wispr in [false, true] {
-            let plan = RecordingPaste.Plan(text: "Hello", folder: folder, wisprInserted: wispr, autoPaste: auto)
-            #expect(plan.clipboard == "Hello" + suffix)
-            #expect(plan.insertion == (auto ? (wispr ? suffix : plan.clipboard) : nil))
-            let silent = RecordingPaste.Plan(text: "", folder: folder, wisprInserted: wispr, autoPaste: auto)
-            #expect(silent.clipboard == String(suffix.dropFirst()))
-            #expect(silent.insertion == (auto ? silent.clipboard : nil))
-        }
-    }
+    #expect(RecordingPaste.message(text: "Hello", folder: folder) == "Hello" + "\n" + suffix)
+    #expect(RecordingPaste.message(text: "", folder: folder) == suffix)
 }
 
 @Test @MainActor func unavailableTakeReportsOnce() {
@@ -253,6 +243,8 @@ private func fixture(_ reason: String?) -> Recording {
     let history = "Make the button purple"
     #expect(RecordingPaste.matchesDictation(history, history: history))
     #expect(RecordingPaste.matchesDictation("make the button purple ", history: history))
+    #expect(RecordingPaste.matchesDictation(" make the button purple ", history: history))
+    #expect(!RecordingPaste.matchesDictation("  make the button purple ", history: history))
     #expect(!RecordingPaste.matchesDictation("Make the Button purple", history: history))
     #expect(!RecordingPaste.matchesDictation("Make the button purple.", history: history))
     #expect(!RecordingPaste.matchesDictation("make the button red", history: history))
@@ -261,15 +253,13 @@ private func fixture(_ reason: String?) -> Recording {
 }
 
 @Test @MainActor func restoreTemporaryClipboardValuesButKeepNewCopies() {
-    let plan = RecordingPaste.Plan(text: "Hello", folder: URL(filePath: "/tmp/test"),
-                                   wisprInserted: true, autoPaste: true)
+    let message = RecordingPaste.message(text: "Hello", folder: URL(filePath: "/tmp/test"))
     func repair(_ value: String?) -> Bool {
-        RecordingPaste.shouldRestore(value, empty: false, previous: "old", text: "Hello", plan: plan)
+        RecordingPaste.shouldRestore(value, empty: false, previous: "old", text: "Hello", message: message)
     }
     #expect(repair("old"))
-    #expect(repair(plan.insertion))
     #expect(repair("hello "))
-    #expect(!repair(plan.clipboard))
+    #expect(!repair(message))
     #expect(!repair("unrelated"))
     #expect(!repair(nil))
 }
@@ -289,13 +279,13 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(readme.contains("11.000s · Stop."))
 }
 
-@Test func sessionMatchesOnlyTheFnPressThatStartedIt() {
-    let fn = Date(timeIntervalSince1970: 123)
-    let session = FlowPreferences.Session(uuid: "A", startTimestamp: 123_170)
-    #expect(session.matches(fn))
-    #expect(!session.matches(nil))
-    #expect(!session.matches(fn.addingTimeInterval(-5)))
-    #expect(!session.matches(fn.addingTimeInterval(1)))
+@Test func aHoldBelongsToTheFunctionPressAndNeverToAnOlderSession() {
+    let press = Date(timeIntervalSince1970: 100)
+    let active = FlowPreferences.Session(uuid: "held", startTimestamp: 100_035)
+    #expect(FlowSession(active, firstFn: press)?.origin == .pushToTalk)
+    #expect(FlowSession(active, firstFn: nil) == nil)
+    #expect(FlowSession(active, firstFn: press.addingTimeInterval(1)) == nil)
+    #expect(FlowSession(active, firstFn: nil, link: press)?.origin == .handsFree)
 }
 
 @Test func cancellationStopsOnlyOwnedLinksOnSlips() {
@@ -304,4 +294,131 @@ private func fixture(_ reason: String?) -> Recording {
     for slip in [true, false] {
         #expect(WisprFlow.cancellation(adopted: false, slip: slip, owned: false) == .observe)
     }
+}
+
+@MainActor private final class ScratchEditor: PasteTarget {
+    var changed = false
+    var stillFocused = true
+    var insertions = [String]()
+    var confirm: () -> Bool = { true }
+    func paste(_ insertion: String, log: TakeLog) async -> Bool {
+        insertions.append(insertion)
+        return confirm()
+    }
+}
+
+@Test @MainActor func droppedDictationTypesLocalWordsButPendingDictationCanStillPaste() async throws {
+    let folder = URL(filePath: "/tmp/take")
+    let suffix = Library.paste("", folder: folder)
+    let full = "Local words\n" + suffix
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    var db: OpaquePointer?
+    try #require(sqlite3_open(file.path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let setup = """
+        CREATE TABLE History(transcriptEntityId TEXT PRIMARY KEY, status TEXT, formattedText TEXT, asrText TEXT);
+        INSERT INTO History(transcriptEntityId) VALUES ('dropped');
+        """
+    try #require(sqlite3_exec(db, setup, nil, nil, nil) == SQLITE_OK)
+    let history = try WisprHistory(file: file)
+    let blank = try #require(try await history.row(for: "dropped"))
+    #expect(blank.status == nil)
+    let missing = try await history.row(for: "missing")
+    #expect(missing == nil)
+    let cases: [(FlowRow?, Bool, [String])] = [
+        (.init(status: "error", formatted: nil, raw: nil), false, [full]),
+        (.init(status: "dismissed", formatted: nil, raw: nil), false, [full]),
+        (.init(status: "no_audio", formatted: nil, raw: nil), false, [full]),
+        (.init(status: "formatted", formatted: "Words", raw: nil), true, []),
+        (blank, false, []),
+        (missing, false, []),
+        (.init(status: "processing", formatted: nil, raw: nil), false, []),
+        (.init(status: "raw_transcript", formatted: "", raw: ""), false, [full]),
+        (.init(status: "raw_transcript", formatted: nil, raw: ""), false, [])
+    ]
+    for (row, changed, expected) in cases {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let editor = ScratchEditor()
+        editor.changed = changed
+        let flow = WisprFlow()
+        flow.insertion = .pending
+        flow.insertion.observe(row)
+        let delivered = try await RecordingPaste(board, target: editor).deliver(
+            text: "Local words", folder: folder, flow: flow, autoPaste: true, log: TakeLog())
+        #expect(editor.insertions == expected)
+        #expect(delivered == !expected.isEmpty)
+        #expect(board.string(forType: .string) == full)
+    }
+}
+
+@Test @MainActor func nonTextCopyAndChangedEditorAreNeverOverwritten() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let folder = URL(filePath: "/tmp/take")
+    let editor = ScratchEditor()
+    let pending = RecordingPaste(board, target: editor)
+    board.clearContents()
+    let data = Data([1, 2, 3])
+    #expect(board.setData(data, forType: .png))
+    await #expect(throws: TakeFailure.self) {
+        try await pending.deliver(text: "words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
+    }
+    #expect(board.data(forType: .png) == data)
+    for changed in [true, false] {
+        editor.changed = changed
+        editor.stillFocused = changed
+        let delivered = try await RecordingPaste(board, target: editor).deliver(
+            text: "words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
+        #expect(!delivered)
+        #expect(board.string(forType: .string) == Library.paste("words", folder: folder))
+    }
+    #expect(editor.insertions.isEmpty)
+}
+
+@Test @MainActor func richWisprListUsesThePlainTextFromTheSameSession() async throws {
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    var db: OpaquePointer?
+    try #require(sqlite3_open(file.path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let setup = """
+        CREATE TABLE History(transcriptEntityId TEXT PRIMARY KEY, status TEXT, formattedText TEXT, asrText TEXT, pastedText TEXT);
+        INSERT INTO History VALUES ('current','formatted','<ul><li>Move it</li></ul>',NULL,'- Move it ');
+        INSERT INTO History VALUES ('later','formatted','Other',NULL,'Other');
+        """
+    try #require(sqlite3_exec(db, setup, nil, nil, nil) == SQLITE_OK)
+    let history = try WisprHistory(file: file)
+    let row = try await history.row(for: "current")
+    let text = try #require(row?.result)
+    #expect(text == "- Move it")
+    #expect(RecordingPaste.matchesDictation("- Move it ", history: text))
+    #expect(!RecordingPaste.matchesDictation("Other", history: text))
+}
+
+@Test @MainActor func newerCopyWinsAtCommitAndDuringEditorVerification() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let folder = URL(filePath: "/tmp/take")
+    let editor = ScratchEditor()
+    func replaceClipboard() -> Bool {
+        board.clearContents()
+        return board.setString("new copy", forType: .string)
+    }
+    let conflict = RecordingPaste(board, target: editor) { _ in replaceClipboard() }
+    await #expect(throws: TakeFailure.changed) {
+        try await conflict.deliver(text: "Words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
+    }
+    #expect(editor.insertions.isEmpty)
+    editor.confirm = {
+        #expect(replaceClipboard())
+        return false
+    }
+    let delivery = RecordingPaste(board, target: editor)
+    await #expect(throws: TakeFailure.changed) {
+        try await delivery.deliver(text: "Words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
+    }
+    #expect(editor.insertions == [RecordingPaste.message(text: "Words", folder: folder)])
+    #expect(board.string(forType: .string) == "new copy")
 }

@@ -73,6 +73,9 @@ import Transcription
             if let failure = result.failure, fallback.failure != .permission && fallback.failure != .unavailable {
                 fallback.failure = failure
             }
+            if result.failure == nil, !fallback.transcript.text.isEmpty {
+                fallback.failure = .wispr(.empty)
+            }
             return fallback
         }
         let text = result.transcript.text

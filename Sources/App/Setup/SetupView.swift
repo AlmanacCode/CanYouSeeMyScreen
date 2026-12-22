@@ -32,10 +32,15 @@ enum Action: Hashable {
     var renderSky = true
     var clock = 0.0
     var scale: CGFloat = 2
+    /// While the window travels, its picture shows none of the glass behind a page's rows.
+    var wordless = false
     var sky: SkyFrame {
+        let name = showingSkill ? "skill" : stage.sky
+        let glass = wordless && ["voice", "agents"].contains(name)
         var result = SkyFrame(
-            showingSkill ? "skill" : stage.sky, clock: reduced ? 0 : clock,
+            glass ? "keys" : name, clock: reduced ? 0 : clock,
             celebration: stage == .ready && !reduced ? elapsed : 10, available: flow.available)
+        if glass { result.altitude = SkyFrame(name).altitude }
         if let lastSky, let targetSky, rise < 1 {
             result.travel(from: lastSky, to: targetSky, fraction: rise)
         }
@@ -66,11 +71,10 @@ enum Action: Hashable {
             if renderSky { firstLight.draw(sky, scale: scale) }
             if stage == .ready && !reduced { Canvas.celebration(elapsed) }
             if renderSky { drawButtons() }
-            if stage != .ready {
-                Canvas.progress(stage.index, total: Stage.login.index)
-            }
             Canvas.group(opacity) {
                 content()
+                let heading = stage.heading(allowed: allowed)
+                if !heading.isEmpty { spokenText(heading, Layout.status, 400, 21.6) }
                 navigation()
                 if let focus, let r = targets.first(where: { $0.0 == focus })?.1 {
                     Canvas.box(r.insetBy(dx: -3, dy: -3), Coast.corner, .clear, .white, 2)
@@ -112,7 +116,7 @@ enum Action: Hashable {
             return
         }
         if let permission = stage.permission, allowed.contains(permission) {
-            prompt(permission.rawValue, ["Already allowed"], "Next", Layout.actionWidth)
+            prompt(permission.confirmation, ["You’re ready for the next step."], "Next", Layout.actionWidth)
             return
         }
         switch stage {
@@ -150,7 +154,7 @@ enum Action: Hashable {
             spokenText("Choose how to turn your voice into text.", .body, 400, 157.3)
             Canvas.row(
                 Layout.wispr, icon: "voice0", name: "Wispr Flow",
-                detail: hasChoice ? [] : ["Not installed"],
+                detail: hasChoice ? ["Uses your Wispr account."] : ["Not installed"],
                 selected: stage == .voice, available: hasChoice, radio: true)
             Canvas.row(
                 Layout.apple, icon: "voice1", name: "Apple Speech",
@@ -191,19 +195,24 @@ enum Action: Hashable {
         case .drawAsk, .drawHeld: drawLesson()
         case .tryReplay, .drawReplay: review()
         case .bridge:
+            Canvas.image("agents\(flow.agent)", CGRect(x: 375, y: 93, width: 50, height: 50))
             prompt(
-                "Try it with " + agentName, ["Practice asking for a bigger Subscribe button. Nothing is sent."],
-                "Try it", Layout.actionWidth)
+                "Try it with " + agentName,
+                ["Point to Subscribe and ask for a bigger button.",
+                 "This is a practice chat. Nothing will be sent to " + agentName + "."],
+                "Start practice", 172)
         case .handsHold, .handsHeld, .handsLocked, .handsStop, .handsStopped: hands()
         case .login:
+            Canvas.icon("power", CGRect(x: 380, y: 113, width: 40, height: 40), .white)
             spokenText("Open at login?", .title, 400, 201.3)
             spokenText("Then the shortcut is ready whenever your Mac starts.", .body, 400, 242.1)
             button("Open at login", 277.8, width: 150.2, x: 332)
             button("Not now", 277.8, x: 479.8, action: .skip)
         case .ready:
+            Canvas.icon("checkmark.circle", CGRect(x: 380, y: 51, width: 40, height: 40), Paint.success)
             spokenText("You’re set.", Layout.end, 400, 122.5)
             Canvas.chord(317.6, 184.6, Layout.recallKey)
-            let cue = autoPaste ? "Hold to record. Let go to paste." : "Hold to record. Let go to copy."
+            let cue = autoPaste ? "Hold to record. Let go to finish." : "Hold to record. Let go to copy."
             spokenText(cue, Layout.recall, 400, 302.4)
             button("Done", 336.8)
         default: practice()
@@ -213,6 +222,15 @@ enum Action: Hashable {
         _ title: String, _ lines: [String], _ label: String = "Open System Settings",
         _ width: CGFloat = Layout.permissionWidth
     ) {
+        if let permission = stage.permission {
+            let icon = allowed.contains(permission) ? "checkmark.circle" : permission.symbol
+            let image = Coast.symbol(icon, color: allowed.contains(permission) ? Paint.success : .white)
+            let scale = 40 / max(image.size.width, image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: 400 - size.width / 2, y: 133 - size.height / 2,
+                                  width: size.width, height: size.height), from: .zero, operation: .sourceOver,
+                       fraction: 1, respectFlipped: true, hints: nil)
+        }
         let offset = lines.count == 2 ? 12.25 : 0
         spokenText(title, .title, 400, 201.3 - offset)
         for (i, line) in lines.enumerated() {

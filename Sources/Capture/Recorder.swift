@@ -131,8 +131,7 @@ public struct CaptureResult: Sendable {
         let selected = ObjectIdentifier(stream)
         let settings = settings
         sink.queue.async {
-            sink.gate = start
-            sink.preparing = Result { try Movie(url: url, settings: settings, onAudio: audio) }
+            sink.open(at: start, url: url, settings: settings, audio: audio)
         }
         microphone.start(sink)
         do {
@@ -145,16 +144,13 @@ public struct CaptureResult: Sendable {
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
                 sink.queue.async {
                     do {
-                        guard let prepared = sink.preparing else { throw CaptureError.empty }
-                        sink.preparing = nil
-                        let movie = try prepared.get()
-                        sink.movie = movie
-                        sink.selected = selected
-                        sink.failed = failed
+                        if let error = sink.preparationError { throw error }
+                        guard let movie = sink.movie else { throw CaptureError.empty }
+                        if sink.gate != nil {
+                            sink.selected = selected
+                            sink.failed = failed
+                        }
                         movie.frame(snapshot.image, at: start)
-                        for sample in sink.buffered { movie.microphone(sample) }
-                        sink.buffered.removeAll()
-                        if sink.disconnected { movie.lostAudio = true }
                         if let error = movie.error { throw error }
                         done.resume()
                     } catch { done.resume(throwing: error) }

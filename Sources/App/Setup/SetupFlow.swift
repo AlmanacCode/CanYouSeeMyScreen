@@ -32,6 +32,8 @@ enum Stage: String, CaseIterable {
     var practice: Bool { index == Stage.bridge.index && self != .bridge }
     var chat: Bool { [Self.receiving, .manual, .pasted, .done].contains(self) }
     var acceptsPaste: Bool { self == .juniperHeld || (chat && self != .done) }
+    var canForward: Bool { self != .ready && self != .tryHold }
+    var forwardLabel: String { waiting && self != .tryHold || self == .manual ? "Skip" : "Next" }
     var waiting: Bool { [Self.tryHold, .drawAsk, .juniperHold, .handsHold].contains(self) }
 }
 
@@ -109,7 +111,8 @@ struct SetupFlow {
             case .juniperHeld:
                 stage = .receiving
                 awaiting = .receiving
-            case .handsHeld, .handsLocked, .handsStop: awaiting = .handsStopped
+            case .handsHeld: awaiting = .handsHold
+            case .handsLocked, .handsStop: awaiting = .handsStopped
             default: break
             }
         default: break
@@ -130,13 +133,17 @@ struct SetupFlow {
             // Stopping from the notch can publish without a shortcut release.
             if awaiting == nil { shortcut(.up) }
             transcript = take.text
+            if awaiting == .handsHold {
+                resetLesson()
+                return (stage, "Keep holding both keys and tap space before letting go.")
+            }
             guard awaiting == .receiving else { return (awaiting ?? stage, nil) }
-            preview = Library.paste(take.text, folder: take.folder)
-                .trimmingCharacters(in: .newlines)
-            if draft.contains(take.folder.lastPathComponent) { return (.pasted, nil) }
-            if !take.copied {
-                draft = preview
-                return (.pasted, nil)
+            preview = RecordingPaste.message(text: take.text, folder: take.folder)
+            if draft == preview { return (.pasted, nil) }
+            draft = ""
+            guard take.copied else {
+                resetLesson()
+                return (stage, "Recording saved. Couldn’t copy it. Try again.")
             }
             return (take.pasted ? .receiving : .manual, nil)
         case .failed(let sentence):
@@ -157,10 +164,19 @@ struct SetupFlow {
 
     static let retry = "Hold both keys a little longer."
 
-    mutating func paste(_ text: String) {
-        guard stage.acceptsPaste, !text.isEmpty else { return }
-        if stage == .manual { draft = "" }
-        draft += text
-        if awaiting == nil && stage != .juniperHeld { stage = .pasted }
+    @discardableResult
+    mutating func paste(_ text: String) -> String? {
+        guard stage.acceptsPaste, stage != .pasted else { return nil }
+        // The editor can receive the words and folder before we know the saved payload.
+        if awaiting != nil || stage == .juniperHeld {
+            draft += text
+            return nil
+        }
+        guard !preview.isEmpty, text == preview else {
+            return "Paste this recording with its folder path, or go back and try again."
+        }
+        draft = text
+        stage = .pasted
+        return nil
     }
 }

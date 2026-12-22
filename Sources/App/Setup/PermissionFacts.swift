@@ -8,6 +8,24 @@ enum SetupPermission: String, CaseIterable {
     case direct = "Let it record directly"
     case shortcut = "Accessibility"
 
+    var symbol: String {
+        switch self {
+        case .microphone: "mic.fill"
+        case .screen: "display"
+        case .direct: "record.circle"
+        case .shortcut: "keyboard"
+        }
+    }
+
+    var confirmation: String {
+        switch self {
+        case .microphone: "Microphone on"
+        case .screen: "Screen recording allowed"
+        case .direct: "Direct recording allowed"
+        case .shortcut: "Shortcut enabled"
+        }
+    }
+
     var stage: Stage {
         switch self {
         case .microphone: .mic
@@ -25,8 +43,14 @@ enum SetupPermission: String, CaseIterable {
     }
 
     static func resume(_ saved: Stage, granted: Set<Self>) -> Stage {
-        allCases.first { $0.stage.index < saved.index && !granted.contains($0) }?.stage
+        var stage =
+            allCases.first { $0.stage.index < saved.index && !granted.contains($0) }?.stage
             ?? saved.checkpoint
+        // Allowing screen recording can be what closed the app, so that step is already done.
+        while let permission = stage.permission, granted.contains(permission) {
+            stage = Stage.steps[stage.index + 1][0]
+        }
+        return stage
     }
 
     func decision(live: Bool, fresh: Bool?, refused: Bool, requested: Bool) -> PermissionDecision {
@@ -40,15 +64,34 @@ enum SetupPermission: String, CaseIterable {
         return self == .microphone && refused ? .refused : .ask
     }
 
-    func guidance(found: Bool) -> String {
-        if found || self == .microphone { return "Switch on Can You See My Screen." }
-        return "Drag this into the list, then switch it on."
+    static let guidance = "Switch on Can You See My Screen."
+    /// Asking macOS normally adds the app to the list, but we can only see its row once
+    /// Accessibility is on. So dragging is the fallback, never the instruction.
+    func detail(_ progress: String, found: Bool) -> String {
+        found || self == .microphone ? progress : progress + ". Not in the list? Drag this icon in."
     }
 }
 
 enum PermissionDecision { case advance, allowed, restart, refused, ask }
 
 extension Stage {
+    var section: String {
+        if permission != nil { return "Permissions" }
+        if lesson { return "Practice" }
+        switch self {
+        case .voice, .apple, .agents: return "Connect your tools"
+        case .login: return "Finish setup"
+        default: return ""
+        }
+    }
+
+    func heading(allowed: Set<SetupPermission>) -> String {
+        guard let previous = SetupPermission.allCases.first(where: { $0.stage.index + 1 == index }),
+            allowed.contains(previous)
+        else { return section }
+        return "✓ " + previous.confirmation + "    ·    " + section
+    }
+
     var permission: SetupPermission? {
         switch self {
         case .mic, .refused: .microphone

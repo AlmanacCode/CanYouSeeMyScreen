@@ -10,6 +10,12 @@ extension SetupView {
         stage.acceptsPaste ? flow.draft : super.accessibilityValue()
     }
 
+    override func accessibilitySelectedTextRange() -> NSRange {
+        // This composer only appends. The editor verifies its insertion point in UTF-16.
+        guard stage.acceptsPaste else { return super.accessibilitySelectedTextRange() }
+        return NSRange(location: flow.draft.utf16.count, length: 0)
+    }
+
     func spokenText(
         _ text: String, _ style: TypeStyle, _ x: CGFloat, _ y: CGFloat, _ color: NSColor = .white,
         left: Bool = false
@@ -20,7 +26,7 @@ extension SetupView {
     func label(_ item: Action) -> String {
         switch item {
         case .back: return "Back"
-        case .forward: return "Next"
+        case .forward: return stage.forwardLabel
         case .close: return "Close"
         case .minimize: return "Minimize"
         case .advance: return stage == .pasted ? "Send" : primary
@@ -28,7 +34,7 @@ extension SetupView {
         case .skill: return showingSkill ? "Back" : "See the skill"
         case .voice(let flow):
             return flow
-                ? "Wispr Flow"
+                ? "Wispr Flow. Uses your Wispr account."
                 : "Apple Speech. Works offline on this Mac."
         case .agent(let i): return Layout.agents[i] + (failedAgents[i].map { ", " + $0 } ?? "")
         case .play: return "Play or pause"
@@ -36,17 +42,13 @@ extension SetupView {
         }
     }
     func updateAccess() {
-        if stage == .welcome { instructions.append("Everything stays on this Mac.") }
+        if stage == .welcome { instructions.append("Recordings stay on this Mac.") }
         if stage == .trySay { instructions.insert("Say Can you see my screen?", at: 0) }
         if stage == .agents && !showingSkill {
             instructions.append(
                 "Install the command and skill so your agents can watch the recordings you paste.")
         }
-        if [.juniperHold, .ready].contains(stage) { instructions.insert("fn and control", at: 1) }
-        if [.handsHold, .handsHeld, .handsStop].contains(stage) {
-            instructions.insert("fn and control", at: 2)
-        }
-        if stage == .handsHold || stage == .handsHeld { instructions.append("space") }
+        if [.juniperHold, .ready].contains(stage) { instructions.insert("function and control", at: 1) }
         if stage == .pasted { instructions.insert("return", at: 1) }
         if let notice { instructions.append(notice) }
         let summary = instructions.joined(separator: " ")

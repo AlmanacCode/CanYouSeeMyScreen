@@ -17,9 +17,9 @@ public enum FlowFailure: String, LocalizedError {
         case .signedOut:
             reason = "Wispr is signed out"
             action = "sign in to Wispr"
-        case .busy:
-            reason = "Wispr was already dictating"
-            action = "finish that dictation first"
+        case .empty:
+            reason = "Wispr returned no words"
+            action = "check Wispr’s history"
         case .timeout:
             reason = "Wispr took too long"
             action = "check Wispr’s history"
@@ -44,7 +44,7 @@ public enum FlowFailure: String, LocalizedError {
     }
 
     case missing, stopped, signedOut, preferencesUnavailable, schemaUnavailable, helperUnavailable
-    case busy, unconfirmed, historyUnavailable
+    case empty, unconfirmed, historyUnavailable
     case interrupted, timeout, deliveryFailed
 }
 
@@ -53,9 +53,9 @@ struct FlowPreferences: Decodable {
         let uuid: String
         let startTimestamp: Double
 
-        func matches(_ firstFn: Date?) -> Bool {
+        func startedSince(_ firstFn: Date?) -> Bool {
             guard let firstFn else { return false }
-            return (0...500).contains(startTimestamp - floor(firstFn.timeIntervalSince1970 * 1000))
+            return startTimestamp >= floor(firstFn.timeIntervalSince1970 * 1000)
         }
     }
     struct User: Decodable {
@@ -100,7 +100,9 @@ struct FlowPreferences: Decodable {
 actor WisprHistory {
     private let connection: HistoryConnection
 
-    init() throws { connection = try HistoryConnection() }
+    init(file: URL = FlowPreferences.folder.appending(path: "flow.sqlite")) throws {
+        connection = try HistoryConnection(path: file.path)
+    }
     func row(for id: String) throws -> FlowRow? { try connection.row(for: id) }
 }
 
@@ -108,8 +110,7 @@ private final class HistoryConnection {
     private let db: OpaquePointer
     private let statement: OpaquePointer
 
-    init() throws {
-        let path = FlowPreferences.folder.appending(path: "flow.sqlite").path
+    init(path: String) throws {
         var connection: OpaquePointer?
         guard sqlite3_open_v2(path, &connection, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               let connection else {
@@ -117,7 +118,12 @@ private final class HistoryConnection {
             throw FlowFailure.historyUnavailable
         }
         var prepared: OpaquePointer?
-        let query = "SELECT status, formattedText, asrText FROM History WHERE transcriptEntityId = ?"
+        // Wispr stores rich lists as HTML in formattedText. The editor and
+        // clipboard receive pastedText, including its plain-text list markers.
+        // Older databases predate this column.
+        let hasPaste = sqlite3_table_column_metadata(connection, nil, "History", "pastedText",
+                                                    nil, nil, nil, nil, nil) == SQLITE_OK
+        let query = "SELECT status, formattedText, asrText, \(hasPaste ? "pastedText" : "NULL") FROM History WHERE transcriptEntityId = ?"
         guard sqlite3_prepare_v2(connection, query, -1, &prepared, nil) == SQLITE_OK, let prepared else {
             sqlite3_close(connection)
             throw FlowFailure.schemaUnavailable
@@ -138,20 +144,20 @@ private final class HistoryConnection {
         switch sqlite3_step(statement) {
         case SQLITE_DONE, SQLITE_BUSY: return nil
         case SQLITE_ROW:
-            guard let raw = sqlite3_column_text(statement, 0) else { return nil }
             func column(_ index: Int32) -> String? {
                 sqlite3_column_text(statement, index).map { String(cString: $0) }
             }
-            return FlowRow(status: String(cString: raw), formatted: column(1), raw: column(2))
+            return FlowRow(status: column(0), formatted: column(1), raw: column(2), pasted: column(3))
         default: throw FlowFailure.historyUnavailable
         }
     }
 }
 
 struct FlowRow: Sendable {
-    let status: String
+    let status: String?
     let formatted: String?
     let raw: String?
+    var pasted: String? = nil
 
     // nil is still processing. An empty string is a completed silent take.
     var result: String? {
@@ -160,6 +166,7 @@ struct FlowRow: Sendable {
         case "raw_transcript" where raw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true:
             return ""
         case "formatted":
+            if let plain = pasted?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty { return plain }
             return formatted?.trimmingCharacters(in: .whitespacesAndNewlines)
         default: return nil
         }

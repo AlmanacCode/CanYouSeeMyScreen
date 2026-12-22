@@ -19,17 +19,15 @@ import os
             close()
         }
     }
-    private static var gesture = 0
+    private(set) static var gesture = 0
     private let generation = FlowPaste.gesture
     var currentGesture: Bool { generation == Self.gesture }
     private static var suppressed: pid_t?
-    var suppress: Bool
     var observed: (() -> Void)?
     private(set) var seen = false
 
-    init(pid: pid_t, suppress: Bool = false) {
+    init(pid: pid_t) {
         self.pid = pid
-        self.suppress = suppress
     }
 
     func follow() {
@@ -51,8 +49,8 @@ import os
         pending = nil
         take.seen = true
         take.observed?()
-        if take.suppress { suppressed = source }
-        return take.suppress
+        suppressed = source
+        return true
     }
 
     func close() {
@@ -68,7 +66,7 @@ extension FlowPaste {
     // The companion runs at the session tap. Drop our own tagged events at
     // the final tap so a missed shortcut cannot type a space in the editor.
     private nonisolated static let tag: Int64 = 0x4359534D53464C
-    private func post(_ key: CGKeyCode, _ type: CGEventType, flags: CGEventFlags) {
+    func prepareShortcut() {
         if tail == nil {
             let mask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
                 | (1 << CGEventType.keyUp.rawValue)
@@ -85,21 +83,34 @@ extension FlowPaste {
             tail = port
             CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
         }
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: type == .keyDown) else { return }
-        event.type = type
-        event.flags = flags
-        event.setIntegerValueField(.eventSourceUserData, value: Self.tag)
-        event.post(tap: .cghidEventTap)
     }
 
-    func promote() {
-        post(59, .flagsChanged, flags: .maskSecondaryFn)
-        post(49, .keyDown, flags: .maskSecondaryFn)
-        post(49, .keyUp, flags: .maskSecondaryFn)
+    private func post(_ keys: [(CGKeyCode, CGEventType)], flags: CGEventFlags,
+                      proxy: CGEventTapProxy? = nil) -> Bool {
+        guard let tail, CGEvent.tapIsEnabled(tap: tail) else { return false }
+        var events = [CGEvent]()
+        for (key, type) in keys {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: type == .keyDown)
+            else { return false }
+            event.type = type
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: Self.tag)
+            events.append(event)
+        }
+        for event in events {
+            // Insert at the current event position, before any queued Fn-up.
+            if let proxy { event.tapPostEvent(proxy) }
+            else { event.post(tap: .cghidEventTap) }
+        }
+        return true
+    }
+
+    func promote(proxy: CGEventTapProxy?) -> Bool {
+        post([(59, .flagsChanged), (49, .keyDown), (49, .keyUp)], flags: .maskSecondaryFn, proxy: proxy)
     }
 
     func dismiss() {
-        post(53, .keyDown, flags: [])
-        post(53, .keyUp, flags: [])
+        prepareShortcut()
+        _ = post([(53, .keyDown), (53, .keyUp)], flags: [])
     }
 }

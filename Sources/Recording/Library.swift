@@ -7,6 +7,8 @@ public enum RecordingFile: String, CaseIterable, Sendable {
     case readme = "README.md", index = "data/index.json"
     case movie = "recording.mp4", manifest = "data/manifest.json"
     case transcript = "data/transcript.json", events = "data/events.json"
+    /// An empty file. Its presence protects the recording from automatic deletion.
+    case kept = "data/kept"
 }
 
 public enum Library {
@@ -19,8 +21,27 @@ public enum Library {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies/CanYouSeeMyScreen")
     }
 
+    /// Whether new recordings get the spoken words under each saved frame.
+    public static var subtitles: Bool { UserDefaults.standard.object(forKey: subtitlesKey) as? Bool ?? true }
+    public static let subtitlesKey = "subtitles"
+
+    /// One move publishes or restores a whole recording. A taken name becomes -2, then -3.
+    public static func place(_ folder: URL, as name: String, in root: URL) throws -> URL {
+        let minute = name.prefix(15) // yyyy-MM-dd-HHmm
+        var index = 1
+        while true {
+            let target = root.appending(path: index == 1 ? name : "\(minute)-\(index)", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.moveItem(at: folder, to: target)
+                return target
+            } catch CocoaError.fileWriteFileExists { index += 1 }
+        }
+    }
+
     public static func paste(_ text: String, folder: URL) -> String {
-        "\(text)\nHere's my screen recording:\n~/Movies/CanYouSeeMyScreen/\(folder.lastPathComponent)/"
+        // The final space terminates the mention in text-based composers.
+        let mention = "@~/Movies/CanYouSeeMyScreen/\(folder.lastPathComponent) "
+        return text.isEmpty ? mention : text + "\n" + mention
     }
 }
 
@@ -56,15 +77,16 @@ public final class Writer: Sendable {
     /// A movie that cannot be opened may still be repairable, so it goes to the Trash.
     fileprivate func setAside() throws { try FileManager.default.trashItem(at: staging, resultingItemURL: nil) }
 
-    public func publish(_ recording: Recording) throws -> URL {
-        let manager = FileManager.default
-        guard manager.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
+    public func publish(_ recording: Recording, subtitles: Bool = Library.subtitles) throws -> URL {
+        guard FileManager.default.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         func save(_ value: some Encodable, _ file: RecordingFile) throws {
             try encoder.encode(value).write(to: staging.appending(path: file.rawValue), options: .atomic)
         }
-        try save(recording.manifest, .manifest)
+        var manifest = recording.manifest
+        manifest.subtitles = subtitles ? nil : false
+        try save(manifest, .manifest)
         try save(recording.transcript, .transcript)
         var take = recording
         take.events.pointer = recording.events.pointer.reduce(into: []) { points, point in
@@ -77,16 +99,8 @@ public final class Writer: Sendable {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd-HHmm"
-        let base = format.string(from: recording.manifest.date)
-        var index = 1
-        while true {
-            let name = index == 1 ? base : "\(base)-\(index)"
-            let folder = staging.deletingLastPathComponent().appending(path: name, directoryHint: .isDirectory)
-            do {
-                try manager.moveItem(at: staging, to: folder)
-                return folder
-            } catch CocoaError.fileWriteFileExists { index += 1 }
-        }
+        return try Library.place(staging, as: format.string(from: recording.manifest.date),
+                                 in: staging.deletingLastPathComponent())
     }
 }
 
@@ -173,6 +187,34 @@ extension Library {
         }
     }
 
+    // Check the complete staging tree before migration can move anything.
+    // Return canonical paths so a legacy file cannot shadow a current file.
+    private static func pendingFiles(_ folder: URL) throws -> Set<String>? {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let legacy = [RecordingFile.events, .transcript, .manifest]
+        var files = Set<String>()
+        func inspect(_ directory: URL, prefix: String) throws -> Bool {
+            for child in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) {
+                let values = try child.resourceValues(forKeys: keys)
+                guard values.isSymbolicLink == false else { return false }
+                let path = prefix + child.lastPathComponent
+                if path == RecordingFile.data.rawValue {
+                    guard values.isDirectory == true, try inspect(child, prefix: path + "/") else { return false }
+                    continue
+                }
+                guard values.isRegularFile == true else { return false }
+                if path == "transcript.txt" {
+                    files.insert(path)
+                    continue
+                }
+                guard let file = RecordingFile(rawValue: path) ?? legacy.first(where: { $0.rawValue == "data/" + path }),
+                      file != .frames, file != .cache, files.insert(file.rawValue).inserted else { return false }
+            }
+            return true
+        }
+        return try inspect(folder, prefix: "") ? files : nil
+    }
+
     /// Only our UUID directories, with no unknown files or symlinks, are eligible.
     public static func recover(root: URL = root) async throws -> [URL] {
         let manager = FileManager.default
@@ -185,18 +227,15 @@ extension Library {
             guard UUID(uuidString: String(folder.lastPathComponent.dropFirst(9))) != nil else { continue }
             do {
                 let writer = try Writer(resuming: folder)
+                guard let files = try pendingFiles(folder) else { continue }
+                guard files.contains(RecordingFile.movie.rawValue) else {
+                    // A transcript or drawing may be all that survived the crash.
+                    if files.isEmpty { try writer.discard() }
+                    continue
+                }
                 try migrate(folder, pending: true)
-                let files = try manager.contentsOfDirectory(atPath: folder.path)
-                guard Set(files).isSubset(of: known), !files.contains(RecordingFile.frames.rawValue) else { continue }
-                let data = folder.appending(path: RecordingFile.data.rawValue)
-                let children = try manager.contentsOfDirectory(atPath: data.path).map { "data/" + $0 }
-                let paths = files.filter { $0 != RecordingFile.data.rawValue } + children
-                guard try paths.allSatisfy({ path in
-                    guard let file = RecordingFile(rawValue: path), file != .cache else { return false }
-                    let values = try folder.appending(path: path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                    return values.isRegularFile == true && values.isSymbolicLink != true
-                }) else { continue }
-                if let url = try await writer.recover(files: Set(paths)) {
+                guard !manager.fileExists(atPath: folder.appending(path: "transcript.txt").path) else { continue }
+                if let url = try await writer.recover(files: files) {
                     recovered.append(url)
                 }
             } catch POSIXError.EAGAIN { continue }
@@ -210,10 +249,6 @@ extension Library {
 
 private extension Writer {
     func recover(files: Set<String>) async throws -> URL? {
-        guard files.contains(RecordingFile.movie.rawValue) else {
-            try discard()
-            return nil
-        }
         let asset = AVURLAsset(url: movie)
         let duration: CMTime
         let size: CGSize
@@ -239,13 +274,17 @@ private extension Writer {
             catch is DecodingError { return nil }
         }
         let date = try movie.resourceValues(forKeys: [.creationDateKey]).creationDate ?? Date()
-        var manifest: Manifest = try load(.manifest) ?? Manifest(date: date, duration: duration.seconds,
-                                                               width: Int(size.width), height: Int(size.height))
+        let saved: Manifest? = try load(.manifest)
+        var manifest = saved ?? Manifest(date: date, duration: duration.seconds,
+                                         width: Int(size.width), height: Int(size.height))
+        // A crash may leave a shorter playable movie than the original hold.
+        manifest.duration = duration.seconds
         manifest.interruption = manifest.interruption ?? "Recovered after unexpected shutdown"
         var transcript: Transcript = try load(.transcript) ?? Transcript(text: "", words: [], issue: "Dictation interrupted")
         if transcript.engine == nil { transcript.partial = true }
         manifest.partial = transcript.partial
         let events: Events = try load(.events) ?? Events(pointer: [], clicks: [], strokes: [])
-        return try publish(Recording(manifest: manifest, transcript: transcript, events: events))
+        return try publish(Recording(manifest: manifest, transcript: transcript, events: events),
+                           subtitles: saved.map { $0.subtitles != false } ?? Library.subtitles)
     }
 }

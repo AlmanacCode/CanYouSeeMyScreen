@@ -5,10 +5,10 @@ extension SetupView {
     static let navigationWidth: CGFloat = 67
     func navigation() {
         for (item, title, x) in [
-            (Action.back, "‹  Back", CGFloat(632)), (.forward, "Next  ›", 707),
+            (Action.back, "‹  Back", CGFloat(632)), (.forward, stage.forwardLabel + "  ›", 707),
         ] {
             let r = CGRect(x: x, y: 10, width: Self.navigationWidth, height: 25)
-            let enabled = item == .back ? stage != .welcome : stage != .ready
+            let enabled = item == .back ? stage != .welcome : stage.canForward
             Canvas.group(enabled ? 1 : 0.4) {
                 Canvas.box(
                     r, Coast.corner, Paint.guide.withAlphaComponent(pressed == item ? 0.65 : 0.32),
@@ -56,6 +56,7 @@ extension SetupController {
             view.needsDisplay = true
             return
         }
+        guard back || stage.canForward else { return }
         if back {
             let from = stage
             guard

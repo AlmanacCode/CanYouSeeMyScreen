@@ -14,22 +14,40 @@ import Shortcut
     var entered = 0.0
     var swap: (Stage, Stage, Double)?
     var requesting = false
-    lazy var normalLevel = flight.window.level
+    // The closing flight crosses the menu bar. Nothing before it may sit that high.
+    let flightLevel: NSWindow.Level
+    let handoff: SettingsHandoff
     var guide: PermissionGuide?
+    var clock: () -> Double = CACurrentMediaTime
+    lazy var shape = SetupShape(flight.window.frame)
+    var shapeClock: CADisplayLink?
+    /// The window matches a shape that has stopped moving.
+    var dressed = true
+    let card = PermissionCard(frame: CGRect(origin: .zero, size: PermissionCard.size))
+    let shade = CALayer()
+    var settingsSeen = 0.0
+    var settingsMoved = 0.0
+    var switchedOn: Double?
     var monitor: Task<Void, Never>?
     var permissionRequest: Task<Void, Never>?
     var freshScreen: Bool?
     var probe: Task<Void, Never>?
-    var nextProbe = ContinuousClock.now
+    var nextProbe = 0.0
     var interrupted: Stage?
     var measuring = false
     var recording = false
     var stage: Stage { view.stage }
-    init(_ services: any SetupServices, finished: @escaping () -> Void) {
+    init(
+        _ services: any SetupServices, desk: (any SetupDesk)? = nil,
+        finished: @escaping () -> Void
+    ) {
         FirstLight.warm()
         self.services = services
         self.finished = finished
         flight = Flight(screen: .pointer)
+        flightLevel = flight.window.level
+        flight.window.level = .normal
+        handoff = SettingsHandoff(desk ?? MacDesk(flight.window))
         super.init()
         view.installButtons()
         view.wantsLayer = true
@@ -42,15 +60,19 @@ import Shortcut
         view.reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         self.measuring = measuring
         view.hasChoice = services.wispr
-        view.autoPaste = Preferences().autoPaste
+        let preferences = Preferences()
+        view.autoPaste = preferences.autoPaste
         if !measuring {
+            preferences.initializeRetention()
             restore()
             let currentGrants = grants
             if !currentGrants.contains(.screen) {
                 UserDefaults.standard.removeObject(forKey: Self.directKey)
             }
             view.allowed = currentGrants
-            view.flow.stage = SetupPermission.resume(stage, granted: currentGrants)
+            view.flow.stage = transcription(SetupPermission.resume(stage, granted: currentGrants))
+            // Setup is under way until its last step, whoever reopens the app.
+            UserDefaults.standard.set(false, forKey: "setupComplete")
             pollPermission()
             watchPermissions()
         }
@@ -61,14 +83,13 @@ import Shortcut
         NotificationCenter.default.addObserver(
             self, selector: #selector(cleanUp), name: NSApplication.willTerminateNotification,
             object: nil)
-        entered = CACurrentMediaTime()
+        entered = clock()
         NSApp.setActivationPolicy(.regular)
         flight.card.layer?.addSublayer(view.firstLight.layer)
         flight.card.addSubview(view)
-        window.makeKeyAndOrderFront(nil)
+        handoff.desk.comeForward()
         view.scale = window.backingScaleFactor
         window.makeFirstResponder(view)
-        NSApp.activate()
         rescale()
         window.displayIfNeeded()
         flight.warm()
@@ -94,7 +115,14 @@ import Shortcut
         NotificationCenter.default.addObserver(
             self, selector: #selector(returned), name: NSApplication.didBecomeActiveNotification,
             object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(appChanged),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         resumeLessons()
+        Task {
+            try? await Task.sleep(for: .seconds(HandoffTiming.arrive))
+            handoff.confirmArrival()
+        }
         Task {
             let found = await services.agents()
             view.flow.available = found
@@ -107,6 +135,7 @@ import Shortcut
         }
     }
     @objc func resigned() { services.listen(false) }
+    @objc func appChanged() { handoff.update() }
     @objc func returned() {
         flight.window.makeKey()
         if stage.waiting { services.listen(true) }
@@ -117,8 +146,8 @@ import Shortcut
         let from = stage
         logStep(from, next, reason)
         if from.lesson && !next.lesson { services.stop() }
-        if from.permission != nil { stopGuide() }
-        if next.permission != nil { view.allowed = grants }
+        if handoff.away { comeBack() } else { stopGuide() }
+        if from.permission != nil || next.permission != nil { view.allowed = grants }
         link?.preferredFrameRateRange = .default
         if !measuring { persist(interrupted ?? next) }
         if !recording { services.listen(view.reduced && next.waiting) }
@@ -127,13 +156,23 @@ import Shortcut
         view.focus = nil
         flight.window.makeFirstResponder(view)
         let continuingChat = from.chat && next.chat && next != .done
-        if !continuingChat { entered = CACurrentMediaTime() }
+        if !continuingChat { entered = clock() }
         if view.reduced {
             view.lastSky = nil
             view.rise = 1
         }
-        if !view.reduced
-            && (from.index != next.index || next.replay || from == .bridge || from.replay)
+        if !view.reduced && shape.pageInk == 0 {
+            // The card grows back into the next page, so there are no words to change.
+            view.flow.stage = next
+            view.lastSky = from.sky
+            view.targetSky = next.sky
+            view.rise = 0
+            view.opacity = 1
+            view.elapsed = 0
+            services.listen(next.waiting && flight.window.isKeyWindow)
+        } else if !view.reduced
+            && (from.index != next.index || next.replay || from == .bridge || from.replay
+                || next == .reopen)
         {
             swap = (from, next, entered)
         } else {
@@ -146,20 +185,19 @@ import Shortcut
     func advance() {
         var flow = view.flow
         flow.next()
-        if flow.stage == .voice
-            && (!view.hasChoice || UserDefaults.standard.bool(forKey: Self.choiceKey))
-        {
-            flow.stage = .apple
-        }
-        move(flow.stage)
+        move(transcription(flow.stage))
+    }
+    private func transcription(_ next: Stage) -> Stage {
+        let apple = !view.hasChoice || UserDefaults.standard.bool(forKey: Self.choiceKey)
+        return next == .voice && apple ? .apple : next
     }
     func check() {
         switch stage {
         case _ where (stage.waiting || recording) && !services.keys: recoverShortcut()
         case .handsLocked:
-            if !CGEventSource.flagsState(.combinedSessionState).contains([
+            if CGEventSource.flagsState(.combinedSessionState).intersection([
                 .maskControl, .maskSecondaryFn,
-            ]) {
+            ]).isEmpty {
                 move(.handsStop, reason: "event keys released")
             }
         default: break
@@ -193,11 +231,11 @@ import Shortcut
         view.firstLight.present(sky, scale: flight.window.backingScaleFactor)
     }
     @objc func frame() {
-        let now = CACurrentMediaTime()
+        let now = clock()
         defer {
             render(now)
             let animating =
-                swap != nil || view.rise < 1 || recording
+                swap != nil || !shape.settled || view.rise < 1 || recording
                 || view.revealingPaste || (!view.reduced && view.elapsed < 2)
             let rate: Float =
                 animating ? Float(flight.window.screen?.maximumFramesPerSecond ?? 60) : 12
@@ -249,6 +287,8 @@ import Shortcut
         case .close:
             monitor?.cancel()
             stopGuide()
+            handoff.cancel()
+            stopShape()
             link?.invalidate()
             replay.stop()
             flight.window.orderOut(nil)
@@ -256,7 +296,7 @@ import Shortcut
                 await services.finishBeforeQuit()
                 NSApp.terminate(nil)
             }
-        case .minimize: flight.window.miniaturize(nil)
+        case .minimize: if shape.atHome { flight.window.miniaturize(nil) }
         case .voice(let wispr):
             guard view.hasChoice || !wispr else { return }
             UserDefaults.standard.set(!wispr, forKey: Self.choiceKey)
@@ -282,6 +322,8 @@ import Shortcut
                 return
             }
             if stage == .agents && !view.agentScanComplete { return }
+            // The closing flight starts from the full window.
+            if stage == .ready && !shape.atHome { return }
             if stage.index > Stage.keys.index {
                 let needed = SetupPermission.resume(stage, granted: grants)
                 if needed.permission != nil {
@@ -313,7 +355,9 @@ import Shortcut
                         }
                         try await startLessons()
                     case .tryReplay, .drawReplay: replay.pause()
-                    case .login: try await services.login()
+                    case .login:
+                        handoff.begin(card: flight.window.frame)
+                        try await services.login()
                     case .ready:
                         monitor?.cancel()
                         link?.invalidate()
@@ -321,6 +365,7 @@ import Shortcut
                         services.stop()
                         UserDefaults.standard.removeObject(forKey: Self.checkpointKey)
                         UserDefaults.standard.set(true, forKey: "setupComplete")
+                        flight.window.level = flightLevel
                         flight.fly(view.snapshot(), menu: services.menuWindow) { [self] in
                             NSApp.setActivationPolicy(.accessory)
                             view.firstLight.layer.removeFromSuperlayer()
@@ -332,11 +377,15 @@ import Shortcut
                     default: break
                     }
                     advance()
+                } catch is LoginNeedsApproval {
+                    guide = PermissionGuide()
+                    view.notice = "Switch on Can You See My Screen in Login Items."
                 } catch {
+                    if handoff.away { comeBack() }
                     if stage == .agents && !services.keys {
                         recoverShortcut()
                     } else if stage == .login {
-                        view.notice = "Allow the app in Login Items, then try again."
+                        view.notice = "Couldn’t turn on Open at login. Try again."
                     } else {
                         view.notice =
                             "Check screen, microphone and shortcut access in System Settings. Try again."

@@ -30,50 +30,72 @@ public final class Overlay: NSPanel {
 }
 
 public enum Mode { case idle, recording, locked, finishing, copied, unavailable }
+
+/// What fills the notch when it is open. The pill draws it, so the shape and its contents are one image.
+@MainActor public protocol NotchMenu: AnyObject {
+  /// Under the camera.
+  var height: Double { get }
+  var moving: Bool { get }
+  /// `bottom` is the lower edge of the panel, which travels when its height changes.
+  func paint(bottom: Double)
+}
+
+/// The notch on one display.
 public final class Pill: NSView {
   public override var isFlipped: Bool { true }
-  public var paint = Paint() {
-    didSet {
-      dot.backgroundColor = paint.drawing.cgColor
-      dot.shadowColor = paint.drawing.cgColor
-      bars.forEach { $0.backgroundColor = paint.drawing.cgColor }
+  public enum Delivery: String {
+    case pasted = "Pasted", copied = "Copied", saved = "Saved"
+    case quiet = "Didn’t hear anything"
+    /// How long each one is meant to stay before the notch goes idle, in seconds.
+    public var seconds: Double { self == .pasted ? 1.25 : self == .copied ? 3.5 : 2.35 }
+  }
+
+  private var notch = Notch()
+  private var since = 0.0, length = 0.0
+  private var queued: Face?
+  /// The size of the open panel, and the one it is travelling from.
+  private var room = (from: 0.0, to: 0.0, since: 0.0)
+  public weak var contents: (any NotchMenu)?
+  public var presented: (@Sendable (Double) -> Void)?
+  public var level: () -> Double = { 0 }
+  /// The last voice levels, newest first. There is one more than is drawn, so they can slide.
+  private var levels = [Double](repeating: 0, count: 6)
+  private var sampled = 0.0
+  private static let interval = 0.03
+
+  private let frames = Drawable()
+  private var body: CAMetalLayer { frames.layer }
+  private let queue = MTLCreateSystemDefaultDevice()!.makeCommandQueue()!
+
+  public var flat: Bool { notch.flat }
+  public var face: Face { queued ?? notch.to }
+  var shape: Notch.Extent { notch.shape }
+  public var hovered: Bool {
+    get { notch.hovered }
+    set {
+      guard notch.hovered != newValue else { return }
+      notch.hovered = newValue
       needsDisplay = true
-      if oldValue.drawing != paint.drawing && (mode == .recording || mode == .locked) {
-        // The glow is in the body bitmap. Publish it in the same CA transaction as the dot and bars.
-        body.presentsWithTransaction = true
-        displayIfNeeded()
-        body.presentsWithTransaction = false
-      }
     }
   }
-    public enum Delivery: String { case pasted = "Pasted", copied = "Copied", saved = "Saved" }
-    public var delivery = Delivery.copied
-  public var notice: String?
-  public private(set) var mode = Mode.idle
-  private var size = CGSize.zero, originSize = CGSize.zero, target = CGSize.zero
-  private var since = 0.0, second = -1
-  public var presented: (@Sendable (Double) -> Void)?
-  private let body = CAMetalLayer()
-  private let queue = MTLCreateSystemDefaultDevice()!.makeCommandQueue()!
-  private let dot = CALayer()
-  private var bars = [CALayer]()
-  public var cut = CGSize.zero
-  public var flat: Bool { cut.width == 0 }
-  private var visibleMode = Mode.idle
-  private var drop: Double = 0
-  private var fromDrop: Double = 0
-  public var moving: Bool { size != target || drop != 0 }
-  public var stopRegion: CGRect? {
-    guard mode == .locked, let window else { return nil }
-    let x = window.frame.midX - target.width / 2
-    let y = CGDisplayBounds(CGMainDisplayID()).height - window.frame.maxY + (flat ? 6 : 0)
-    return CGRect(origin: CGPoint(x: x, y: y), size: target)
+  /// On its way from one face to another.
+  public var moving: Bool { notch.from != notch.to || queued != nil }
+  /// Needs another frame.
+  public var live: Bool {
+    if moving { return true }
+    switch notch.to {
+    case .listening, .handsFree: return true
+    case .transcribing: return !reduced
+    case .menu: return room.from != room.to || contents?.moving == true
+    default: return false
+    }
   }
-  public var recordStart = 0.0
-  public var level: (Double) -> Double = { _ in 0 }
 
+  static func size(_ camera: CGSize) -> CGSize {
+    .init(width: max(Notch.menuWidth + 2 * Notch.flare, camera.width + 2 * 176), height: camera.height + 300)
+  }
   public func mount(_ geometry: NotchGeometry) {
-    cut = geometry.cutout?.size ?? .zero
+    notch.camera = geometry.cutout?.size ?? .zero
     wantsLayer = true
     body.device = queue.device
     body.frame = bounds
@@ -82,141 +104,166 @@ public final class Pill: NSView {
     body.framebufferOnly = false
     body.presentsWithTransaction = false
     layer!.addSublayer(body)
-    dot.bounds = CGRect(x: 0, y: 0, width: 8, height: 8)
-    dot.cornerRadius = 4
-    dot.shadowRadius = 4
-    dot.shadowOpacity = 1
-    dot.shadowOffset = .zero
-    dot.isHidden = true
-    layer!.addSublayer(dot)
-    for i in 0..<12 {
-      let bar = CALayer()
-      bar.backgroundColor = paint.drawing.cgColor
-      bar.cornerRadius = 1.2
-      bar.position = CGPoint(
-        x: bounds.midX + cut.width / 2 + 14 + Double(i) * 4.6,
-        y: CGFloat(max(38, cut.height + 6)) * 0.5)
-      bar.isHidden = true
-      layer!.addSublayer(bar)
-      bars.append(bar)
-    }
-    size = cut
-    target = cut
   }
 
-  public func change(_ next: Mode, immediate: Bool = false) {
-    let h = max(38, cut.height + 6)
-    let width = max(344, cut.width + 150)
-    switch next {
-    case .idle: target = cut
-    case .recording: target = CGSize(width: cut.width + 156, height: h)
-    case .locked: target = CGSize(width: cut.width + 198, height: h)
-    case .finishing, .copied, .unavailable: target = CGSize(width: width, height: cut.height + 72)
+  // MARK: Where people click
+
+  /// From the top of the screen, measured in this view.
+  public var openRegion: CGRect {
+    let s = notch.extent(face)
+    let height = face == .idle ? s.height + 9 : notch.top + s.height
+    return .init(x: bounds.midX - s.left, y: 0, width: s.left + s.right, height: height)
+  }
+  /// The whole width stops a hands-free recording.
+  public var stopRegion: CGRect {
+    let s = notch.extent(.handsFree)
+    return .init(
+      x: bounds.midX - s.left, y: 0, width: s.left + s.right, height: flat ? 42 : notch.camera.height + 4)
+  }
+  /// The open panel, from the top of the screen.
+  public func menuRegion(_ height: Double) -> CGRect {
+    .init(x: bounds.midX - Notch.menuWidth / 2, y: 0, width: Notch.menuWidth, height: notch.menuTop + height)
+  }
+  public var menuTop: Double { notch.menuTop }
+
+  // MARK: Changing
+
+  public func change(_ next: Face, immediate: Bool = false, at now: Double = CACurrentMediaTime()) {
+    needsDisplay = true
+    notch.hovered = false
+    notch.still = reduced
+    if immediate || reduced {
+      queued = nil
+      begin(next, at: now)
+      notch.from = next
+      notch.p = 1
+      return
     }
-    if next != .idle { visibleMode = next }
-    fromDrop = flat && mode == .idle && !immediate && !reduced ? -target.height - 6 : 0
-    drop = fromDrop
-    if drop != 0 { size = target }
-    mode = next
-    originSize = size
-    since = CACurrentMediaTime()
-    if immediate || reduced { size = target }
-    if next != .recording && next != .locked {
-      dot.isHidden = true
-      dot.removeAllAnimations()
+    if next == notch.to {
+      queued = nil
+      return
     }
-    if next != .recording { bars.forEach { $0.isHidden = true } }
-    if !moving { needsDisplay = true }
+    let done = length > 0 ? min(1, max(0, (now - since) / length)) : 1
+    if notch.from == notch.to || done >= 1 {
+      notch.from = notch.to
+      begin(next, at: now)
+    } else if notch.p < 0.02 {
+      // Nothing of the change can be seen yet, so go straight to the newer one.
+      begin(next, at: now)
+    } else {
+      // Finish this change quickly and go on from there. Two changes never share the screen.
+      queued = next
+      let left = min((1 - done) * length, 0.09)
+      length = left / (1 - done)
+      since = now - done * length
+    }
+  }
+  private func begin(_ next: Face, at now: Double) {
+    if next == .menu {
+      let height = contents?.height ?? 0
+      room = (height, height, now)
+      notch.menuHeight = height
+    }
+    if (next == .listening || next == .handsFree) && notch.to != .listening && notch.to != .handsFree {
+      levels = .init(repeating: 0, count: levels.count)
+      sampled = now
+    }
+    notch.to = next
+    notch.p = 0
+    since = now
+    length = Notch.seconds(notch.from, next)
+  }
+  /// The open panel has a different height now.
+  public func resizeMenu(at now: Double = CACurrentMediaTime()) {
+    guard notch.to == .menu, let height = contents?.height, height != room.to else { return }
+    room = (reduced || notch.from != .menu ? height : notch.menuHeight, height, now)
+    notch.menuHeight = room.from
+    needsDisplay = true
   }
 
   public func tick(_ now: Double) {
-    if moving {
-      let u = Coast.ease((now - since) / Coast.expand)
-      drop = fromDrop * (1 - u)
-      size =
-        u == 1
-        ? target
-        : CGSize(
-          width: originSize.width + (target.width - originSize.width) * u,
-          height: originSize.height + (target.height - originSize.height) * u)
-      needsDisplay = true
-    }
-    guard mode == .recording || mode == .locked else { return }
-    if size.width >= cut.width + 50 {
-      dot.position = CGPoint(
-        x: bounds.midX - size.width / 2 + 18,
-        y: max(38, Double(cut.height) + 6) / 2 + drop + (flat ? 6 : 0))
-      if dot.isHidden {
-        dot.isHidden = false
-        if !reduced {
-          for (key, value) in [("opacity", Paint.dotMinimum), ("transform.scale", Float(0.86))] {
-            let pulse = CABasicAnimation(keyPath: key)
-            pulse.fromValue = 1
-            pulse.toValue = value
-            pulse.duration = 0.75
-            pulse.autoreverses = true
-            pulse.repeatCount = .infinity
-            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            dot.add(pulse, forKey: key)
-          }
+    guard live else { return }
+    if notch.from != notch.to {
+      let u = (now - since) / length
+      notch.p = Notch.spring(u)
+      if u >= 1 {
+        notch.from = notch.to
+        notch.p = 1
+        if let next = queued {
+          queued = nil
+          if next != notch.to { begin(next, at: now) }
         }
       }
     }
-    let t = now - recordStart
-    if second != Int(t) {
-      second = Int(t)
-      needsDisplay = true
+    if room.from != room.to {
+      let u = (now - room.since) / 0.28
+      notch.menuHeight = room.from + (room.to - room.from) * Notch.spring(u)
+      if u >= 1 { room.from = room.to }
     }
-    guard mode == .recording, size.width >= cut.width + 148 else { return }
-    let gain = level(t)
-    for (i, b) in bars.enumerated() {
-      let n = Double(i)
-      let height = 2.6 + 16 * sin(.pi * (n + 0.5) / 12) * abs(sin(t * (7 + n * 0.9) + n)) * gain
-      b.position.y = max(38.0, Double(cut.height) + 6) * 0.5 + drop + (flat ? 6 : 0)
-      b.bounds = CGRect(x: 0, y: 0, width: 2.4, height: height)
-      if b.isHidden { b.isHidden = false }
+    while now - sampled >= Self.interval {
+      levels.insert(level(), at: 0)
+      levels.removeLast()
+      sampled = now - sampled > 1 ? now : sampled + Self.interval
     }
+    let part = max(0, now - sampled) / Self.interval
+    for i in 0..<5 {
+      let older = levels[i + 1]
+      notch.levels[i] = older + (levels[i] - older) * part
+    }
+    notch.time = now * 1000
+    needsDisplay = true
   }
+
+  // MARK: Drawing
 
   // Publish one immutable backing image. AppKit dirty rectangles previously
   // exposed a partial tray when a sublayer changed in the same transaction.
   public override var wantsUpdateLayer: Bool { true }
+  /// Fonts and gradients are slow the first time, so draw every face once before it is needed.
   public func warm() {
-    for state in [Mode.recording, .locked, .copied, .idle] {
-      change(state, immediate: true)
-      _ = bitmap()
+    var trial = notch
+    for face in [Face.listening, .handsFree, .transcribing, .done(nil), .copied(nil), .idle] {
+      trial.from = face
+      trial.to = face
+      _ = bitmap(trial)
     }
   }
   public override func updateLayer() {
-    guard !isHidden, let c = bitmap() else { return }
-    let size = CGSize(width: c.width, height: c.height)
+    guard !isHidden else { return }
+    let scale = window?.backingScaleFactor ?? 1
+    let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
     if body.drawableSize != size { body.drawableSize = size }
-    guard let d = body.nextDrawable(), let cmd = queue.makeCommandBuffer(),
+    frames.request { [weak self] drawable in self?.render(drawable) }
+  }
+  private func render(_ d: CAMetalDrawable) {
+    guard !isHidden, let c = bitmap(notch), let cmd = queue.makeCommandBuffer(),
       let buffer = queue.device.makeBuffer(
-        bytes: c.data!, length: c.bytesPerRow * c.height, options: .storageModeShared),
-      let enc = cmd.makeBlitCommandEncoder()
+        bytes: c.data!, length: c.bytesPerRow * c.height, options: .storageModeShared)
     else { return }
+    // Only the rows with something in them are drawn. The rest of the image is cleared.
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = d.texture
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].storeAction = .store
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+    cmd.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
+    guard let enc = cmd.makeBlitCommandEncoder() else { return }
     enc.copy(
       from: buffer, sourceOffset: 0, sourceBytesPerRow: c.bytesPerRow,
       sourceBytesPerImage: c.bytesPerRow * c.height,
-      sourceSize: MTLSize(width: c.width, height: c.height, depth: 1), to: d.texture,
-      destinationSlice: 0, destinationLevel: 0,
+      sourceSize: MTLSize(
+        width: min(c.width, d.texture.width), height: min(c.height, d.texture.height), depth: 1),
+      to: d.texture, destinationSlice: 0, destinationLevel: 0,
       destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
     enc.endEncoding()
     if let presented { d.addPresentedHandler { @Sendable drawable in presented(drawable.presentedTime) } }
-    if body.presentsWithTransaction {
-      cmd.commit()
-      cmd.waitUntilScheduled()
-      d.present()
-    } else {
-      cmd.present(d)
-      cmd.commit()
-    }
+    cmd.present(d)
+    cmd.commit()
   }
-  private func bitmap() -> CGContext? {
+  private func bitmap(_ notch: Notch) -> CGContext? {
     let scale = window?.backingScaleFactor ?? 1
     let width = Int(ceil(bounds.width * scale))
-    let height = Int(ceil(bounds.height * scale))
+    let height = Int(ceil(min(bounds.height, notch.shape.height + notch.top + 1) * scale))
     guard
       let c = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -229,96 +276,16 @@ public final class Pill: NSView {
     c.scaleBy(x: scale, y: -scale)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-    paintBody()
+    paintBody(notch)
     NSGraphicsContext.restoreGraphicsState()
     return c
   }
-  public func paintBody() {
-    Paint.clear.setFill()
-    bounds.fill(using: .copy)
-    guard size.width > 1 else { return }
-    if flat { NSGraphicsContext.current!.cgContext.translateBy(x: 0, y: drop + 6) }
-    let w = size.width
-    let h = size.height
-    let rect = CGRect(x: bounds.midX - w / 2, y: 0, width: w, height: h)
-    let r = min(h / 2, 17 + min(6, max(0, h - 38) * 0.1))
-    let path = NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
-    path.windingRule = .nonZero
-    if !flat {
-      let a = rect.minX
-      let b = rect.maxX
-      path.move(to: CGPoint(x: a - 8, y: 0))
-      path.line(to: CGPoint(x: b + 8, y: 0))
-      path.curve(
-        to: CGPoint(x: b, y: 8), controlPoint1: CGPoint(x: b + 3.6, y: 0),
-        controlPoint2: CGPoint(x: b, y: 3.6))
-      path.line(to: CGPoint(x: b, y: r))
-      path.line(to: CGPoint(x: a, y: r))
-      path.line(to: CGPoint(x: a, y: 8))
-      path.curve(
-        to: CGPoint(x: a - 8, y: 0), controlPoint1: CGPoint(x: a, y: 3.6),
-        controlPoint2: CGPoint(x: a - 3.6, y: 0))
-      path.close()
-    }
-    let context = NSGraphicsContext.current!.cgContext
-    context.saveGState()
-    if (mode == .recording || mode == .locked) && size.width > cut.width {
-      context.setShadow(
-        offset: CGSize(width: 0, height: 4), blur: 22.4, color: paint.recordingGlow.cgColor)
-    }
-    Paint.hardware.setFill()
-    path.fill()
-    context.restoreGState()
-    path.addClip()
-    guard mode != .idle || moving else { return }
-    let layout = mode == .idle ? originSize : target
-    let x = bounds.midX - layout.width / 2
-    let y = cut.height
-    func text(
-      _ value: String, _ dx: Double, _ dy: Double, _ pt: Double = Coast.elapsedSize,
-      _ color: NSColor = Paint.foreground
-    ) {
-      (value as NSString).draw(
-        at: CGPoint(x: x + dx, y: dy),
-        withAttributes: [
-          .font: Coast.font(pt), .foregroundColor: color,
-        ])
-    }
-    switch visibleMode {
-    case .recording, .locked:
-      guard w >= cut.width + 50 else { return }
-      let edge = bounds.midX - w / 2
-
-      let lock = visibleMode == .locked && w > cut.width + 184
-      guard w >= cut.width + 130 else { return }
-      if lock {
-        Coast.symbol("lock.fill").draw(in: CGRect(x: x + 28, y: 12, width: 12, height: 14))
-        text("Click to stop", layout.width - 87, 10, Coast.detailSize, Paint.stop)
-      }
-      text(
-        String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60),
-        edge - x
-          + (visibleMode == .locked ? min(47, 29 + max(0, (w - cut.width - 156) * 0.48)) : 29),
-        layout.height / 2 - 9)
-    case .unavailable:
-      ((notice ?? "") as NSString).draw(
-        in: CGRect(x: x + 20, y: y + 18, width: layout.width - 40, height: 42),
-        withAttributes: [.font: Coast.font(Coast.elapsedSize), .foregroundColor: Paint.foreground])
-    case .finishing:
-      text("Finishing…", 20, y + 24, Coast.copiedSize)
-    case .copied:
-      if !flat {
-        Paint.copiedDot.setFill()
-        NSBezierPath(ovalIn: CGRect(x: x + 14, y: 15, width: 8, height: 8)).fill()
-        text(String(format: "%d:%02d", max(0, second) / 60, max(0, second) % 60), 29, 10)
-      }
-      text(delivery.rawValue, 20, y + (notice == nil ? 24 : 10), Coast.copiedSize)
-      if let notice {
-        (notice as NSString).draw(
-          in: CGRect(x: x + 20, y: y + 31, width: layout.width - 40, height: 38),
-          withAttributes: [.font: Coast.font(Coast.detailSize), .foregroundColor: Paint.detail])
-      }
-    case .idle: break
+  /// The same drawing for the screen, the gallery and the tests.
+  public func paintBody() { paintBody(notch) }
+  private func paintBody(_ notch: Notch) {
+    Canvas.group {
+      Canvas.context.translateBy(x: bounds.midX, y: 0)
+      notch.draw { [contents] in contents?.paint(bottom: notch.menuTop + notch.menuHeight) }
     }
   }
 }

@@ -189,9 +189,8 @@ extension Layout {
     public static let tryCard = CGRect(x: 142.1, y: 82, width: 515.7, height: 313.8)
     public static let drawCard = CGRect(x: 134.3, y: 84.1, width: 531.3, height: 322)
     public static let deckY = 112.4, lessonDeckY = 227.7, keyboardInset = 1.3
-    public static let key = 47.5, handsKey = 53.0, recallKey = 78.7
+    public static let key = 47.5, recallKey = 78.7
     public static let enter = CGRect(x: 345.7, y: 60.9, width: 88.8, height: key)
-    public static let space = CGRect(x: 431.7, y: 242.1, width: 171.2, height: handsKey)
     public static let chatLogo = CGRect(x: 206.1, y: 356.9, width: 21.7, height: 21.7)
     public static let chatRadius = 12.5, chatLine = 19.38
     public static let reviewLine = TypeStyle(17.7, 550, -0.4)

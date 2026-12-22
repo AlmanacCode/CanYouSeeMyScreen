@@ -1,6 +1,6 @@
 import AppKit
 import Coast
-import CoreImage
+import Recording
 
 @MainActor protocol ClipPlayer: NSView {
     func open(folder: URL, autoplay: Bool) async throws
@@ -9,187 +9,177 @@ import CoreImage
 extension RecordingPlayer: ClipPlayer {}
 
 extension Desk {
+    private static let wordsTop = 552.0
+
+    /// The video, as large as the room under the header allows.
+    private func stage(_ clip: Clip) -> CGRect {
+        let room = CGRect(x: 24, y: 62, width: bounds.width - 48, height: 436)
+        let width = min(room.width, room.height * clip.ratio)
+        let height = width / clip.ratio
+        return .init(x: room.midX - width / 2, y: room.midY - height / 2, width: width, height: height)
+    }
+    /// The video and its controls, which stay put and keep a usable width whatever its shape.
+    private func playerFrame(_ clip: Clip) -> CGRect {
+        let width = max(480, stage(clip).width)
+        return .init(x: bounds.midX - width / 2, y: 62, width: width, height: 478)
+    }
+
     func play(_ clip: Clip) {
         guard owner.available(clip) else { return }
+        endPlayer()
         focused = nil
+        if let tile = arranged.first(where: { $0.clip.url == clip.url }) { reveal(tile) }
         detail = clip
-        if !clip.note.isEmpty {
-            setAccessibilityHelp(clip.note)
-            addToolTip(.init(x: 497, y: 245, width: 275, height: 105), owner: self, userData: nil)
-        }
-        animate(0.30)
-        let movie = RecordingPlayer(frame: .init(x: 104, y: 135, width: 372, height: 248), transport: .plain)
+        shown = clip
+        glide.place("player", at: 0)
+        needsDisplay = true
+        setAccessibilityHelp(clip.note.isEmpty ? nil : clip.note)
+        let movie = RecordingPlayer(frame: playerFrame(clip), transport: .window)
+        movie.isHidden = true
+        addSubview(movie)
         player = movie
         playback = Task {
+            let arrived = ContinuousClock.now + .milliseconds(moves ? 360 : 0)
             do {
-                if motion != nil { try await Task.sleep(for: .milliseconds(300)) }
-                try Task.checkCancellation()
                 if owner.fixture { movie.muteForTest() }
-                addSubview(movie)
+                try await movie.open(folder: clip.url, autoplay: false)
+                try await Task.sleep(until: arrived, clock: .continuous)
+                movie.isHidden = false
+                addWords(movie.media?.spoken ?? [], for: clip, movie)
+                movie.play(from: 0)
                 needsDisplay = true
-                try await movie.open(folder: clip.url, autoplay: true)
             } catch {
                 if !Task.isCancelled {
                     movie.removeFromSuperview()
+                    player = nil
                     notice = "Couldn’t play this recording. Show it in Finder to check the video."
                 }
             }
         }
     }
-    func sheet(_ clip: Clip) {
-        targets = []
-        hit(bounds, "") { [unowned self] in dismiss() }
-        if blurTask == nil {
-            let image = Canvas.snapshot(bounds, scale: 1) {
-                Canvas.box(bounds, 15, Paint.window)
-                let buttons = targets
-                library()
-                targets = buttons
-            }
-            blurTask = Task { [weak self] in
-                guard !Task.isCancelled, let result = await Backdrop.shared.blur(image),
-                    !Task.isCancelled, let self else { return }
-                blur = NSImage(cgImage: result, size: bounds.size)
-                needsDisplay = true
-            }
-        }
-        blur?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        Canvas.box(bounds, 15, Paint.dimmer)
-        let r = CGRect(x: 88, y: 119, width: 701, height: 280)
-        hit(r, "") {}
-        Canvas.group {
-            let scale = Layout.sheetScale(confirmation.isEmpty ? progress : 1)
-            Canvas.context.translateBy(x: 438 * (1 - scale), y: 259 * (1 - scale))
-            Canvas.context.scaleBy(x: scale, y: scale)
-            Canvas.group {
-                // Quartz specifies shadows in device pixels even on a scaled context.
-                let scaleFactor = abs(Canvas.context.ctm.d) / scale
-                Canvas.context.setShadow(
-                    offset: .init(width: 0, height: -32 * scaleFactor), blur: 80 * scaleFactor,
-                    color: Paint.hardware.withAlphaComponent(0.55).cgColor)
-                Canvas.box(r, 17.6, Paint.grid, Paint.divider, 1)
-            }
-            if owner.fixture,
-                let image = thumbnails.object(forKey: clip.url as NSURL)?.cgImage(
-                    forProposedRect: nil, context: nil, hints: nil)
-            {
-                let rect = CGRect(x: 104, y: 135, width: 372, height: 248)
-                let media = RecordingMedia(
-                    movie: clip.movie, pointer: [], duration: 12, peaks: Array(repeating: 0.25, count: 66))
-                RecordingPlayer(frame: rect, transport: .plain).render(
-                    media, image: image, at: 5.0 / 12, in: rect, paused: true)
-            } else {
-                photo(clip, .init(x: 104, y: 135, width: 372, height: 223))
-            }
-            if let movie = player as? RecordingPlayer, movie.superview != nil, !movie.isHidden {
-                // The shared player supplies its own accessible play button and slider.
-                hit(.init(x: 104, y: 358, width: 20, height: 25), "Play or pause", keyboardOnly: true) {
-                    [weak movie] in movie?.toggle()
-                }
-                hit(.init(x: 159, y: 358, width: 282, height: 25), "Seek", keyboardOnly: true) { [weak movie] in
-                    movie?.stepForward()
-                }
-            }
-            Canvas.label(clip.day, 497, 149, 16.8, 660)
-            Canvas.label("\(clip.time), \(clip.length), \(clip.size)", 497, 172, 13.4, 450, Paint.secondary)
-            let text = clip.text.isEmpty ? "No transcript" : "“" + clip.text + "”"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: Coast.font(16.8, 440), .foregroundColor: Paint.label,
-            ]
-            let height = min(
-                clip.note.isEmpty ? 69 : 39,
-                ceil(
-                    (text as NSString).boundingRect(
-                        with: .init(width: 275, height: 70), options: .usesLineFragmentOrigin, attributes: attrs
-                    ).height))
-            (text as NSString).draw(
-                with: .init(x: 497, y: 198, width: 275, height: height),
-                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
-            let y = max(239, 217 + height)
-            Canvas.label(
-                "~/Movies/CanYouSeeMyScreen/" + clip.url.lastPathComponent + "/", 497, y, 11.2, 450,
-                Paint.folderPath)
-            if clip.note.isEmpty {
-                Canvas.label(
-                    "A folder with the video, audio and transcript.", 497, y + 32, 11.84, 430, Paint.folderNote)
-                Canvas.label("Delete removes all of it.", 497, y + 48, 11.84, 430, Paint.folderNote)
-            } else {
-                (clip.note as NSString).draw(
-                    with: .init(x: 497, y: y + 14, width: 275, height: 332 - y),
-                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                    attributes: [.font: Coast.font(Coast.detailSize, 450), .foregroundColor: Paint.accent])
-            }
-            Canvas.appIcon(.close, in: .init(x: 761, y: 132, width: 14, height: 14), color: Paint.label)
-            hit(.init(x: 754, y: 126, width: 28, height: 27), "Close player") { [unowned self] in dismiss() }
-            let copyRect = CGRect(x: 497, y: 356, width: 54, height: 27)
-            Canvas.cap("Copy", copyRect, Paint.window, fill: .white)
-            hit(copyRect, "Copy recording") { [unowned self] in owner.copy(clip) }
-            button("Show in Finder", .init(x: 559, y: 356, width: 111, height: 27)) {
-                NSWorkspace.shared.activateFileViewerSelecting([clip.url])
-            }
-            button("Delete", .init(x: 678, y: 356, width: 60, height: 27), Paint.destructive) { [unowned self] in
-                ask([clip])
-            }
-        }
+    private func addWords(_ spoken: [Word], for clip: Clip, _ movie: RecordingPlayer) {
+        guard !spoken.isEmpty else { return }
+        let lines = clip.note.isEmpty ? 2.0 : 1
+        let view = Words(
+            spoken, frame: .init(x: 74, y: Self.wordsTop, width: bounds.width - 148, height: lines * Words.leading))
+        view.play = { [weak movie] in movie?.play(from: $0) }
+        movie.onTime = { [weak view] in view?.time = $0 }
+        addSubview(view)
+        words = view
     }
-    func ask(_ candidates: [Clip]) {
-        let items = candidates.filter { !owner.retention.moving.contains($0.url) }
-        guard !items.isEmpty else {
-            notice = page == .storage ? "There are no recordings to delete." : "Select a recording to delete."
-            return
-        }
+    /// Send the picture back to its place in the grid, then do what was asked.
+    func close(then next: (() -> Void)? = nil) {
+        guard detail != nil else { return }
         focused = nil
-        confirmation = items
-        (player as? RecordingPlayer)?.pause()
-        player?.isHidden = true
-        if page == .storage {
-            stopMotion()
-            needsDisplay = true
-        } else {
-            animate(0.16)
+        playback?.cancel()
+        words?.removeFromSuperview()
+        words = nil
+        let movie = player as? RecordingPlayer
+        movie?.pause()
+        movie?.bare = true
+        detail = nil
+        needsDisplay = true
+        closing = Task {
+            if moves { try? await Task.sleep(for: .milliseconds(360)) }
+            guard !Task.isCancelled else { return }
+            endPlayer()
+            next?()
         }
     }
-    func confirm() {
-        if page == .storage {
-            let y = 441.0
-            Canvas.label("Delete all \(confirmation.count) recordings?", 255, y, 13.5, 440, Paint.secondary)
-            button("Delete", .init(x: 475, y: y - 14, width: 54, height: 28), Paint.destructive) {
-                [unowned self] in deleteConfirmed()
-            }
-            button("Cancel", .init(x: 537, y: y - 14, width: 57, height: 28)) { [unowned self] in confirmation = []
-            }
-            return
-        }
-        targets = []
-        Canvas.box(bounds, 15, Paint.panelShadow)
-        let y = 190 + 12 * (1 - Coast.ease(confirmation.isEmpty ? progress : 1))
-        Canvas.groupCard(.init(x: 238, y: y, width: 400, height: 138))
-        Canvas.label(
-            confirmation.count == 1 ? "Delete this recording?" : "Delete \(confirmation.count) recordings?", 260,
-            y + 28, 18, 650)
-        Canvas.label("The video, audio and transcript move to Trash.", 260, y + 58, 14, 430, Paint.secondary)
-        button("Cancel", .init(x: 451, y: y + 85, width: 75, height: 32)) { [unowned self] in
-            confirmation = []
-            player?.isHidden = false
-        }
-        button("Delete", .init(x: 538, y: y + 85, width: 78, height: 32), Paint.destructive) { [unowned self] in
-            deleteConfirmed()
-        }
+    func endPlayer() {
+        guard shown != nil else { return }
+        closing?.cancel()
+        playback?.cancel()
+        words?.removeFromSuperview()
+        words = nil
+        player?.stop()
+        player?.removeFromSuperview()
+        player = nil
+        detail = nil
+        shown = nil
+        glide.place("player", at: 0)
+        setAccessibilityHelp(nil)
+        needsDisplay = true
+        // Automatic deletion skipped the recording while it was open.
+        owner.refresh()
     }
-    func deleteConfirmed() {
-        owner.remove(confirmation)
-        dismiss()
-        choosing(false)
-    }
-}
 
-private actor Backdrop {
-    static let shared = Backdrop()
-    private lazy var renderer = CIContext(options: [.workingColorSpace: NSNull()])
-
-    func blur(_ image: CGImage) -> CGImage? {
-        let input = CIImage(cgImage: image)
-        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 10)
-        return renderer.createCGImage(output, from: input.extent)
+    /// One rectangle opens from the tile to the window while the picture travels to its place.
+    func playing(_ clip: Clip, _ t: Double) {
+        let end = stage(clip)
+        let start = pictureFrame(clip) ?? end.insetBy(dx: end.width * 0.05, dy: end.height * 0.05)
+        func between(_ a: CGRect, _ b: CGRect) -> CGRect {
+            .init(
+                x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+                width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+        }
+        let picture = between(start, end)
+        if detail == nil { player?.frame = picture }
+        Canvas.group {
+            let window = between(start, bounds)
+            NSBezierPath(roundedRect: window, xRadius: 8 * (1 - t), yRadius: 8 * (1 - t)).addClip()
+            Canvas.box(bounds, 0, Paint.player)
+            let room = haze(clip, .init(size: bounds.size, video: end))
+            let lit = glide.value("room", room == nil ? 0 : 1)
+            room?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: lit, respectFlipped: true, hints: nil)
+            photo(clip, picture, corner: 8 + 2 * t)
+        }
+        guard detail != nil, t == 1 else { return }
+        if owner.fixture { preview(clip) }
+        let below = CGRect(x: 74, y: Self.wordsTop, width: bounds.width - 148, height: 26)
+        if clip.text.isEmpty {
+            Canvas.text("No words in this recording", .init(16, 500, -0.16), below.midX, below.midY, Paint.secondary)
+        }
+        if !clip.note.isEmpty {
+            let style = TypeStyle(12.5, 480, -0.1)
+            let fits = Canvas.width(clip.note, style) <= below.width
+            if fits {
+                Canvas.text(clip.note, style, below.midX, below.maxY + 16, Paint.accent)
+            } else {
+                Canvas.paragraph(
+                    clip.note, style, .init(x: below.minX, y: below.maxY + 5, width: below.width, height: 34),
+                    leading: 17, Paint.accent)
+            }
+        }
+        if let movie = player as? RecordingPlayer, !movie.isHidden {
+            // The shared player supplies its own accessible play button and slider.
+            let bar = movie.convert(movie.bar, to: self)
+            hit(.init(x: bar.minX, y: bar.minY, width: 30, height: 30), "Play or pause", keyboardOnly: true) {
+                [weak movie] in movie?.toggle()
+            }
+            hit(movie.convert(movie.seekBounds, to: self), "Seek", keyboardOnly: true) { [weak movie] in
+                movie?.stepForward()
+            }
+        }
+    }
+    /// The gallery has no movie, so it draws the controls and words the way the live views do.
+    private func preview(_ clip: Clip) {
+        guard player == nil else { return }
+        let time = 0.32 * clip.duration
+        let tokens = clip.text.split(separator: " ").map(String.init)
+        let spoken = tokens.enumerated().map { i, text in
+            let start = clip.duration * (0.1 + 0.72 * Double(i) / Double(tokens.count))
+            return Word(text: text, start: start, end: start + 0.3)
+        }
+        let media = RecordingMedia(
+            movie: clip.movie, pointer: [], duration: clip.duration,
+            peaks: (0..<66).map { i -> CGFloat in
+                let wave = abs(sin(Double(i) * 1.73) * sin(Double(i) * 0.4 + 1))
+                return (7..<54).contains(i) ? 0.3 + 0.7 * wave : 0.06
+            }, spoken: spoken)
+        let movie = RecordingPlayer(frame: playerFrame(clip), transport: .window)
+        Canvas.group {
+            Canvas.context.translateBy(x: movie.frame.minX, y: movie.frame.minY)
+            movie.controls(media, time / clip.duration, false)
+        }
+        guard !spoken.isEmpty else { return }
+        let lines = clip.note.isEmpty ? 2.0 : 1
+        let words = Words(
+            spoken, frame: .init(x: 74, y: Self.wordsTop, width: bounds.width - 148, height: lines * Words.leading))
+        words.time = time
+        Canvas.group {
+            Canvas.context.translateBy(x: words.frame.minX, y: words.frame.minY)
+            words.draw(words.bounds)
+        }
     }
 }
