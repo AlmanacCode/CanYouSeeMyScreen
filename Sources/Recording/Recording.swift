@@ -4,8 +4,6 @@ public struct Manifest: Codable, Sendable, Equatable {
     public var interruption: String?
     public var audioEndedAt: Double?
     public var partial: Bool?
-    /// False leaves the words off the saved frames. The setting when the recording was made.
-    public var subtitles: Bool?
     public var date: Date
     public var duration: Double
     public var width: Int
@@ -80,10 +78,39 @@ public struct Stroke: Codable, Sendable, Equatable {
     }
 }
 
+/// The app in front from this time on, and the title of its front window.
+public struct AppSwitch: Codable, Sendable, Equatable {
+    public var time: Double
+    public var app: String
+    public var window: String?
+    public init(time: Double, app: String, window: String? = nil) {
+        self.time = time
+        self.app = app
+        self.window = window
+    }
+}
+
+/// Something the person did in this app while recording, and whether it worked.
+public struct AppAction: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable { case copy }
+    public var time: Double
+    public var action: Kind
+    public var verified: Bool
+    public init(time: Double, action: Kind, verified: Bool) {
+        self.time = time
+        self.action = action
+        self.verified = verified
+    }
+}
+
 public struct Events: Codable, Sendable, Equatable {
     public var pointer: [Point]
     public var clicks: [Click]
     public var strokes: [Stroke]
+    /// Missing from recordings made by 0.3 and earlier.
+    public var apps: [AppSwitch]?
+    /// Missing when nothing was done.
+    public var actions: [AppAction]?
     public init(pointer: [Point], clicks: [Click], strokes: [Stroke]) {
         self.pointer = pointer
         self.clicks = clicks

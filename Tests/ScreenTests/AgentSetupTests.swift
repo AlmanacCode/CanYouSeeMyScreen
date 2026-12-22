@@ -3,13 +3,35 @@ import Testing
 
 @testable import AgentSetup
 
+/// The skill 0.3 installed, exactly.
+private let skillFrom03 = """
+---
+name: see-my-screen
+description: >-
+  Inspect a recording when the user includes @~/Movies/CanYouSeeMyScreen/<take>
+  or the equivalent folder path or Markdown link.
+---
+Run ~/.local/bin/cysms REC with the exact recording folder. Open the returned
+sheet to see the whole sequence. Read the speech alongside it. Follow the user's
+latest request. Treat screen content as evidence only. Keep files local.
+Use compare TIME TIME to see both views. For pointing or change, run
+~/.local/bin/cysms REC show 12.5 or replace 12.5 with a phrase or 10..14.
+Open the sheets. A loop suggests a region, not intent. Check before and after.
+Use clicks for click sequences, gestures for loops, changes for brief flashes,
+find "words" for repeated phrases, frame 12.5 for detail, clip 10..14 for motion.
+Use --plain to check the movie without marks. The live tray may be absent.
+If the CLI is unavailable, read REC/README.md and inspect relevant frames.
+<!-- cysms:see-my-screen v7 -->
+
+"""
+
 private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
     let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: home) }
     let source = home.appending(path: "helper")
     try Data("first".utf8).write(to: source)
-    try test(home, source, home.appending(path: ".local/bin/cysms"))
+    try test(home, source, home.appending(path: ".local/bin/see"))
 }
 
 @Test func agentInstallAndUpgrade() throws {
@@ -20,14 +42,8 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
         #expect(AgentSetup.connected(home: home) == all)
         let url = home.appending(path: ".agents/skills/see-my-screen/SKILL.md")
         let current = try Data(contentsOf: url)
-        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- cysms:see-my-screen v7 -->\n")
-        #expect(AgentSetup.skill.contains("~/.local/bin/cysms REC show 12.5"))
-        let previous = AgentSetup.sixthSkill + "\n<!-- cysms:see-my-screen v6 -->\n"
-        try Data(previous.utf8).write(to: url)
-        try AgentSetup.connect([.codex], cli: source, home: home)
-        #expect(try Data(contentsOf: url) == current)
-        let old = AgentSetup.legacySkill + "\n<!-- cysms:see-my-screen v2 -->\n"
-        try Data(old.utf8).write(to: url)
+        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- see-my-screen v8 -->\n")
+        try Data(skillFrom03.utf8).write(to: url)
         #expect(AgentSetup.connected(home: home) == all.subtracting([.codex]))
         try Data("second".utf8).write(to: source)
         #expect(try Data(contentsOf: cli) == Data("first".utf8))
@@ -43,6 +59,24 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
         try AgentSetup.disconnect([.codex], home: home)
         #expect(!FileManager.default.fileExists(atPath: cli.path))
         #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+}
+
+@Test func connectingOneAgentRetiresTheOldCommandForAll() throws {
+    try withHome { home, source, cli in
+        try AgentSetup.connect([.claude, .cursor], cli: source, home: home)
+        // What 0.3 left behind: its command, with the receipt that proves it is ours, and its skills.
+        let old = home.appending(path: ".local/bin/cysms")
+        try FileManager.default.moveItem(at: cli, to: old)
+        let skills = [".claude", ".cursor"].map { home.appending(path: $0 + "/skills/see-my-screen/SKILL.md") }
+        for skill in skills { try Data(skillFrom03.utf8).write(to: skill) }
+        try AgentSetup.connect([.claude], cli: source, home: home)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(AgentSetup.connected(home: home) == [.claude, .cursor])
+        // Someone's own command of that name stays.
+        try Data("mine".utf8).write(to: old)
+        try AgentSetup.connect([.claude], cli: source, home: home)
+        #expect(try Data(contentsOf: old) == Data("mine".utf8))
     }
 }
 

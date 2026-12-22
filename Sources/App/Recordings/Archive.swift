@@ -10,7 +10,7 @@ struct Clip: Sendable {
     let bytes: Int
     var movie: URL { url.appending(path: RecordingFile.movie.rawValue) }
     var length: String { Coast.clock(duration.rounded()) }
-    // Indexing replaces the README, timing data and frames. The original files stay put.
+    // Making the overview replaces the README and timing data. The original files stay put.
     struct Identity: Equatable, Sendable {
         let folder: UInt64
         let movie: UInt64
@@ -114,7 +114,7 @@ actor Archive {
                 let children = try FileManager.default.contentsOfDirectory(
                     at: file, includingPropertiesForKeys: Array(keys))
                 if directory == .frames, forDeletion, !children.isEmpty {
-                    guard let owned = try? Index.framePaths(url),
+                    guard let owned = try? Library.oldFrames(url),
                           children.allSatisfy({ owned.contains(RecordingFile.frames.rawValue + "/" + $0.lastPathComponent) })
                     else { throw Failure.unsafe }
                 }
@@ -136,7 +136,7 @@ actor Archive {
                                 let value = try item.resourceValues(forKeys: keys)
                                 guard value.isSymbolicLink == false, value.isRegularFile == true else { throw Failure.unsafe }
                                 if forDeletion {
-                                    guard item.lastPathComponent.wholeMatch(of: /[0-9a-f]{24}\.(png|mp4)/) != nil
+                                    guard item.lastPathComponent.wholeMatch(of: /[0-9a-f]{24}\.(png|jpg|mp4)/) != nil
                                     else { throw Failure.unsafe }
                                 }
                                 return sum + (value.fileSize ?? 0)
@@ -171,7 +171,7 @@ actor Archive {
         try validate(clip.url)
         guard clip.url.lastPathComponent.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(-[0-9]+)?/) != nil
         else { throw Failure.unsafe }
-        await Index.stop(clip.url)
+        await Overview.stop(clip.url)
         try Task.checkCancellation()
         // Read fresh resource values after yielding, including the folder identifier.
         let folder = URL(fileURLWithPath: clip.url.path, isDirectory: true)
@@ -187,7 +187,7 @@ actor Archive {
         }
         return try trash(clip.url)
     }
-    /// Kept recordings are marked beside the manifest. A changed manifest would rebuild the frames.
+    /// Kept recordings are marked beside the manifest. A changed manifest would rebuild the overview.
     func keep(_ folder: URL, _ on: Bool) throws {
         try validate(folder)
         let mark = folder.appending(path: RecordingFile.kept.rawValue)

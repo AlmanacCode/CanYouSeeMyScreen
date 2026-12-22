@@ -167,7 +167,7 @@ actor AgentConnections {
     func set(_ index: Int, connected: Bool) throws {
         guard let agent = Agent(rawValue: index) else { throw CocoaError(.fileNoSuchFile) }
         if connected {
-            let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/cysms")
+            let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/see")
             try AgentSetup.connect([agent], cli: cli)
         } else {
             try AgentSetup.disconnect([agent])

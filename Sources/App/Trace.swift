@@ -44,6 +44,18 @@ struct Trace {
         }
     }
 
+    /// The app in front, when it or its window changed. Titles that only count or spin are the same window.
+    mutating func front(_ app: String, window: String?, at time: UInt64) {
+        func name(_ title: String?) -> String { (title ?? "").filter(\.isLetter) }
+        let last = events.apps?.last
+        guard last?.app != app || name(last?.window) != name(window) else { return }
+        events.apps = (events.apps ?? []) + [AppSwitch(time: seconds(time), app: app, window: window)]
+    }
+
+    mutating func copied(_ verified: Bool, at time: UInt64) {
+        events.actions = (events.actions ?? []) + [AppAction(time: seconds(time), action: .copy, verified: verified)]
+    }
+
     mutating func lift() {
         anchor = nil
         moving = false

@@ -421,9 +421,11 @@ import os
         }
         do {
             try RecordingPaste(coordinator.clipboard).publish(RecordingPaste.message(text: clip.text, folder: clip.url))
+            coordinator.copied(true)
             if tray.isOpen { tray.content.confirmCopy(clip) } else { view.confirmCopy(clip) }
             log.notice("Manual copy succeeded tray=\(self.tray.isOpen, privacy: .public)")
         } catch {
+            coordinator.copied(false)
             log.error("Manual copy failed code=\((error as NSError).code, privacy: .public)")
             open(.library)
             view.notice = "Couldn’t copy. Try Copy again."

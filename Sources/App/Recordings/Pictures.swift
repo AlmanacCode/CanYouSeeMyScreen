@@ -62,29 +62,6 @@ struct Haze: Sendable {
 }
 
 extension Clip {
-    // Indexing already picked representative frames. Grid tiles can load
-    // independently of the video decoder while a recording is in progress.
-    fileprivate func indexedThumbnail() -> CGImage? {
-        let directory = url.appending(path: RecordingFile.frames.rawValue)
-        guard let info = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-              info.isDirectory == true, info.isSymbolicLink == false,
-              let files = try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        else { return nil }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                       kCGImageSourceThumbnailMaxPixelSize: 560]
-        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.pathExtension == "png" {
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  values.isRegularFile == true, values.isSymbolicLink == false,
-                  let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            else { continue }
-            return image
-        }
-        return nil
-    }
-
-
     /// A deleted recording can be replaced at the same minute-based path.
     var pictureKey: String {
         guard let identity else { return url.path }
@@ -111,7 +88,6 @@ extension Desk {
             }
             do {
                 let frame = try await Task.detached {
-                    if !large, let image = clip.indexedThumbnail() { return image }
                     let source = AVAssetImageGenerator(asset: AVURLAsset(url: clip.movie))
                     source.maximumSize = large ? .init(width: 1480, height: 1480) : .init(width: 560, height: 560)
                     source.appliesPreferredTrackTransform = true

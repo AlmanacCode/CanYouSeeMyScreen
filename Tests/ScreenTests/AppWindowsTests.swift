@@ -16,15 +16,14 @@ import Testing
     settings.height = 720
     settings.fps = 60
     settings.microphone = "test"
-    #expect(settings.hours == 24 && settings.subtitles)
+    #expect(settings.hours == 24)
     settings.hours = 168
-    settings.subtitles = false
     settings.dock = true
     settings.letter = "S"
     settings.shortcut = try #require(Shortcut(flags: [.maskControl, .maskAlternate], key: 1))
     let fresh = Preferences(UserDefaults(suiteName: name)!)
     #expect(fresh.capture == Capture.Settings(resolution: .hd, rate: .high, microphone: "test"))
-    #expect(fresh.hours == 168 && fresh.dock && !fresh.subtitles)
+    #expect(fresh.hours == 168 && fresh.dock)
     #expect(fresh.labels == ["control", "option", "S"])
 }
 
@@ -125,7 +124,7 @@ private struct Shelf {
                     manifest: .init(
                         date: .now.addingTimeInterval(-3600 * age), duration: 1, width: 1, height: 1),
                     transcript: .init(text: String(age), words: []),
-                    events: .init(pointer: [], clicks: [], strokes: [])), subtitles: true)
+                    events: .init(pointer: [], clicks: [], strokes: [])))
         }
     }
     func remove() { do { try FileManager.default.removeItem(at: base) } catch { Issue.record(error) } }
@@ -174,11 +173,13 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
         try manager.removeItem(at: note)
     }
     let clips = try await archive.list().clips
-    // A frame published after the list was drawn changes size but not identity.
-    let frame = Moment(time: 0, hasFrame: true)
-    try Data([1, 2, 3]).write(to: oldest.url.appending(path: frame.path))
-    let index = IndexState(source: try IndexState.fingerprint(oldest.url), rows: [frame])
-    try JSONEncoder().encode(index).write(to: oldest.url.appending(path: RecordingFile.index.rawValue))
+    // An overview made after the list was drawn changes size but not identity. So do pictures `see` was
+    // asked for, and the frames 0.3 listed in its index.
+    for name in ["overview.jpg", "data/.cache/0123456789abcdef01234567.jpg", "frames/000.000.png"] {
+        try Data([1, 2, 3]).write(to: oldest.url.appending(path: name))
+    }
+    try Data(#"{"source":"","rows":[{"time":0,"hasFrame":true}]}"#.utf8)
+        .write(to: oldest.url.appending(path: RecordingFile.index.rawValue))
     let unknown = link.appending(path: "999.999.png")
     try Data([42]).write(to: unknown)
     await #expect(throws: Archive.Failure.unsafe) { try await archive.delete(oldest) }
@@ -192,7 +193,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     #expect(try await shelf.texts() == ["0.0", "5.0", "7.0", "8.0"])
 }
 
-@Test @MainActor func keptRecordingsNeverExpireAndKeepTheirFrames() async throws {
+@Test @MainActor func keptRecordingsNeverExpireAndKeepTheirOverview() async throws {
     let shelf = try Shelf(hoursOld: [30, 40])
     defer { shelf.remove() }
     let clips = try await shelf.archive.list().clips
@@ -201,7 +202,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     await #expect(throws: Archive.Failure.changed) { try await shelf.archive.delete(clips[0]) }
     let marked = try await shelf.archive.list().clips
     #expect(marked.map(\.kept) == [true, false])
-    // Changing the manifest would rebuild every frame.
+    // Changing the manifest would rebuild the overview.
     #expect(try Data(contentsOf: clips[0].url.appending(path: RecordingFile.manifest.rawValue)) == source)
     _ = try await Retention().expire(marked, hours: 1, in: shelf.archive) { [] }
     #expect(try await shelf.texts() == ["30.0"])

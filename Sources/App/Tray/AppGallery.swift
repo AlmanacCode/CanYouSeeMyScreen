@@ -148,10 +148,8 @@ extension AppWindows {
         }
         reset(.recording)
         view.openMenu = "Microphone"
-        windows.prefs.subtitles = false
-        try shot("subtitles", view)
+        try shot("menu", view)
         view.openMenu = nil
-        windows.prefs.subtitles = true
         reset(.general)
         windows.prefs.autoPaste = false
         try shot("manual", view)

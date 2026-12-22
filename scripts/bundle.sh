@@ -72,7 +72,7 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp "$BIN/CanYouSeeMyScreen" "$APP/Contents/MacOS/"
-cp "$BIN/cysms" "$APP/Contents/Helpers/"
+cp "$BIN/see" "$APP/Contents/Helpers/"
 
 # App icon: .icns from the PNGs in design/logo with iconutil (no actool, no asset catalog).
 ICONSET="$ROOT/.build/AppIcon.iconset"
@@ -91,7 +91,7 @@ cp Sources/Coast/Assets/* "$APP/Contents/Resources/"
 cp LICENSE THIRD-PARTY-NOTICES.md licenses/* "$APP/Contents/Resources/Licenses/"
 
 # Sign inside-out: nested CLI first, then the app bundle, both with hardened runtime and timestamp.
-codesign --force --options runtime --timestamp --identifier "$CLI_ID" --sign "$IDENTITY" "$APP/Contents/Helpers/cysms"
+codesign --force --options runtime --timestamp --identifier "$CLI_ID" --sign "$IDENTITY" "$APP/Contents/Helpers/see"
 codesign --force --options runtime --timestamp --entitlements scripts/App.entitlements --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 

@@ -57,7 +57,7 @@ xcrun notarytool store-credentials "cysms-notary" \
 
 ## Architecture note
 
-`scripts/bundle.sh` currently builds for the host architecture (Apple silicon). To ship a universal binary for Intel Macs later, build `arm64` and `x86_64` triples separately and join both `CanYouSeeMyScreen` and `cysms` with `lipo` (see [`docs/quirks/swiftpm-universal-needs-xcode.md`](quirks/swiftpm-universal-needs-xcode.md)).
+`scripts/bundle.sh` currently builds for the host architecture (Apple silicon). To ship a universal binary for Intel Macs later, build `arm64` and `x86_64` triples separately and join both `CanYouSeeMyScreen` and `see` with `lipo` (see [`docs/quirks/swiftpm-universal-needs-xcode.md`](quirks/swiftpm-universal-needs-xcode.md)).
 
 ## Automatic updates (future: Sparkle)
 

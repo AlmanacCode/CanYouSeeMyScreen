@@ -16,7 +16,7 @@ let package = Package(
         .executableTarget(name: "App", dependencies: [
             "Recording", "Shortcut", "Capture", "Transcription", "Coast", "Motion", "AgentSetup"
         ]),
-        .executableTarget(name: "cysms", dependencies: ["Recording"]),
+        .executableTarget(name: "see", dependencies: ["Recording"]),
         .testTarget(name: "ScreenTests", dependencies: ["Recording", "Shortcut", "App"])
     ],
     swiftLanguageModes: [.v6]

@@ -142,7 +142,7 @@ public struct TypeStyle: Sendable {
     public static func agentExplanation() {
         text("This installs the", .body, 255, 113.1)
         box(.init(x: 318, y: 101, width: 55, height: 24), Coast.corner, Paint.action)
-        text("cysms", .init(15, 520), 345, 113.1)
+        text("see", .init(15, 520), 345, 113.1)
         text("command and a skill, so your", .body, 490, 113.1)
         text("agents can watch the recordings you paste.", .body, 342, 137.6)
         text("See the skill", .init(16.88, 600), 562, 137.6)

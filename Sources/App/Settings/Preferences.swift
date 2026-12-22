@@ -43,10 +43,6 @@ import Shortcut
     func initializeRetention() {
         if defaults.object(forKey: "retentionHours") == nil { defaults.set(hours, forKey: "retentionHours") }
     }
-    var subtitles: Bool {
-        get { defaults.object(forKey: Library.subtitlesKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Library.subtitlesKey) }
-    }
     /// Clashes someone has seen and chosen to live with, one entry for each app and set of keys.
     var acceptedClashes: [String] {
         get { defaults.stringArray(forKey: "acceptedClashes") ?? [] }

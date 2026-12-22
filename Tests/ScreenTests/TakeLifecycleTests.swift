@@ -164,10 +164,10 @@ private func fixture(_ reason: String?) -> Recording {
     }
     #expect(try await Library.recover(root: root).isEmpty)
     let deadline = ContinuousClock.now + .seconds(8)
-    while !Index.isComplete(folder), .now < deadline {
+    while !Overview.isCurrent(folder), .now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    #expect(Index.isComplete(folder))
+    #expect(Overview.isCurrent(folder))
 }
 
 @Test @MainActor func streamFailuresReleaseAdmissionAndKeepLateManifestReasons() async throws {
@@ -262,21 +262,6 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(!repair(message))
     #expect(!repair("unrelated"))
     #expect(!repair(nil))
-}
-
-@Test func timelineLabelsEstimatedSentencesAndKeepsTimedWords() {
-    var take = fixture(nil)
-    take.transcript.text = "Go. Further. Stop."
-    take.transcript.words = Dictation.align(take.transcript.text, to: [
-        .init(text: "Go.", start: 0.1, end: 0.1),
-        .init(text: "Further.", start: 0.1, end: 0.1),
-        .init(text: "Stop.", start: 11, end: 12)
-    ], duration: 12)
-    let readme = Brief(take).readme()
-    #expect(readme.contains("Speech times are approximate."))
-    #expect(readme.contains("0.000s · Go."))
-    #expect(readme.contains("3.000s · Further."))
-    #expect(readme.contains("11.000s · Stop."))
 }
 
 @Test func aHoldBelongsToTheFunctionPressAndNeverToAnOlderSession() {

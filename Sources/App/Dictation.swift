@@ -35,7 +35,7 @@ import Transcription
         }
 
         func finalize(in folder: URL, identity: UInt64,
-                      build: @Sendable (URL) async throws -> Void = Index.build) async throws {
+                      build: @Sendable (URL) async throws -> Void = Overview.build) async throws {
             let aligned = await timings?.value
             try Task.checkCancellation()
             guard try Take.directoryID(folder) == identity else { return }

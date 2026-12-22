@@ -14,6 +14,7 @@ import Transcription
     let recorder = Recorder()
     private(set) var phase = Phase.idle
     private var trace = Trace(start: 0)
+    private let front = FrontWindow()
     private var date = Date()
     private var operation: Task<Void, Never>?
     private var pending: Writer?
@@ -192,6 +193,7 @@ import Transcription
             generation += 1
             date = Date()
             trace = Trace(start: time)
+            front.start { [weak self] app, window, time in self?.trace.front(app, window: window, at: time) }
             indicator.follow()
             withheld = false
             showWhenHeld()
@@ -209,6 +211,7 @@ import Transcription
             let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cancelled: event == .cancel)
             appear?.cancel()
             appeared = false
+            front.stop()
             log.release = Date()
             flow?.release(saving: ending == .save, interrupted: !interruptions.isEmpty)
             if ending != .save {
@@ -240,6 +243,11 @@ import Transcription
             }
         case .warm: break
         }
+    }
+
+    /// Someone copied a recording from this app while making another. Only the pasteboard knows if it worked.
+    func copied(_ verified: Bool) {
+        if phase.live { trace.copied(verified, at: DispatchTime.now().uptimeNanoseconds) }
     }
 
     // Capture starts with the press. The person only sees it once the press is

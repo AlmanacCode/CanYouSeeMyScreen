@@ -1,29 +1,43 @@
-import Foundation
 import AVFoundation
+import CryptoKit
+import Foundation
 
 /// The one list of names inside a recording folder. Use these, never a literal.
 public enum RecordingFile: String, CaseIterable, Sendable {
-    case frames = "frames", data = "data", cache = "data/.cache", finder = ".DS_Store"
-    case readme = "README.md", index = "data/index.json"
+    case data = "data", cache = "data/.cache", finder = ".DS_Store"
+    case overview = "overview.jpg", readme = "README.md"
     case movie = "recording.mp4", manifest = "data/manifest.json"
     case transcript = "data/transcript.json", events = "data/events.json"
     /// An empty file. Its presence protects the recording from automatic deletion.
     case kept = "data/kept"
+    /// Written by 0.3 and earlier. Nothing reads the pictures, but deleting a recording takes them too.
+    case frames = "frames", index = "data/index.json"
 }
 
 public enum Library {
     /// Top-level names every finished recording has, including older recordings.
     public static let required = Set([RecordingFile.movie, .data].map(\.rawValue))
-    /// Every top-level name the app or cysms may create in a recording folder.
+    /// Every top-level name the app or `see` may create in a recording folder.
     public static let known = Set(RecordingFile.allCases.map(\.rawValue).filter { !$0.contains("/") })
 
     public static var root: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies/CanYouSeeMyScreen")
     }
 
-    /// Whether new recordings get the spoken words under each saved frame.
-    public static var subtitles: Bool { UserDefaults.standard.object(forKey: subtitlesKey) as? Bool ?? true }
-    public static let subtitlesKey = "subtitles"
+    /// The pictures 0.3 and earlier saved in `frames`. Never take a file name from the index as
+    /// permission to delete it: only a path made from one of its times counts.
+    public static func oldFrames(_ folder: URL) throws -> Set<String> {
+        struct Old: Decodable {
+            struct Row: Decodable { let time: Double; let hasFrame: Bool }
+            let rows: [Row]
+        }
+        let index = folder.appending(path: RecordingFile.index.rawValue)
+        let info = try index.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink == false else { throw CocoaError(.fileReadNoPermission) }
+        return Set(try JSONDecoder().decode(Old.self, from: Data(contentsOf: index)).rows.filter(\.hasFrame).map {
+            RecordingFile.frames.rawValue + String(format: "/%07.3f.png", $0.time)
+        })
+    }
 
     /// One move publishes or restores a whole recording. A taken name becomes -2, then -3.
     public static func place(_ folder: URL, as name: String, in root: URL) throws -> URL {
@@ -36,6 +50,18 @@ public enum Library {
                 return target
             } catch CocoaError.fileWriteFileExists { index += 1 }
         }
+    }
+
+    /// Where `see` keeps a picture it was asked for. The same question finds it again.
+    static func cache(_ folder: URL, key: String, ext: String) throws -> URL {
+        let cache = folder.appending(path: RecordingFile.cache.rawValue)
+        do { try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false) }
+        catch CocoaError.fileWriteFileExists {
+            let info = try cache.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard info.isDirectory == true, info.isSymbolicLink == false else { throw CocoaError(.fileWriteFileExists) }
+        }
+        let name = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return cache.appending(path: "\(name).\(ext)")
     }
 
     public static func paste(_ text: String, folder: URL) -> String {
@@ -77,16 +103,14 @@ public final class Writer: Sendable {
     /// A movie that cannot be opened may still be repairable, so it goes to the Trash.
     fileprivate func setAside() throws { try FileManager.default.trashItem(at: staging, resultingItemURL: nil) }
 
-    public func publish(_ recording: Recording, subtitles: Bool = Library.subtitles) throws -> URL {
+    public func publish(_ recording: Recording) throws -> URL {
         guard FileManager.default.fileExists(atPath: movie.path) else { throw CocoaError(.fileNoSuchFile) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         func save(_ value: some Encodable, _ file: RecordingFile) throws {
             try encoder.encode(value).write(to: staging.appending(path: file.rawValue), options: .atomic)
         }
-        var manifest = recording.manifest
-        manifest.subtitles = subtitles ? nil : false
-        try save(manifest, .manifest)
+        try save(recording.manifest, .manifest)
         try save(recording.transcript, .transcript)
         var take = recording
         take.events.pointer = recording.events.pointer.reduce(into: []) { points, point in
@@ -95,7 +119,7 @@ public final class Writer: Sendable {
             points.append(point)
         }
         try save(take.events, .events)
-        try Brief(take).readme().write(to: staging.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
+        try Overview.placeholder(take).write(to: staging.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd-HHmm"
@@ -121,12 +145,22 @@ public struct Reader {
 
     public func read(_ folder: URL) throws -> Recording {
         try Library.migrate(folder)
+        return try Recording(manifest: load(.manifest, folder), transcript: load(.transcript, folder),
+                             events: load(.events, folder))
+    }
+
+    /// One line for a list: how long the recording is and how it starts. The events can be large, so they stay unread.
+    public func summary(_ folder: URL) async throws -> (duration: Double, words: String) {
+        try Library.migrate(folder)
+        let take = try Recording(manifest: load(.manifest, folder), transcript: load(.transcript, folder),
+                                 events: Events(pointer: [], clicks: [], strokes: []))
+        return (try await Footage(folder, take: take).duration, plainText(take.transcript.text))
+    }
+
+    private func load<T: Decodable>(_ file: RecordingFile, _ folder: URL) throws -> T {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        func load<T: Decodable>(_ file: RecordingFile) throws -> T {
-            try decoder.decode(T.self, from: Data(contentsOf: folder.appending(path: file.rawValue)))
-        }
-        return try Recording(manifest: load(.manifest), transcript: load(.transcript), events: load(.events))
+        return try decoder.decode(T.self, from: Data(contentsOf: folder.appending(path: file.rawValue)))
     }
 }
 
@@ -241,7 +275,7 @@ extension Library {
             } catch POSIXError.EAGAIN { continue }
             catch { failure = error }
         }
-        Task.detached(priority: .utility) { await Index.resume(in: root) }
+        Task.detached(priority: .utility) { await Overview.resume(in: root) }
         if let failure { throw failure }
         return recovered
     }
@@ -274,8 +308,7 @@ private extension Writer {
             catch is DecodingError { return nil }
         }
         let date = try movie.resourceValues(forKeys: [.creationDateKey]).creationDate ?? Date()
-        let saved: Manifest? = try load(.manifest)
-        var manifest = saved ?? Manifest(date: date, duration: duration.seconds,
+        var manifest = try load(.manifest) ?? Manifest(date: date, duration: duration.seconds,
                                          width: Int(size.width), height: Int(size.height))
         // A crash may leave a shorter playable movie than the original hold.
         manifest.duration = duration.seconds
@@ -284,7 +317,6 @@ private extension Writer {
         if transcript.engine == nil { transcript.partial = true }
         manifest.partial = transcript.partial
         let events: Events = try load(.events) ?? Events(pointer: [], clicks: [], strokes: [])
-        return try publish(Recording(manifest: manifest, transcript: transcript, events: events),
-                           subtitles: saved.map { $0.subtitles != false } ?? Library.subtitles)
+        return try publish(Recording(manifest: manifest, transcript: transcript, events: events))
     }
 }
