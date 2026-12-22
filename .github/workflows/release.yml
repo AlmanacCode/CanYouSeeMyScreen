@@ -2,7 +2,7 @@
 # Merge-to-main release pipeline:
 # When VERSION advances past the latest git tag, this workflow builds, signs,
 # notarizes, staples, publishes the GitHub Release DMG, and updates
-# AlmanacCode/homebrew-tap/Casks/can-you-see-my-screen.rb automatically.
+# AlmanacCode/homebrew-tap/Casks/canyouseemyscreen.rb automatically.
 #
 # Required repository secrets:
 #   CSC_LINK            base64-encoded Developer ID Application .p12 certificate
@@ -185,13 +185,13 @@ jobs:
           TAP_DIR="$RUNNER_TEMP/homebrew-tap"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/AlmanacCode/homebrew-tap.git" "$TAP_DIR"
           sed -e "s/{{VERSION}}/${VERSION}/g" -e "s/{{SHA256}}/${SHA256}/g" \
-            scripts/homebrew-cask.rb.tmpl > "$TAP_DIR/Casks/can-you-see-my-screen.rb"
+            scripts/homebrew-cask.rb.tmpl > "$TAP_DIR/Casks/canyouseemyscreen.rb"
           cd "$TAP_DIR"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet -- Casks/can-you-see-my-screen.rb; then
-            git add Casks/can-you-see-my-screen.rb
-            git commit -m "can-you-see-my-screen ${VERSION}"
+          if ! git diff --quiet -- Casks/canyouseemyscreen.rb; then
+            git add Casks/canyouseemyscreen.rb
+            git commit -m "canyouseemyscreen ${VERSION}"
             git push origin main
           fi
 

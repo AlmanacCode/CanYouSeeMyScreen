@@ -9,15 +9,15 @@
 Hold `fn + control` on macOS to record your screen and voice while drawing directly over what you're talking about. Let go, and your words plus a local recording reference land in your agent's prompt box. Your agent inspects the whole clip with one command (`see`) — getting an event-anchored contact sheet and transcript in ~4,500 tokens instead of ~50,000.
 
 ```sh
-brew install --cask almanaccode/tap/can-you-see-my-screen
+brew install --cask almanaccode/tap/canyouseemyscreen
 ```
 
 ## Install with your agent
 
 Paste this into Claude Code, Codex, or Cursor on your Mac:
 
-> Install Can You See My Screen with `brew install --cask almanaccode/tap/can-you-see-my-screen` if Homebrew is available.
-> Otherwise download the latest DMG from [Releases](https://github.com/AlmanacCode/can-you-see-my-screen/releases/latest), mount it, and drag **Can You See My Screen.app** into `/Applications`.
+> Install Can You See My Screen with `brew install --cask almanaccode/tap/canyouseemyscreen` if Homebrew is available.
+> Otherwise download the latest DMG from [Releases](https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest), mount it, and drag **Can You See My Screen.app** into `/Applications`.
 > Open it so I can grant Microphone, Screen Recording, Accessibility, and Speech permissions, then verify `see --help` works.
 
 ## Why not just send frames or raw video?
@@ -84,8 +84,8 @@ Every recording folder (`~/Movies/CanYouSeeMyScreen/<take>`) also pre-builds `ov
 
 Requires **macOS 15 (Sequoia) or later** on Apple silicon.
 
-- **Homebrew:** `brew install --cask almanaccode/tap/can-you-see-my-screen`
-- **DMG:** Download from [Releases](https://github.com/AlmanacCode/can-you-see-my-screen/releases/latest) and drag **Can You See My Screen** into `/Applications`.
+- **Homebrew:** `brew install --cask almanaccode/tap/canyouseemyscreen`
+- **DMG:** Download from [Releases](https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest) and drag **Can You See My Screen** into `/Applications`.
 
 First-run setup walks you through four macOS permissions: **Microphone** (voice), **Screen Recording** (display capture while holding the shortcut), **Accessibility** (global `fn + control` shortcut), and **Speech Recognition** (on-device timing & transcription).
 
