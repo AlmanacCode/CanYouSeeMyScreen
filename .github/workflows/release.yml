@@ -162,12 +162,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Keep a stable latest/download link alongside the versioned Homebrew asset.
+          cp "${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/CanYouSeeMyScreen.dmg"
+          assets=("${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/CanYouSeeMyScreen.dmg" "${{ steps.pkg.outputs.sums }}")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.sums }}" --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
             gh release create "$TAG" \
-              "${{ steps.pkg.outputs.dmg }}" \
-              "${{ steps.pkg.outputs.sums }}" \
+              "${assets[@]}" \
               --title "Can You See My Screen ${VERSION}" \
               --generate-notes
           fi

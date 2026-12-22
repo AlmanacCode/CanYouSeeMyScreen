@@ -2,22 +2,31 @@
   <img src="design/readme-banner.png" alt="Can You See My Screen? — Hold fn + control, draw on your screen, and talk. Your agent sees what you meant." width="100%" />
 </p>
 
-# Can You See My Screen?
-
-**Show your coding agent what's on your screen — in one shortcut and 91% fewer tokens.**
-
-Hold `fn + control` on macOS to record your screen and voice while drawing directly over what you're talking about. Let go, and your words plus a local recording reference land in your agent's prompt box. Your agent inspects the whole clip with one command (`see`) — getting an event-anchored contact sheet and transcript in ~4,500 tokens instead of ~50,000.
+<table>
+<tr>
+<td align="center" valign="middle" width="250">
+  <a href="https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest/download/CanYouSeeMyScreen.dmg"><img src="design/download-mac.svg" alt="Download for Mac" width="220" /></a>
+</td>
+<td valign="middle" width="650">
 
 ```sh
 brew install --cask almanaccode/tap/canyouseemyscreen
 ```
+
+</td>
+</tr>
+</table>
+
+**Show your coding agent what’s on your screen in one shortcut.**
+
+Hold `fn + control` to record your screen and voice. Move your pointer to draw. Let go to paste your words and a local recording reference into your agent’s chat.
 
 ## Install with your agent
 
 Paste this into Claude Code, Codex, or Cursor on your Mac:
 
 > Install Can You See My Screen with `brew install --cask almanaccode/tap/canyouseemyscreen` if Homebrew is available.
-> Otherwise download the latest DMG from [Releases](https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest), mount it, and drag **Can You See My Screen.app** into `/Applications`.
+> Otherwise [download the latest DMG](https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest/download/CanYouSeeMyScreen.dmg), mount it, and drag **Can You See My Screen.app** into `/Applications`.
 > Open it so I can grant Microphone, Screen Recording, Accessibility, and Speech permissions, then verify `see --help` works.
 
 ## Why not just send frames or raw video?
