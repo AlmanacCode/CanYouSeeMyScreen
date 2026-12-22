@@ -21,6 +21,14 @@ brew install --cask almanaccode/tap/canyouseemyscreen
 
 Hold `fn + control` to record your screen and voice. Move your pointer to draw. Let go to paste your words and a local recording reference into your agent’s chat.
 
+## Demo
+
+[![Watch the 64-second demo on YouTube. Rohan circles the spot for a mute button in Duck Game Friends.](design/demo.jpg)](https://www.youtube.com/watch?v=Y9Vh-3S7oY0)
+
+“Can we add a mute button over here?” Watch how the agent figures out where *here* is.
+
+[Watch on YouTube](https://www.youtube.com/watch?v=Y9Vh-3S7oY0) · [Download the MP4 (33 MB)](https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/download/v0.4.4/CanYouSeeMyScreen-demo.mp4)
+
 ## Install with your agent
 
 Paste this into Claude Code, Codex, or Cursor on your Mac:
