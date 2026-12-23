@@ -106,10 +106,7 @@ public struct SkyFrame: Equatable {
                     function: library.makeFunction(name: "coast")!)
                 frost = try device.makeComputePipelineState(
                     function: library.makeFunction(name: "frost")!)
-                let url =
-                    Bundle.main.url(forResource: "FirstLight", withExtension: "bin") ?? Bundle
-                    .module
-                    .url(forResource: "FirstLight", withExtension: "bin")!
+                let url = Bundle.coast.url(forResource: "FirstLight", withExtension: "bin")!
                 let data = try (NSData(contentsOf: url) as NSData).decompressed(using: .zlib)
                 precondition(data.length == 12_840_000)
                 func texture(_ size: Int, _ height: Int, _ offset: Int, _ format: MTLPixelFormat)

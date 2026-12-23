@@ -70,9 +70,7 @@ public struct TypeStyle: Sendable {
     }
     private static func url(_ name: String) -> URL? {
         for type in ["png", "jpg"] {
-            if let url = Bundle.main.url(forResource: name, withExtension: type)
-                ?? Bundle.module.url(forResource: name, withExtension: type)
-            { return url }
+            if let url = Bundle.coast.url(forResource: name, withExtension: type) { return url }
         }
         return nil
     }

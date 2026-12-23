@@ -1,14 +1,18 @@
 import AppKit
 
+extension Bundle {
+    // bundle.sh copies Coast assets directly into Contents/Resources. SwiftPM's
+    // module accessor traps if its separate build-time bundle isn't present.
+    static let coast: Bundle = Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? .main : .module
+}
+
 @MainActor public enum Coast {
     public static let unit: CGFloat = 16
     public static let gap = unit * 0.3
     public static let corner = unit * 0.37
     public static let expand = 0.28, flight = 0.32
     private static let descriptor: NSFontDescriptor = {
-        let url =
-            (Bundle.main.url(forResource: "Host", withExtension: "ttf") ?? Bundle.module.url(
-                forResource: "Host", withExtension: "ttf")!) as CFURL
+        let url = Bundle.coast.url(forResource: "Host", withExtension: "ttf")! as CFURL
         CTFontManagerRegisterFontsForURL(url, .process, nil)
         return (CTFontManagerCreateFontDescriptorsFromURL(url) as! [NSFontDescriptor])[0]
     }()
@@ -66,9 +70,7 @@ public final class SquareButton: NSButton {
 
 extension Coast {
     public static func menuIcon() -> NSImage {
-        let url =
-            Bundle.main.url(forResource: "menubar", withExtension: "svg")
-            ?? Bundle.module.url(forResource: "menubar", withExtension: "svg")!
+        let url = Bundle.coast.url(forResource: "menubar", withExtension: "svg")!
         let image = NSImage(contentsOf: url)!
         image.size = NSSize(width: 18, height: 18)
         image.isTemplate = true
