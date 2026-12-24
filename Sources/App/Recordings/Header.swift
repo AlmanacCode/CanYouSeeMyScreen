@@ -115,11 +115,11 @@ extension Desk {
             spoken: clip.kept ? "Kept, stop keeping" : "Keep"
         ) { [unowned self] in owner.keep([clip], !clip.kept) }
     }
-    func copyWidth(_ clip: Clip) -> Double { copied == clip.url ? 68 : buttonWidth("Copy") }
+    func copyWidth(_ clip: Clip) -> Double { owner.copying == clip.url ? buttonWidth("Copying…") : copied == clip.url ? 68 : buttonWidth("Copy") }
     func copyButton(_ clip: Clip, on shelf: inout Shelf) {
         let done = copied == clip.url
         let r = shelf.take(copyWidth(clip))
-        button(done ? "Copied" : "Copy", r, .white, spoken: done ? "Copied" : "Copy recording") {
+        button(owner.copying == clip.url ? "Copying…" : done ? "Copied" : "Copy", r, .white, spoken: done ? "Copied" : "Copy recording") {
             [unowned self] in owner.copy(clip)
         }
     }

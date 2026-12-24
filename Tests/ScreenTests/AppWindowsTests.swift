@@ -13,6 +13,8 @@ import Testing
     defer { defaults.removePersistentDomain(forName: name) }
     let settings = Preferences(defaults)
     #expect(settings.capture == Capture.Settings())
+    #expect(settings.shareSubtitles)
+    settings.shareSubtitles = false
     settings.height = 720
     settings.fps = 60
     settings.microphone = "test"
@@ -22,6 +24,7 @@ import Testing
     settings.letter = "S"
     settings.shortcut = try #require(Shortcut(flags: [.maskControl, .maskAlternate], key: 1))
     let fresh = Preferences(UserDefaults(suiteName: name)!)
+    #expect(!fresh.shareSubtitles)
     #expect(fresh.capture == Capture.Settings(resolution: .hd, rate: .high, microphone: "test"))
     #expect(fresh.hours == 168 && fresh.dock)
     #expect(fresh.labels == ["control", "option", "S"])

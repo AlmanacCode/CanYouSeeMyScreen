@@ -46,7 +46,33 @@ extension Preferences {
         panel.contentView = content
     }
 
-    var height: Double { content.height }
+    private(set) var sharing: SharePreview?
+    var height: Double { sharing == nil ? content.height : SharePreview.height }
+
+    func share(_ clip: Clip) {
+        guard isOpen, owner.available(clip), sharing == nil else { return }
+        let preview = SharePreview(clip: clip, tray: self)
+        sharing = preview
+        content.reset()
+        changed()
+        content.addSubview(preview.player)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            preview.player.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                preview.player.animator().alphaValue = 1
+            }
+        }
+    }
+
+    func back() {
+        guard let sharing else { return }
+        sharing.stop()
+        self.sharing = nil
+        panel.makeFirstResponder(content)
+        content.reset()
+        changed()
+    }
     var moving: Bool { content.moving }
     func paint(bottom: Double) { content.paint(bottom: bottom) }
 
@@ -82,6 +108,7 @@ extension Preferences {
     private func closed() {
         isOpen = false
         panel.orderOut(nil)
+        back()
     }
     private func position() {
         let frame = indicator.menuFrame(height)
@@ -154,7 +181,7 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
     // MARK: Pointer
 
     private func hovered(_ p: CGPoint?) -> Int? { p.flatMap { p in targets.lastIndex { $0.frame.contains(p) } } }
-    private func over(_ r: CGRect) -> Bool { pointer.map(r.contains) ?? false }
+    func over(_ r: CGRect) -> Bool { pointer.map(r.contains) ?? false }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas { removeTrackingArea(area) }
@@ -183,10 +210,13 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
 
     private func row(_ clip: Clip) -> CGRect {
         let i = rows.firstIndex { $0.url == clip.url } ?? 0
-        return .init(x: 13, y: top + Self.firstRow + Self.pitch * Double(i) - 22, width: 263, height: 44)
+        return .init(x: 13, y: top + Self.firstRow + Self.pitch * Double(i) - 22, width: 226, height: 44)
     }
     private func copyFrame(_ clip: Clip) -> CGRect {
-        .init(x: 283, y: row(clip).midY - 21, width: 78, height: 42)
+        .init(x: 239, y: row(clip).midY - 21, width: 78, height: 42)
+    }
+    private func shareFrame(_ clip: Clip) -> CGRect {
+        .init(x: 317, y: row(clip).midY - 21, width: 44, height: 42)
     }
     private static let pages: [(name: String, symbol: String, page: Desk.Page)] = [
         ("Recordings", "play.rectangle", .library), ("Settings", "gearshape", .general),
@@ -207,11 +237,15 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
     func layOut() {
         targets = []
         // Setting the same notes again would hide the one being read.
-        let noted = issue == nil ? rows.filter { !$0.note.isEmpty }.map { row($0) } : []
+        let noted = issue == nil && owner.tray.sharing == nil ? rows.filter { !$0.note.isEmpty }.map { row($0) } : []
         if noted != tips {
             tips = noted
             removeAllToolTips()
             for r in noted { addToolTip(r, owner: self, userData: nil) }
+        }
+        if let preview = owner.tray.sharing {
+            preview.layout(in: self)
+            return
         }
         if let issue {
             hit(
@@ -238,8 +272,11 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
                 owner.open(.library)
                 owner.view.play(clip)
             }
-            let action = confirmation?.url == clip.url ? "Copied" : "Copy recording"
+            let action = owner.copying == clip.url ? "Preparing video" : confirmation?.url == clip.url ? "Copied" : "Copy recording"
             hit(copyFrame(clip), action + ": " + spoken, clip: clip.url) { [unowned self] in owner.copy(clip) }
+            hit(shareFrame(clip), "Share recording: " + spoken, clip: clip.url) { [unowned self] in
+                owner.tray.share(clip)
+            }
         }
         for (i, item) in Self.pages.enumerated() {
             hit(button(i, bottom: top + height), item.name) { [unowned self] in owner.open(item.page) }
@@ -252,6 +289,10 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
 
     func paint(bottom: Double) {
         defer { if clock == nil { ring() } }
+        if let preview = owner.tray.sharing {
+            preview.paint(in: self)
+            return
+        }
         if let issue {
             Notch.text(
                 issue == .screen ? "Screen recording is off" : issue == .keys ? "Accessibility is off" : "Microphone is off",
@@ -336,14 +377,23 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
             if !clip.note.isEmpty { Canvas.issueMark(at: .init(x: picture.maxX - 16, y: picture.minY - 3)) }
             let words = title(clip)
             Notch.text(
-                Self.fit(words, 183), 90, r.midY - 8.5, 13, 520, Notch.ink(clip.text.isEmpty ? 0xc3c3ca : 0xf4f4f5))
+                Self.fit(words, 142), 90, r.midY - 8.5, 13, 520, Notch.ink(clip.text.isEmpty ? 0xc3c3ca : 0xf4f4f5))
             Notch.text(when(clip) + "   ·   " + clip.length, 90, r.midY + 8.5, 11.5, 430, Self.faint)
             if leaving {
                 Notch.text("Moving to Trash…", 353, r.midY, 11.5, 430, Self.faint, .right)
                 continue
             }
+            let share = shareFrame(clip)
+            Canvas.box(share.insetBy(dx: 3, dy: 7), 9, Notch.ink(over(share) ? 0x37373a : 0x202023))
+            let icon = Self.symbol("square.and.arrow.up")
+            icon.draw(in: CGRect(x: share.midX - icon.size.width / 2, y: share.midY - icon.size.height / 2,
+                                 width: icon.size.width, height: icon.size.height),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             let face = copy.insetBy(dx: 4, dy: 7)
-            if let confirmation, confirmation.url == clip.url {
+            if owner.copying == clip.url {
+                Canvas.box(face, 9, Paint.sidebar)
+                Notch.text("Copying…", face.midX, face.midY, 11.5, 540, Paint.label, .middle)
+            } else if let confirmation, confirmation.url == clip.url {
                 let age = now - confirmation.start
                 let progress = clock == nil && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                     ? 1 : Notch.spring(age / Self.roll)

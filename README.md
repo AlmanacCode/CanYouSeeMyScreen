@@ -74,6 +74,15 @@ Make this completion toast match the one we have in Tasks
 
 The app lives quietly in the notch (or menu bar on external displays) with no Dock icon by default.
 
+### Share a recording
+
+Click the notch and choose a recent recording.
+
+- **Copy** offers your words and the local folder reference along with the MP4. The receiving app chooses which format to paste.
+- **Share** opens a preview with playback and subtitles. Choose **Copy video** for just the MP4 or **Share…** to open the macOS share sheet.
+
+Copy and Share include subtitles by default when a transcript is available. You can turn them off for one video or change the default in **Settings → Recording → Shared videos**. The original stays unchanged.
+
 ## How your agent reads it (`see`)
 
 Setup installs the `see` binary at `~/.local/bin/see` and the `see-my-screen` skill for **Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, and Windsurf**.

@@ -92,7 +92,7 @@ public final class Pill: NSView {
   }
 
   static func size(_ camera: CGSize) -> CGSize {
-    .init(width: max(Notch.menuWidth + 2 * Notch.flare, camera.width + 2 * 176), height: camera.height + 300)
+    .init(width: max(Notch.menuWidth + 2 * Notch.flare, camera.width + 2 * 176), height: camera.height + 414)
   }
   public func mount(_ geometry: NotchGeometry) {
     notch.camera = geometry.cutout?.size ?? .zero
