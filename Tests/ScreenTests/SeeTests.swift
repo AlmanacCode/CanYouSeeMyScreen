@@ -211,6 +211,16 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 
 // MARK: The command and the folder
 
+@Test func timelineKeepsTheWordsInOrderEvenWithIncompleteTiming() {
+    let words = spoken([("first", 9.99), ("second", 10), ("third", 21)])
+    let lines = Activity(take(30, "First, second. Third!", words: words, clicks: click(10))).timeline()
+    #expect(lines.suffix(3) == ["0:00 First,", "0:10 [1 click] second.", "0:20 Third!"])
+    for timing in [[], Array(words.prefix(2)), Array(words.reversed())] {
+        let rows = Activity(take(30, "First, second. Third!", words: timing)).timeline()
+        #expect(rows.last == "First, second. Third!")
+    }
+}
+
 @Test func theFolderAndTheCommandSayTheSame() async throws {
     let shelf = VideoTestShelf()
     defer { shelf.remove() }
@@ -228,10 +238,14 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
     #expect(try String(contentsOf: readme, encoding: .utf8).hasPrefix(text))
     #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["recording.mp4", "README.md", "overview.jpg", "data"])
     #expect(try image(in: text).path.hasSuffix("/overview.jpg"))
-    #expect(text.contains("1.00s right (100,80), 2.00s left (100,80) (no release)"))
-    #expect(text.contains("[click ]  Almanac — Inbox · Copy clicked → clipboard write verified · \""))
-    #expect(text.contains("[click ]  Almanac — Inbox · (no release) · \""))
+    #expect(text.contains("0:01.000 right (100,80), 0:02.000 left (100,80) (no release)"))
+    #expect(text.contains("Almanac — Inbox"))
+    #expect(text.contains("Copy clicked → clipboard write verified"))
+    #expect(text.contains("Look here. Look again."))
     #expect(text.contains("Notes"))
+    let events = try see(folder.path, "0..4", "--events")
+    #expect(events.contains("0:02.000 left (100,80) (no release)"))
+    #expect(events.contains("Mark:") && events.contains("Notes") && !events.contains("Sheet:"))
     #expect(!text.contains("NOTE") && !text.contains("WARNING"))
     // Asking again reads the saved files. New word times make new ones.
     let sheet = folder.appending(path: "overview.jpg")
@@ -259,11 +273,15 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
     #expect(try see(path, "0:01-0:03", "--every", "0.5").contains("(5 panels"))
     #expect(try see(path, "look").contains("2 matches"))
     #expect(try see(path, "look", "again").contains("1 match"))
-    for wrong in [["9"], ["paste"], ["2", "--every", "1"], ["--full"], ["2", "--plain"], ["1..2", "3"]] {
+    let frames = try see(path, "0..3", "--frames")
+    #expect(frames.contains("(16 panels") && frames.contains("0:01.600..0:03.000"))
+    #expect(try see(path, "1.6..2", "--frames").contains("(5 panels"))
+    for wrong in [["0..1", "--frames", "--every", "1"], ["1", "--events"], ["9"], ["paste"], ["2", "--every", "1"], ["--full"], ["2", "--plain"], ["1..2", "3"]] {
         let message = switch wrong.count {
         case 1: try see(path, wrong[0], failing: true)
         case 2: try see(path, wrong[0], wrong[1], failing: true)
-        default: try see(path, wrong[0], wrong[1], wrong[2], failing: true)
+        case 3: try see(path, wrong[0], wrong[1], wrong[2], failing: true)
+        default: try see(path, wrong[0], wrong[1], wrong[2], wrong[3], failing: true)
         }
         #expect(message.split(separator: "\n").count == 1 && message.count > 10)
     }
