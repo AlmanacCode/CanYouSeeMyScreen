@@ -50,21 +50,24 @@ public enum AgentSetup {
       @~/Movies/CanYouSeeMyScreen/..., ~/Movies/CanYouSeeMyScreen/... or a link to
       that folder, or says "Here's my screen recording:".
     ---
-    First run ~/.local/bin/see REC, with REC exactly as pasted. Do not ls the folder or run ffmpeg.
+    First run ~/.local/bin/see REC with REC exactly as pasted. Times accept seconds or m:ss.sss.
     Open the image path after "Sheet:" and read it with the events and transcript.
-    To look closer, run the same command in one of these forms and open its Sheet:
+    Timeline rows group nearby events. Speech can refer to earlier actions. Check the lead-up.
+      see REC 9..14 --events · event times and mark crops, text only
+      see REC 9..10 --frames · consecutive frames for brief changes, up to 16 per sheet
       see REC 10 · before, during and after 0:10
       see REC 9..14 [--every 0.5] · steps through a stretch
       see REC "phrase" · every time it was said
       see REC 13 28 41 · chosen times on one sheet
-    Add --zoom (pointer or mark), --zoom x,y,w,h (% of screen) or --full (native pixels).
+    Add --zoom (pointer or mark), --zoom x,y,w,h (% of screen) or --full (video pixels).
     Report only what the pixels, events and speech show. Say unknown for the rest; never guess causes.
     """
-    private static let currentSkill = Data((skill + "\n<!-- see-my-screen v8 -->\n").utf8)
+    private static let currentSkill = Data((skill + "\n<!-- see-my-screen v9 -->\n").utf8)
 
-    // The exact files earlier versions installed: v1, v2, v3, v4, v6 and v7. Only a file that matches one
+    // The exact files earlier versions installed: v1, v2, v3, v4, v6, v7 and v8. Only a file that matches one
     // completely is ours to replace or remove, even if its marker survived an edit.
     private static let earlierSkills: Set<String> = [
+        "69c5d40af1dc32253e312f9db4c09bef992c81e5248b6e2f5501a12dbd05fe65",
         "28401e806e78fcf5d13d0d15f111f81ab922b156d6c9efcca94846fa65397ea0",
         "7c099d2559635ba8053c7f0067a6a41404f7c84da27f2a9122959bc7ff390171",
         "7de11da3e651046981b223ff1ee7fab8df1945be8129d2e7d1faf95ef8c51570",

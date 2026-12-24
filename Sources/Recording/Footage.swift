@@ -117,13 +117,45 @@ struct Footage: Sendable {
         return url
     }
 
+    /// Consecutive presentation timestamps, including the picture held at the start.
+    /// Read one extra sample so a truncated sheet can point to the next frame.
+    func frames(from start: Double, to stop: Double, limit: Int) async throws -> [Double] {
+        guard let track = try await pictures.loadTracks(withMediaType: .video).first,
+              try await track.load(.canProvideSampleCursors) else {
+            throw SeeError("Cannot read frame times. Try --every 0.05.")
+        }
+        // Cursors use media time. Edit lists can shift even the very first frame.
+        let startTime = CMTime(seconds: start, preferredTimescale: 60000)
+        var result = [Double]()
+        for segment in try await track.load(.segments) where !segment.isEmpty {
+            let map = segment.timeMapping
+            guard map.target.end > startTime, map.target.start.seconds <= stop else { continue }
+            let seek = CMTimeMapTimeFromRangeToRange(CMTimeMaximum(startTime, map.target.start),
+                                                     fromRange: map.target, toRange: map.source)
+            guard let cursor = track.makeSampleCursor(presentationTimeStamp: seek) else {
+                throw SeeError("Cannot read frame times. Try --every 0.05.")
+            }
+            repeat {
+                let sample = cursor.presentationTimeStamp
+                guard sample < map.source.end else { break }
+                let time = CMTimeMapTimeFromRangeToRange(CMTimeMaximum(sample, map.source.start),
+                                                       fromRange: map.source, toRange: map.target).seconds
+                guard time.isFinite, time <= stop else { break }
+                result.append(time)
+                if result.count > limit { return result }
+            } while cursor.stepInPresentationOrder(byCount: 1) == 1
+        }
+        guard !result.isEmpty else { throw SeeError("No frames in that stretch.") }
+        return result
+    }
+
     /// The picture on screen at each time, in the order asked for.
     func pictures(at times: [Double]) async throws -> [CGImage] {
         let generator = AVAssetImageGenerator(asset: pictures)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceAfter = .zero
         generator.requestedTimeToleranceBefore = .zero
-        let wanted = times.map { CMTime(seconds: max(0, min(end - 0.02, $0)), preferredTimescale: 600) }
+        let wanted = times.map { CMTime(seconds: max(0, min(end - 0.0001, $0)), preferredTimescale: 60000) }
         var found = [CMTime: CGImage]()
         for await result in generator.images(for: Array(Set(wanted)).sorted()) {
             switch result {

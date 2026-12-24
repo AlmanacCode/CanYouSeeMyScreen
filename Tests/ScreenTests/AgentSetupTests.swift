@@ -42,7 +42,7 @@ private func withHome(_ test: (URL, URL, URL) throws -> Void) throws {
         #expect(AgentSetup.connected(home: home) == all)
         let url = home.appending(path: ".agents/skills/see-my-screen/SKILL.md")
         let current = try Data(contentsOf: url)
-        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- see-my-screen v8 -->\n")
+        #expect(String(decoding: current, as: UTF8.self) == AgentSetup.skill + "\n<!-- see-my-screen v9 -->\n")
         try Data(skillFrom03.utf8).write(to: url)
         #expect(AgentSetup.connected(home: home) == all.subtracting([.codex]))
         try Data("second".utf8).write(to: source)

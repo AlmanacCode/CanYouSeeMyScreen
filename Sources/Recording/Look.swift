@@ -19,6 +19,8 @@ public struct Look: Sendable {
     public var every: Double?
     public var zoom: Zoom?
     public var full = false
+    public enum Mode: Sendable { case sample, events, frames }
+    public var mode: Mode = .sample
 
     static let limit = 16
 
@@ -45,7 +47,7 @@ public struct Look: Sendable {
         func check(_ time: Double) throws -> Double {
             // The overview rounds its times, so its last one can fall just past the end.
             guard time <= end + 0.5 else {
-                throw SeeError("\(stamp(time)) is past the end. The recording is \(stamp(end, tenths: true)) long.")
+                throw SeeError("Requested time is past the end. The recording is \(stamp(end, tenths: true)) long.")
             }
             return min(time, last)
         }
@@ -100,7 +102,9 @@ public struct Look: Sendable {
                 throw SeeError("\"\(phrase)\" was not said. The transcript is in `see REC`; try fewer words.")
             }
             let lines = ["Matches:"] + matches.enumerated().map { i, match in
-                "  #\(i + 1)  \(stamp(match.start, tenths: true))  \"\(match.sentence)\""
+                let click = i < 3 ? activity.presses.last { $0.time <= match.start } : nil
+                let prior = click.map { " · preceding click " + precise($0.time) } ?? ""
+                return "  #\(i + 1)  \(stamp(match.start, tenths: true))  \"\(match.sentence)\"" + prior
             }
             let groups = matches.prefix(3).map {
                 around(max(0, min($0.start, last) - 0.6), ($0.start + $0.end) / 2, [$0.end + 0.6])
@@ -114,8 +118,39 @@ public struct Look: Sendable {
     public func report(_ folder: URL) async throws -> String {
         let footage = try await Footage(folder, take: Reader().read(folder))
         let activity = Activity(footage.take), speech = Speech(footage.take)
-        let (title, groups, lines) = try plan(activity, speech)
+        var (title, groups, lines) = try plan(activity, speech)
+        if mode == .frames, case .range(let from, let to) = place {
+            let times = try await footage.frames(from: from, to: to, limit: Self.limit)
+            let shown = times.prefix(Self.limit)
+            groups = [Group(focus: shown[shown.count / 2], panels: shown.map { ($0, "") })]
+            title = "Consecutive frames · " + precise(times[0]) + " to " + precise(times[shown.count - 1])
+            lines.append("Frame times: " + shown.map(precise).joined(separator: " "))
+            if times.count > Self.limit {
+                // Round up so the cursor never seeks back into the preceding frame.
+                let next = ceil(times[Self.limit] * 1000) / 1000
+                let stop = max(next + 0.001, min(to, activity.duration))
+                let crop: String
+                switch zoom {
+                case .none: crop = ""
+                case .pointer: crop = " --zoom"
+                case .box(let box):
+                    crop = " --zoom " + [box.minX, box.minY, box.width, box.height]
+                        .map { String(format: "%.4f", $0 * 100) }.joined(separator: ",")
+                }
+                lines.append("More frames: see REC " + precise(next) + ".." + precise(stop)
+                             + " --frames" + crop + (full ? " --full" : ""))
 
+            }
+        }
+        if mode == .events {
+            guard case .range(let from, let to) = place else { throw SeeError("Use a range with --events.") }
+            let rows = activity.eventLines(from: from, to: to)
+            let front = activity.app(at: from).map { "In front at start: " + $0.title }
+                ?? activity.take.events.apps?.first.map { "First observed at " + precise($0.time) + " " + $0.title }
+                ?? "Front app unknown"
+            return ([title, front] +
+                (rows.isEmpty ? ["No events."] : rows)).joined(separator: "\n") + "\n"
+        }
         // One steady crop for each moment, so what moves between panels is the screen and not the crop.
         let crops: [CGRect?] = switch zoom {
         case nil: groups.map { _ in nil }
@@ -123,19 +158,19 @@ public struct Look: Sendable {
         case .pointer: activity.zoom(at: groups.map(\.focus), size: footage.size)
         }
         let panels = zip(groups, crops).flatMap { group, crop in
-            group.panels.map { Panel(time: $0.time, label: stamp($0.time, tenths: true), tag: $0.tag, crop: crop) }
+            group.panels.map { Panel(time: $0.time, label: precise($0.time), tag: $0.tag, crop: crop) }
         }
         let sheet = try await activity.sheet(panels, from: footage, native: full)
-        let key = "\(panels.map { "\($0.time) \($0.tag) \(String(describing: $0.crop))" }) \(full)"
+        let key = "\(panels.map { "\($0.time) \($0.label) \($0.tag) \(String(describing: $0.crop))" }) \(full)"
         // Text stays sharp in a PNG. A sheet of whole screens is too large for one.
         let file = try Library.cache(folder.standardizedFileURL.resolvingSymlinksInPath(), key: key,
                                      ext: full || zoom != nil ? "png" : "jpg")
         try save(sheet, to: file)
 
         var result = ["\(folder.lastPathComponent) · \(title)",
-                      "Sheet: \(file.path)  (\(plural(panels.count, "panel")), \(sheet.width)×\(sheet.height))"]
+                      "Sheet: \(file.path)\nImage (\(plural(panels.count, "panel")), \(sheet.width)×\(sheet.height))"]
         if let crop = crops.first ?? nil {
-            let parts = [crop.minX, crop.minY, crop.width, crop.height].map { String(Int(($0 * 100).rounded())) }
+            let parts = [crop.minX, crop.minY, crop.width, crop.height].map { String(format: "%.1f", $0 * 100) }
             result.append("Zoom: " + parts.joined(separator: ",") + " (x,y,w,h in % of the screen)"
                 + (groups.count > 1 && zoom == .pointer ? " in the first moment" : ""))
         }

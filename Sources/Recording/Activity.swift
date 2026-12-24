@@ -14,7 +14,7 @@ struct Moment: Equatable {
 struct Activity {
     /// A stroke that turns back on itself, like a circle or an underline drawn twice. Every move of
     /// the pointer draws, so a stroke that only travels is not a mark.
-    struct Mark { let start, end: Double }
+    struct Mark { let start, end: Double; let stroke: Stroke }
     struct Press {
         let point: Point
         let button: Int
@@ -41,7 +41,7 @@ struct Activity {
             guard p.count >= 6, let first = p.first, let last = p.last, last.time <= duration + 1 else { return nil }
             let travel = zip(p, p.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
             guard travel >= 80, hypot(last.x - first.x, last.y - first.y) < travel / 2 else { return nil }
-            return Mark(start: first.time, end: last.time)
+            return Mark(start: first.time, end: last.time, stroke: stroke)
         }
         let clicks = take.events.clicks
         presses = clicks.indices.compactMap { i in

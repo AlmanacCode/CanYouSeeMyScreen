@@ -89,14 +89,18 @@ Setup installs the `see` binary at `~/.local/bin/see` and the `see-my-screen` sk
 
 ```sh
 see                             # latest 10 recordings (duration + first words)
-see REC                         # instant overview sheet + main events + full transcript
+see REC                         # overview image and full transcript alongside event counts
 see REC 10                      # before / during / after 0:10
 see REC 9..14                   # 6 panels across 0:09–0:14 (add --every 0.5 for denser steps)
-see REC "copy button"           # every spoken match + surrounding panels
+see REC 9..14 --events          # click locations, mark crops and window changes (text only)
+see REC 9..10 --frames          # consecutive frames with movie timestamps, up to 16 per sheet
+see REC "copy button"           # every spoken match, pictures for the first three
 see REC 13 28 41 50             # pack chosen timestamps into 1 contact sheet
 ```
 
-Combine freely with **`--zoom`** (steady crop around your pointer/mark, or `--zoom x,y,w,h` in `%` of screen) and **`--full`** (native 1280×720 PNG for small text).
+Times accept seconds or `m:ss.sss`. Open the file on the `Sheet:` line. Add `--zoom` to a picture query for a steady crop around the pointer or use `--zoom x,y,w,h` in percentages of the video. Use `--full` for the pixels in the recorded video.
+
+Speech times are approximate. If a remark refers to something that just happened, check the preceding clicks with `--events`. Use `--frames` for short transitions that evenly spaced samples may miss. The first panel shows the frame already on screen at the start. Follow the continuation when more frames remain.
 
 Every recording folder (`~/Movies/CanYouSeeMyScreen/<take>`) also pre-builds `overview.jpg` and `README.md`, so even an agent that reads the folder directly without running the CLI gets the same overview.
 

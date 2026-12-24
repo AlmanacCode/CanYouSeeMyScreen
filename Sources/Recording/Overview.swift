@@ -19,7 +19,7 @@ public func stamp(_ seconds: Double, tenths: Bool = false) -> String {
 /// `overview.jpg` and `README.md`: what `see REC` shows, saved in the folder when a recording ends.
 public enum Overview {
     /// Raise this when the pictures or the words change, and every recording gets a new overview.
-    private static let version = 2
+    private static let version = 6
     static let work = OverviewWork()
 
     /// What `see REC` prints. Makes the overview first if there is none, or it no longer matches.
@@ -108,8 +108,8 @@ public enum Overview {
         guard folderID(folder) == identity, try seal == self.seal(folder) else { return }
         let file = home(folder).appending(path: RecordingFile.overview.rawValue)
         try save(sheet, to: file)
-        let line = "Sheet: \(file.path)  (\(moments.count) tiles, \(sheet.width)×\(sheet.height))"
-        let text = activity.report(folder.lastPathComponent, notes: notes, sheet: line, moments: moments)
+        let line = "Sheet: \(file.path)\nOverview (\(moments.count) tiles, \(sheet.width)×\(sheet.height))"
+        let text = activity.report(folder.lastPathComponent, notes: notes, sheet: line)
         try (text + seal).write(to: folder.appending(path: RecordingFile.readme.rawValue), atomically: true, encoding: .utf8)
     }
 
@@ -117,7 +117,7 @@ public enum Overview {
     static func placeholder(_ take: Recording) -> String {
         let activity = Activity(take)
         return activity.report("Screen recording", notes: [],
-                               sheet: "Sheet: not ready yet. Run ~/.local/bin/see on this folder.", moments: activity.overview())
+                               sheet: "Sheet: not ready yet. Run ~/.local/bin/see on this folder.")
     }
 
     /// Limit launch repair to one sequential decoder, newest recording first.
@@ -182,7 +182,7 @@ extension Activity {
         return notes
     }
 
-    fileprivate func report(_ name: String, notes: [String], sheet: String, moments: [Moment]) -> String {
+    fileprivate func report(_ name: String, notes: [String], sheet: String) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "EEE d MMM yyyy, HH:mm:ss zzz"
@@ -193,63 +193,32 @@ extension Activity {
             + (displays > 0 ? [plural(displays, "display switch", "display switches")] : [])
             + (apps > 0 ? [plural(apps, "app or window switch", "app or window switches")] : [])).joined(separator: " · "))
         if let line = clickLine(presses) { lines.append(line) }
-        lines += notes + [sheet, "", "Main events:"]
-        lines += rows(moments)
-        let shown = moments.filter { $0.kind == .mark }.count
-        if marks.count > shown { lines.append("  (+\(plural(marks.count - shown, "more mark")). See a stretch to find them.)") }
-        let words = plainText(take.transcript.text)
-        lines += ["", "Transcript:", words.isEmpty ? "(no speech)" : words, "",
-                  "Look closer with ~/.local/bin/see REC, where REC is this folder:",
-                  "  see REC 10 · see REC 9..14 --every 0.5 · see REC \"phrase\" · see REC 13 28 41",
-                  "  add --zoom (or --zoom x,y,w,h in % of the screen) · --full for native pixels", ""]
+        lines += notes + [sheet, ""]
+        if let first = take.events.apps?.first { lines.append("Starts in " + first.title) }
+        lines += timeline()
+        for action in take.events.actions ?? [] {
+            lines.append(precise(action.time) + " Copy clicked → clipboard write " + (action.verified ? "verified" : "failed"))
+        }
+        lines += ["", "see REC 9..14 --events · clicks, marks and switches",
+                  "see REC 9..10 --frames · consecutive frames",
+                  "see REC 10 · see REC 9..14 --every 0.5 · see REC \"phrase\" · see REC 13 28 41",
+                  "Add --zoom (pointer or x,y,w,h percentages) or --full (video pixels).", ""]
         return lines.joined(separator: "\n")
+    }
+
+    func describe(_ press: Press) -> String {
+        let size = CGSize(width: take.manifest.width, height: take.manifest.height)
+        let place = press.point.location(in: size).map { " (\(Int($0.x)),\(Int($0.y)))" } ?? ""
+        return precise(press.time) + " " + press.name + place + (press.released ? "" : " (no release)")
     }
 
     /// Clicks in movie pixels, the same places as in a `--full` picture.
     func clickLine(_ presses: [Press], label: String = "Clicks") -> String? {
         guard let first = presses.first, let last = presses.last else { return nil }
-        let size = CGSize(width: take.manifest.width, height: take.manifest.height)
-        func describe(_ press: Press) -> String {
-            let place = press.point.location(in: size).map { " (\(Int($0.x)),\(Int($0.y)))" } ?? ""
-            return String(format: "%.2fs ", press.time) + press.name + place + (press.released ? "" : " (no release)")
-        }
         if presses.count <= 12 { return label + ": " + presses.map(describe).joined(separator: ", ") }
         let held = presses.filter { !$0.released }
         return label + ": \(presses.count) between \(stamp(first.time)) and \(stamp(last.time))"
             + (held.isEmpty ? "" : ", of which " + held.prefix(12).map(describe).joined(separator: ", "))
-    }
-
-    /// One line for each picture, and one for each switch or copy that has none.
-    private func rows(_ moments: [Moment]) -> [String] {
-        let speech = Speech(take)
-        var copies = take.events.actions?.filter { $0.action == .copy } ?? []
-        func copied(_ action: AppAction) -> String {
-            "Copy clicked → clipboard write " + (action.verified ? "verified" : "failed")
-        }
-        func row(_ time: Double, _ kind: String, _ parts: [String]) -> (Double, String) {
-            let tag = "[" + kind.padding(toLength: 6, withPad: " ", startingAt: 0) + "]"
-            return (time, "  \(stamp(time))  \(tag)  " + parts.joined(separator: " · "))
-        }
-        var rows = moments.map { moment in
-            var parts = [String]()
-            if let change = switches.first(where: { $0.kind == moment.kind && $0.time == moment.event }) {
-                parts.append(change.name)
-            } else if let app = app(at: moment.time) { parts.append(app.title) }
-            if moment.kind == .click {
-                if presses.contains(where: { $0.time == moment.event && !$0.released }) { parts.append("(no release)") }
-                if let i = copies.firstIndex(where: { (-0.1...1).contains($0.time - moment.event) }) {
-                    parts.append(copied(copies.remove(at: i)))
-                }
-            }
-            let said = speech.text(from: moment.event - 1.5, to: moment.event + 2)
-            parts.append(said.isEmpty ? "(no transcript here)" : "\"\(said)\"")
-            return row(moment.time, moment.kind.rawValue, parts)
-        }
-        let others = switches.filter { change in !moments.contains { $0.kind == change.kind && $0.event == change.time } }
-        rows += others.prefix(24).map { row($0.time, $0.kind.rawValue, [$0.name]) }
-        rows += copies.map { row($0.time, "click", [copied($0)]) }
-        return rows.sorted { $0.0 < $1.0 }.map(\.1)
-            + (others.count > 24 ? ["  (+\(others.count - 24) more switches)"] : [])
     }
 }
 
