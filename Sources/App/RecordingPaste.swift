@@ -31,7 +31,8 @@ import os
     func paste(_ insertion: String, log: TakeLog) async -> Bool
 }
 
-@MainActor struct RecordingPaste {
+@MainActor final class RecordingPaste {
+    private var video: VideoClipboard?
     private let board: NSPasteboard
     private let release: Int
     private let previous: String?
@@ -49,6 +50,7 @@ import os
 
     private let target: (any PasteTarget)?
     private let commit: (NSPasteboardItem) -> Bool
+    private static var pendingMovie: Task<Void, Never>?
     private static var restoreWatch: Task<Void, Never>?
 
     init(_ board: NSPasteboard, target: (any PasteTarget)? = nil, commit: ((NSPasteboardItem) -> Bool)? = nil) {
@@ -61,10 +63,13 @@ import os
     }
 
     static func forDelivery(_ board: NSPasteboard, autoPaste: Bool) -> RecordingPaste {
-        RecordingPaste(board, target: autoPaste && board.name == NSPasteboard.general.name ? Editor.focused() : nil)
+        pendingMovie?.cancel()
+        return RecordingPaste(board, target: autoPaste && board.name == NSPasteboard.general.name ? Editor.focused() : nil)
     }
 
     static func stopRestoring() {
+        pendingMovie?.cancel()
+        pendingMovie = nil
         restoreWatch?.cancel()
         restoreWatch = nil
     }
@@ -97,14 +102,15 @@ import os
         return Self.screenshot(board) == previousImage
     }
 
-    func publish(_ paste: String) throws {
+    func publish(_ paste: String, movie: URL? = nil) throws {
+        if let movie { video = try VideoClipboard(movie: movie) }
         guard board.changeCount == release else { throw TakeFailure.changed }
         Self.stopRestoring()
         try write(paste, replacing: release, old: previous)
     }
 
     func deliver(text: String, folder: URL, flow: WisprFlow?, autoPaste: Bool,
-                 log: TakeLog, withheld: () -> Bool = { false }) async throws -> Bool {
+                 log: TakeLog, subtitles: Bool = false, withheld: () -> Bool = { false }) async throws -> Bool {
         if let flow, flow.mayInsertWords, !text.isEmpty {
             // History can commit before the helper posts its key. The deadline
             // limits waiting; its expiry never authorizes an insertion.
@@ -117,6 +123,12 @@ import os
         guard flow?.superseded != true else { throw TakeFailure.changed }
         let message = Self.message(text: text, folder: folder)
         let intercepted = flow?.interceptedPaste == true
+        let uncertain = flow?.mayInsertWords == true
+        let copyOnly = !uncertain && (!autoPaste || target == nil)
+        if copyOnly {
+            await offerMovie(folder, subtitles: subtitles, log: log)
+            guard !withheld(), flow?.superseded != true else { throw TakeFailure.changed }
+        }
         let observed = board.changeCount
         let current = board.string(forType: .string)
         guard board.changeCount == observed else {
@@ -133,11 +145,10 @@ import os
         Self.stopRestoring()
         try write(message, replacing: observed, old: current)
         let version = board.changeCount
-        let uncertain = flow?.mayInsertWords == true
         log.write("paste", "target=\(target != nil) intercepted=\(intercepted) uncertain=\(uncertain)")
         if intercepted && flow?.superseded != true && !withheld() {
             Self.restoreWatch = Task {
-                await watch(version: version, text: text, message: message, log: log)
+                await self.watch(version: version, text: text, message: message, log: log)
             }
         }
         func skip(_ reason: String) throws -> Bool {
@@ -155,7 +166,30 @@ import os
         let pasted = await target.paste(message, log: log)
         log.write("paste", "editor verified=\(pasted)")
         if !pasted && !withheld() { try verifyCopy(message) }
+        if pasted && !withheld() && board.changeCount == version {
+            // The editor already received text. Never hold the recorder open for an export.
+            if subtitles {
+                Self.pendingMovie = Task { await self.addVideo(folder, subtitles: true, message: message, version: version, log: log) }
+            } else {
+                await addVideo(folder, subtitles: false, message: message, version: version, log: log)
+            }
+        }
         return pasted
+    }
+
+    private func addVideo(_ folder: URL, subtitles: Bool, message: String, version: Int, log: TakeLog) async {
+        guard board.changeCount == version else { return }
+        await offerMovie(folder, subtitles: subtitles, log: log)
+        guard !Task.isCancelled, video != nil, board.changeCount == version else { return }
+        do { try write(message, replacing: version, old: message) }
+        catch { log.write("paste", "skipped adding video after editor delivery") }
+    }
+
+    private func offerMovie(_ folder: URL, subtitles: Bool, log: TakeLog) async {
+        do {
+            let url = try await SharedVideo.prepare(folder: folder, subtitles: subtitles)
+            video = try VideoClipboard(movie: url)
+        } catch { log.write("paste", "movie unavailable, preserving text delivery") }
     }
 
     private func watch(version: Int, text: String, message: String, log: TakeLog) async {
@@ -200,6 +234,7 @@ import os
 
     private func write(_ paste: String, replacing revision: Int, old: String?) throws {
         let item = NSPasteboardItem()
+        if let video, !video.offer(on: item) { throw TakeFailure.write }
         guard item.setString(paste, forType: .string) else { throw TakeFailure.write }
         guard board.changeCount == revision else { throw TakeFailure.changed }
         let cleared = board.clearContents()

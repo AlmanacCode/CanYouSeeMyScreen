@@ -89,6 +89,7 @@ extension AppWindows {
                     windowNumber: tray.panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
                 else { throw CocoaError(.featureUnsupported) }
                 tray.content.mouseDown(with: click)
+                await copyTask?.value
                 try await Task.sleep(for: .milliseconds(350))
                 let changed = try buttonImage() != before
                 let announced = tray.content.targets.contains(where: { $0.label.hasPrefix("Copied:") })
@@ -98,6 +99,44 @@ extension AppWindows {
                     throw CocoaError(.featureUnsupported)
                 }
                 print("Tray click copied the complete message and confirmed it after the animation")
+            }
+            if iteration == 1 {
+                guard let share = tray.content.targets.firstIndex(where: { $0.label.hasPrefix("Share recording:") }),
+                      !button.frame.intersects(tray.content.targets[share].frame) else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                tray.content.invoke(share)
+                guard let preview = tray.sharing else { throw CocoaError(.featureUnsupported) }
+                await preview.operation?.value
+                guard preview.subtitles, !preview.cues.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                try traverse(tray.content)
+                guard preview.player.superview === tray.content, preview.player.media != nil else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                preview.player.seek(0.1)
+                preview.toggle()
+                guard !preview.subtitles else { throw CocoaError(.featureUnsupported) }
+                preview.toggle()
+                preview.deliver(copy: true)
+                await preview.operation?.value
+                guard preview.copied, board.string(forType: .string) == nil,
+                      board.data(forType: VideoClipboard.type)?.isEmpty == false else {
+                    print("Copy video failed", preview.status)
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                preview.deliver(copy: true)
+                board.clearContents()
+                board.setString("New copy", forType: .string)
+                await preview.operation?.value
+                guard !preview.copied, board.string(forType: .string) == "New copy" else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                tray.back()
+                guard tray.sharing == nil, tray.panel.contentView === tray.content else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                try traverse(tray.content)
+                print("Shared subtitled video to a private clipboard and returned to recent recordings")
             }
             tray.close()
             try await Task.sleep(for: .milliseconds(350))

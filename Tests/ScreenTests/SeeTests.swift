@@ -93,7 +93,7 @@ private func sample(_ pcm: AVAudioPCMBuffer, at time: CMTime) -> CMSampleBuffer?
     return block
 }
 
-private struct Shelf {
+struct VideoTestShelf {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     func add(_ take: Recording, tone: Double = 0, sound: Double? = nil, clockAt origin: Double = 0, seconds: Double? = nil) async throws -> URL {
         let writer = try Writer(root: root)
@@ -212,7 +212,7 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 // MARK: The command and the folder
 
 @Test func theFolderAndTheCommandSayTheSame() async throws {
-    let shelf = Shelf()
+    let shelf = VideoTestShelf()
     defer { shelf.remove() }
     var data = take(4, "Look here. Look again.", words: spoken([("Look", 0.5), ("here.", 1), ("Look", 2.5), ("again.", 3)]),
                     clicks: click(1, button: 1) + click(2, released: false), strokes: [circle(until: 3)])
@@ -245,7 +245,7 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 }
 
 @Test func theCommandAnswersEveryQuestionWithOnePicture() async throws {
-    let shelf = Shelf()
+    let shelf = VideoTestShelf()
     defer { shelf.remove() }
     let words = spoken([("Look", 0.5), ("here.", 1), ("Look", 2.5), ("again.", 3)])
     let path = try await shelf.add(take(4, "Look here. Look again.", words: words, clicks: click(2))).path
@@ -272,7 +272,7 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 // MARK: What can be wrong
 
 @Test func soundWithoutWordsIsReported() async throws {
-    let shelf = Shelf()
+    let shelf = VideoTestShelf()
     defer { shelf.remove() }
     let folder = try await shelf.add(take(6, "Yeah", words: spoken([("Yeah", 1)])), tone: 5)
     let text = try await Overview.read(folder)
@@ -289,7 +289,7 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 }
 
 @Test func aBrokenClockIsRepaired() async throws {
-    let shelf = Shelf()
+    let shelf = VideoTestShelf()
     defer { shelf.remove() }
     let origin = 133_462.0
     var broken = take(0.5, "Press this", words: spoken([("Press", origin + 2), ("this", origin + 2.4)]),
@@ -335,7 +335,7 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
 
 @Test func oldFoldersMoveToTheNewLayoutAndRepairAtLaunch() async throws {
     let manager = FileManager.default
-    let shelf = Shelf()
+    let shelf = VideoTestShelf()
     defer { shelf.remove() }
     let folder = try await shelf.add(take(2, "Try this"))
     let data = folder.appending(path: "data")

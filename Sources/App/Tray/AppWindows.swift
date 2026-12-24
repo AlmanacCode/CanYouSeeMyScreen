@@ -97,7 +97,7 @@ import os
             }
             if event.window === tray.panel {
                 if event.type == .keyDown && event.keyCode == 53 {
-                    tray.close()
+                    if tray.sharing != nil { tray.back() } else { tray.close() }
                     return nil
                 }
                 if tray.content.handleKey(event) { return nil }
@@ -411,7 +411,26 @@ import os
         view.stopMotion()
     }
     func windowDidResignKey(_ notification: Notification) { view.cancelBinding() }
+    private(set) var copyTask: Task<Void, Never>?
+    private(set) var copying: URL? {
+        didSet {
+            tray.content.needsDisplay = true
+            view.needsDisplay = true
+        }
+    }
     func copy(_ clip: Clip) {
+        guard copying != clip.url else { return }
+        copyTask?.cancel()
+        copying = clip.url
+        let paste = RecordingPaste(coordinator.clipboard)
+        copyTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { copying = nil } }
+            await copyPrepared(clip, paste: paste)
+        }
+    }
+
+    private func copyPrepared(_ clip: Clip, paste: RecordingPaste) async {
         let log = Logger(subsystem: "dev.almanac.cysms", category: "library")
         guard available(clip) else {
             log.notice("Copy skipped because the recording changed")
@@ -420,11 +439,14 @@ import os
             return
         }
         do {
-            try RecordingPaste(coordinator.clipboard).publish(RecordingPaste.message(text: clip.text, folder: clip.url))
+            let url = try await SharedVideo.prepare(folder: clip.url, subtitles: prefs.shareSubtitles)
+            guard !Task.isCancelled, available(clip) else { return }
+            try paste.publish(RecordingPaste.message(text: clip.text, folder: clip.url), movie: url)
             coordinator.copied(true)
             if tray.isOpen { tray.content.confirmCopy(clip) } else { view.confirmCopy(clip) }
             log.notice("Manual copy succeeded tray=\(self.tray.isOpen, privacy: .public)")
         } catch {
+            guard !Task.isCancelled, error as? TakeFailure != .changed else { return }
             coordinator.copied(false)
             log.error("Manual copy failed code=\((error as NSError).code, privacy: .public)")
             open(.library)

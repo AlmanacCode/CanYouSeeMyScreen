@@ -84,7 +84,15 @@ extension Desk {
             owner.prefs.fps = rates[i]
             owner.applyCapture()
         }
-        _ = row("Frame rate", y)
+        y = row("Frame rate", y)
+
+        y = section("Shared videos", y + 18)
+        card(y, 54)
+        let subtitles = "Add subtitles by default"
+        toggle(subtitles, owner.prefs.shareSubtitles, right: edge, middle: y + 27) { [unowned self] in
+            owner.prefs.shareSubtitles.toggle()
+        }
+        _ = row(subtitles, y, detail: "People can read what you said with the sound off.", height: 54, first: true)
     }
 
     // MARK: Agents

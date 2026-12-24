@@ -65,6 +65,10 @@ import Shortcut
         set { defaults.set(newValue, forKey: Self.autoPasteKey) }
     }
     static let autoPasteKey = "autoPaste"
+    var shareSubtitles: Bool {
+        get { defaults.object(forKey: "shareSubtitles") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "shareSubtitles") }
+    }
     var microphone: String? {
         get { defaults.string(forKey: "microphone") }
         set { defaults.set(newValue, forKey: "microphone") }

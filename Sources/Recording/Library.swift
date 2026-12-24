@@ -53,7 +53,7 @@ public enum Library {
     }
 
     /// Where `see` keeps a picture it was asked for. The same question finds it again.
-    static func cache(_ folder: URL, key: String, ext: String) throws -> URL {
+    public static func cache(_ folder: URL, key: String, ext: String) throws -> URL {
         let cache = folder.appending(path: RecordingFile.cache.rawValue)
         do { try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false) }
         catch CocoaError.fileWriteFileExists {
@@ -151,10 +151,20 @@ public struct Reader {
 
     /// One line for a list: how long the recording is and how it starts. The events can be large, so they stay unread.
     public func summary(_ folder: URL) async throws -> (duration: Double, words: String) {
-        try Library.migrate(folder)
-        let take = try Recording(manifest: load(.manifest, folder), transcript: load(.transcript, folder),
-                                 events: Events(pointer: [], clicks: [], strokes: []))
+        let take = try metadata(folder)
         return (try await Footage(folder, take: take).duration, plainText(take.transcript.text))
+    }
+
+    private func metadata(_ folder: URL) throws -> Recording {
+        try Library.migrate(folder)
+        return try Recording(manifest: load(.manifest, folder), transcript: load(.transcript, folder),
+                             events: Events(pointer: [], clicks: [], strokes: []))
+    }
+
+    /// The same word timing and punctuation as the CLI, without loading pointer history.
+    public func captionWords(_ folder: URL) throws -> (words: [Word], duration: Double) {
+        let take = try metadata(folder)
+        return (Speech(take).words, take.manifest.duration)
     }
 
     private func load<T: Decodable>(_ file: RecordingFile, _ folder: URL) throws -> T {

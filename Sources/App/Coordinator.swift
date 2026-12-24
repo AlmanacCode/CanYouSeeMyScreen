@@ -477,7 +477,7 @@ import Transcription
                 pasted = try await (paste ?? RecordingPaste.forDelivery(clipboard, autoPaste: autoPaste)).deliver(
                     text: transcript.text, folder: folder,
                     flow: flow,
-                    autoPaste: autoPaste, log: log, withheld: { self.withheld })
+                    autoPaste: autoPaste, log: log, subtitles: Preferences().shareSubtitles, withheld: { self.withheld })
                 copiedToBoard = !withheld
             } catch {
                 let failure = (error as? TakeFailure) ?? .write

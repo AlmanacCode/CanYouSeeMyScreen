@@ -117,6 +117,8 @@ import Testing
     view.layOut()
     let opens = view.targets.filter { $0.label.hasPrefix("Open recording") }
     let copies = view.targets.filter { $0.label.hasPrefix("Copy recording") }
+    let shares = view.targets.filter { $0.label.hasPrefix("Share recording") }
+    #expect(shares.map(\.clip) == app.clips.prefix(3).map(\.url))
     #expect(opens.map(\.clip) == app.clips.prefix(3).map(\.url))
     #expect(copies.map(\.clip) == app.clips.prefix(3).map(\.url))
     #expect(copies.allSatisfy { $0.frame.size == CGSize(width: 78, height: 42) })
