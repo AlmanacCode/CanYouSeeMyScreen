@@ -7,10 +7,10 @@ import Wispr
 /// No microphone, paste interception or recording is opened here.
 @MainActor final class HandsFreeIntent {
     typealias Snapshot = WisprFlow.HandsFreeSession
-    private let lookup: (Date) -> Snapshot?
+    private let lookup: @MainActor (Date) -> Snapshot?
     private var firstFn: Date?
 
-    init(lookup: @escaping (Date) -> Snapshot? = WisprFlow.handsFreeSession(since:)) {
+    init(lookup: @escaping @MainActor (Date) -> Snapshot? = WisprFlow.handsFreeSession(since:)) {
         self.lookup = lookup
     }
     private var observed: WisprFlow.HandsFreeSession?
