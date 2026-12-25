@@ -5,7 +5,7 @@ import Recording
 import Synchronization
 
 /// The preview and export use the same phrases and time boundaries. Only the derivative
-/// goes in the recording's cache, so it follows the original to the Trash.
+/// goes in the recording's cache, so deleting the recording deletes it too.
 enum SharedVideo {
     struct Cue: Sendable, Equatable {
         let start, end: Double

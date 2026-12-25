@@ -10,14 +10,17 @@ let package = Package(
         .target(name: "Capture"),
         .target(name: "Shortcut"),
         .target(name: "Transcription"),
+        .target(name: "Wispr"),
         .target(name: "Coast", resources: [.process("Assets")]),
         .target(name: "Motion", dependencies: ["Coast"]),
         .target(name: "AgentSetup"),
         .executableTarget(name: "App", dependencies: [
-            "Recording", "Shortcut", "Capture", "Transcription", "Coast", "Motion", "AgentSetup"
+            "Recording", "Shortcut", "Capture", "Transcription", "Wispr", "Coast", "Motion", "AgentSetup"
         ]),
         .executableTarget(name: "see", dependencies: ["Recording"]),
-        .testTarget(name: "ScreenTests", dependencies: ["Recording", "Shortcut", "App"])
+        .testTarget(name: "ScreenTests", dependencies: [
+            "Recording", "Shortcut", "Capture", "Transcription", "Wispr", "Coast", "Motion", "AgentSetup", "App"
+        ])
     ],
     swiftLanguageModes: [.v6]
 )

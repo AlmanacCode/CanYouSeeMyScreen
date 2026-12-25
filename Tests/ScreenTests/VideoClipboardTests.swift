@@ -17,7 +17,7 @@ import Testing
 
 @Test @MainActor func smartCopyOffersOriginalMovieAndTextOnOneItem() async throws {
     try await withMovie { movie, bytes, board in
-        try autoreleasepool { try RecordingPaste(board).publish("prompt", movie: movie) }
+        try autoreleasepool { try Outbox(board).open().copy("prompt", movie: movie) }
         try Data([0]).write(to: movie, options: .atomic)
         #expect(board.pasteboardItems?.count == 1)
         #expect(board.string(forType: .string) == "prompt")
@@ -29,7 +29,7 @@ import Testing
 @Test @MainActor func explicitVideoCopyOmitsPromptAndProvidesFile() async throws {
     try await withMovie { movie, bytes, board in
         board.setString("prompt", forType: .string)
-        try await VideoClipboard.copyVideo(movie, to: board)
+        try Outbox(board).open().copyVideo(movie)
         #expect(board.string(forType: .string) == nil)
         #expect(board.string(forType: .fileURL) == movie.absoluteString)
         #expect(board.data(forType: VideoClipboard.type) == bytes)
@@ -44,14 +44,14 @@ import Testing
     var confirmed = true
     init(_ board: NSPasteboard) { self.board = board }
 
-    func paste(_ insertion: String, log: TakeLog) async -> Bool {
+    func paste(_ insertion: String, log: TakeLog) async -> Insertion {
         #expect(board.string(forType: .string) == insertion)
         #expect(board.types?.contains(VideoClipboard.type) != true)
         if replace {
             board.clearContents()
             board.setString("newer", forType: .string)
         }
-        return confirmed
+        return confirmed ? .seen : .posted
     }
 }
 
@@ -65,9 +65,9 @@ import Testing
             editor.confirmed = confirmed
             editor.replace = replace
             let folder = movie.deletingLastPathComponent()
-            let pasted = try await RecordingPaste(board, target: editor).deliver(
+            let pasted = try await Outbox(board).open(target: editor).deliver(
                 text: "words", folder: folder, flow: nil, autoPaste: automatic, log: TakeLog())
-            #expect(pasted == confirmed)
+            #expect(pasted == (!automatic ? .copied : confirmed ? .pasted : .posted))
             #expect(board.string(forType: .string) == (replace ? "newer" : Library.paste("words", folder: folder)))
             #expect(board.data(forType: VideoClipboard.type) == (video ? bytes : nil))
         }
@@ -84,7 +84,7 @@ import Testing
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     for captions in [true, false] {
-        _ = try await RecordingPaste(board).deliver(text: clip.transcript.text, folder: folder, flow: nil,
+        _ = try await Outbox(board).open().deliver(text: clip.transcript.text, folder: folder, flow: nil,
             autoPaste: false, log: TakeLog(), subtitles: captions)
         let expected = try await SharedVideo.prepare(folder: folder, subtitles: captions)
         let bytes = try Data(contentsOf: expected)

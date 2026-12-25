@@ -7,14 +7,6 @@ public actor AppleSpeech: TranscriptionEngine {
     private var vocabulary = [String]()
     public init() {}
 
-    public func availability(locale: Locale) -> TranscriptionAvailability {
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return .needsPermission }
-        guard SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true else {
-            return .unsupported(reason: "On-device dictation is unavailable for this language.")
-        }
-        return .ready
-    }
-
     public func prepare(locale: Locale, vocabulary: [String]) throws {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else { throw TranscriptionError.permissionDenied }
         if preparedLocale == locale, recognizer != nil {

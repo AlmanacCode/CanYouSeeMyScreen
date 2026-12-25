@@ -149,7 +149,7 @@ struct SetupFlow {
                 return (stage, "Keep holding both keys and tap space before letting go.")
             }
             guard awaiting == .receiving else { return (awaiting ?? stage, nil) }
-            preview = RecordingPaste.message(text: take.text, folder: take.folder)
+            preview = Library.paste(take.text, folder: take.folder)
             if draft == preview { return (.pasted, nil) }
             draft = ""
             guard take.copied else {

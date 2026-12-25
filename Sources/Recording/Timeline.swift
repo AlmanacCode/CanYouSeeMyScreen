@@ -7,7 +7,7 @@ extension Activity {
         func bucket(_ t: Double) -> Int { Int(min(max(0, t), duration) / Double(seconds)) }
         let words = take.transcript.words.isEmpty ? [] : Speech(take).words
         let original = plainText(take.transcript.text)
-        let tokenCount = take.transcript.text.split(whereSeparator: \.isWhitespace).count
+        let tokenCount = take.transcript.videoText.split(whereSeparator: \.isWhitespace).count
         let ordered = zip(words, words.dropFirst()).allSatisfy { bucket($0.start) <= bucket($1.start) }
         let aligned = words.count == tokenCount && ordered && words.allSatisfy { $0.start >= 0 && $0.start <= duration + 1 }
 
@@ -16,8 +16,14 @@ extension Activity {
         let marks = Dictionary(grouping: marks) { bucket($0.start) }
         let changes = Dictionary(grouping: switches) { bucket($0.time) }
         var lines = ["Timeline · \(seconds)s rows · speech times approximate"]
-        if !aligned && !original.isEmpty { lines += ["Unaligned transcript:", original] }
-        if original.isEmpty { lines.append("(no speech)") }
+        if take.transcript.joinedDictation == true {
+            lines += ["Full dictation (started before video):", original,
+                      aligned && !words.isEmpty ? "Video speech (Apple):" : "(no timed video speech)"]
+        } else if original.isEmpty {
+            lines.append("(no speech)")
+        } else if !aligned {
+            lines += ["Unaligned transcript:", original]
+        }
         let keys = Set(speech.keys).union(clicks.keys).union(marks.keys).union(changes.keys)
         for i in keys.sorted() {
             let count = clicks[i]?.count ?? 0, drawn = marks[i]?.count ?? 0

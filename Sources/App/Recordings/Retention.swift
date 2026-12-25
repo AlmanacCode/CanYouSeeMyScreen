@@ -6,7 +6,7 @@ import Foundation
         let cause: any Error
 
         var errorDescription: String? {
-            "Check \(clip.url.lastPathComponent) in Finder before trying to move it to Trash again."
+            "Check \(clip.url.lastPathComponent) in Finder before trying to delete it again."
         }
     }
 
@@ -20,35 +20,37 @@ import Foundation
         return batch
     }
 
-    /// Stops at the first failure. Whatever moved before it is still returned, so it can be undone.
-    func moveReserved(_ batch: [Clip], in archive: Archive) async -> (trashed: [Trashed], failure: Failure?) {
-        var trashed = [Trashed]()
+    /// Stops at the first failure. Whatever was deleted before it is still returned, so it can be undone.
+    func moveReserved(_ batch: [Clip], in archive: Archive) async -> (deleted: [Deleted], failure: Failure?) {
+        var deleted = [Deleted]()
         defer {
             moving.subtract(batch.map(\.url))
             // Publish successful moves together, even if the next item failed.
-            onChange(trashed.map(\.clip))
+            onChange(deleted.map(\.clip))
         }
         for clip in batch {
             do {
                 try Task.checkCancellation()
-                trashed.append(.init(clip: clip, url: try await archive.delete(clip)))
+                deleted.append(try await archive.delete(clip))
             } catch is CancellationError {
                 break
             } catch {
-                return (trashed, Failure(clip: clip, cause: error))
+                return (deleted, Failure(clip: clip, cause: error))
             }
         }
-        return (trashed, nil)
+        return (deleted, nil)
     }
 
     func expire(
         _ clips: [Clip], hours: Int, in archive: Archive, protected: () -> Set<URL>
-    ) async throws -> [Trashed] {
+    ) async throws -> [Deleted] {
         let excluded = protected()
         let batch = reserve(clips.filter { $0.overdue(after: hours) && !excluded.contains($0.url) })
         let result = await moveReserved(batch, in: archive)
+        // Nobody asked for these to go just now, so there is no Undo to wait for.
+        try await archive.erase(result.deleted)
         if let failure = result.failure { throw failure }
-        return result.trashed
+        return result.deleted
     }
 }
 

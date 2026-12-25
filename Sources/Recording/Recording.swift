@@ -31,6 +31,12 @@ public struct Word: Codable, Sendable, Equatable {
 
 public struct Transcript: Codable, Sendable, Equatable {
     public var text: String
+    /// When joining an existing dictation, text covers the full message.
+    /// Only words transcribed from the movie's own audio have video times.
+    public var joinedDictation: Bool?
+    public var videoText: String {
+        joinedDictation == true ? words.map(\.text).joined(separator: " ") : text
+    }
     public var words: [Word]
     public var engine: String?
     public var partial: Bool?

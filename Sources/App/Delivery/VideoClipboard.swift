@@ -21,20 +21,4 @@ final class VideoClipboard: NSObject, NSPasteboardItemDataProvider {
                     provideDataForType type: NSPasteboard.PasteboardType) {
         if type == Self.type { item.setData(bytes, forType: type) }
     }
-
-    /// The explicit action offers a file to Finder and movie bytes to chat apps.
-    /// It has no text representation that might paste a local path into a chat.
-    @MainActor static func copyVideo(_ url: URL, to board: NSPasteboard = .general) async throws {
-        let video = try VideoClipboard(movie: url)
-        let item = NSPasteboardItem()
-        guard video.offer(on: item), item.setString(url.absoluteString, forType: .fileURL) else {
-            throw TakeFailure.write
-        }
-        try Task.checkCancellation()
-        RecordingPaste.stopRestoring()
-        let revision = board.clearContents()
-        guard board.changeCount == revision else { throw TakeFailure.changed }
-        guard board.writeObjects([item]) else { throw TakeFailure.write }
-        guard board.changeCount == revision, board.types?.contains(type) == true else { throw TakeFailure.changed }
-    }
 }

@@ -380,7 +380,7 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
                 Self.fit(words, 142), 90, r.midY - 8.5, 13, 520, Notch.ink(clip.text.isEmpty ? 0xc3c3ca : 0xf4f4f5))
             Notch.text(when(clip) + "   ·   " + clip.length, 90, r.midY + 8.5, 11.5, 430, Self.faint)
             if leaving {
-                Notch.text("Moving to Trash…", 353, r.midY, 11.5, 430, Self.faint, .right)
+                Notch.text("Deleting…", 353, r.midY, 11.5, 430, Self.faint, .right)
                 continue
             }
             let share = shareFrame(clip)

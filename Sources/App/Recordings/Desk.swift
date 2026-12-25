@@ -12,6 +12,8 @@ final class Desk: ActionCanvas {
         var held = Set<URL>()
         var left = Self.seconds
         let run: () -> Void
+        /// Runs when the bar goes away without its action being taken.
+        let ended: () -> Void
     }
     struct Tile {
         let clip: Clip
@@ -214,20 +216,23 @@ final class Desk: ActionCanvas {
         cancelBinding()
         endPlayer()
     }
-    func present(_ text: String, _ action: String, holding: Set<URL> = [], _ run: @escaping () -> Void) {
-        let earlier = offer?.held ?? []
-        offer = Offer(text: text, action: action, held: holding, run: run)
+    func present(_ text: String, _ action: String, holding: Set<URL> = [],
+                 ended: @escaping () -> Void = {}, _ run: @escaping () -> Void) {
+        let earlier = offer
+        offer = Offer(text: text, action: action, held: holding, run: run, ended: ended)
         announce(text)
         needsDisplay = true
-        if !earlier.isEmpty { owner.refresh() }
+        earlier?.ended()
+        if earlier?.held.isEmpty == false { owner.refresh() }
     }
     /// Recordings on screen in a way that automatic deletion must not interrupt.
     var inUse: Set<URL> { chosen.union(offer?.held ?? []).union(shown.map { [$0.url] } ?? []) }
     func closeOffer() {
-        guard let held = offer?.held else { return }
+        guard let closing = offer else { return }
         offer = nil
         needsDisplay = true
-        if !held.isEmpty { owner.refresh() }
+        closing.ended()
+        if !closing.held.isEmpty { owner.refresh() }
     }
 
     // MARK: Drawing

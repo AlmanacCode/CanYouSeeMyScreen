@@ -5,7 +5,7 @@ import Shortcut
 import Testing
 
 @testable import App
-@testable import Transcription
+@testable import Wispr
 
 @Test @MainActor func preferencesSurviveRelaunch() throws {
     let name = UUID().uuidString
@@ -104,21 +104,14 @@ import Testing
     #expect(recorder.settings == new)
 }
 
-/// Recordings of the given ages, with a folder standing in for the Trash. Nothing leaves `base`.
+/// Recordings of the given ages in a temporary library.
 private struct Shelf {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     var root: URL { base.appending(path: "library") }
-    var trash: URL { base.appending(path: "trash") }
     let archive: Archive
 
     init(hoursOld ages: [Double]) throws {
-        let trash = base.appending(path: "trash")
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        archive = Archive(root: base.appending(path: "library")) { folder in
-            let target = trash.appending(path: folder.lastPathComponent)
-            try FileManager.default.moveItem(at: folder, to: target)
-            return target
-        }
+        archive = Archive(root: base.appending(path: "library"))
         for age in ages {
             let writer = try Writer(root: root)
             try Data().write(to: writer.movie)
@@ -131,7 +124,13 @@ private struct Shelf {
         }
     }
     func remove() { do { try FileManager.default.removeItem(at: base) } catch { Issue.record(error) } }
-    var trashed: [String] { get throws { try FileManager.default.contentsOfDirectory(atPath: trash.path).sorted() } }
+    /// Deleted, but still on disk so Undo can bring them back.
+    var held: [URL] {
+        get throws {
+            try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix(".deleted-") }
+        }
+    }
     func texts() async throws -> [String] { try await archive.list().clips.map(\.text) }
 }
 
@@ -148,7 +147,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     return (defaults, { defaults.removePersistentDomain(forName: name) })
 }
 
-@Test @MainActor func retentionMovesOnlyExpiredUnusedRecordingsToTrash() async throws {
+@Test @MainActor func retentionErasesOnlyExpiredUnusedRecordings() async throws {
     let manager = FileManager.default
     let shelf = try Shelf(hoursOld: [0, 5, 7, 8, 9])
     defer { shelf.remove() }
@@ -193,6 +192,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     let moved = try await retention.expire(clips, hours: 6, in: archive) { inUse }
     #expect(retention.moving.isEmpty)
     #expect(moved.map(\.clip.text) == ["9.0"])
+    #expect(try shelf.held.isEmpty)
     #expect(try await shelf.texts() == ["0.0", "5.0", "7.0", "8.0"])
 }
 
@@ -230,7 +230,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     #expect(left(9000, 0) == "")
 }
 
-@Test @MainActor func undoBringsRecordingsBackFromTheTrash() async throws {
+@Test @MainActor func undoBringsRecordingsBackAndLettingItEndErasesThem() async throws {
     let shelf = try Shelf(hoursOld: [1, 2])
     let (defaults, clear) = isolatedDefaults()
     defer { shelf.remove(); clear() }
@@ -238,22 +238,43 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     let before = app.clips
     await app.remove(before).value
     #expect(app.clips.isEmpty)
-    #expect(try shelf.trashed.count == 2)
-    #expect(app.view.offer?.text == "2 recordings moved to Trash")
+    #expect(try shelf.held.count == 2)
+    let offer = try #require(app.view.offer)
+    #expect(offer.text == "2 recordings deleted")
 
     // A new recording has taken the first one's name in the meantime.
     let taken = before[0].url
     try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: false)
-    let trashed = before.map { Trashed(clip: $0, url: shelf.trash.appending(path: $0.url.lastPathComponent)) }
-    await app.undo(trashed).value
+    offer.run()
+    let deadline = ContinuousClock.now + .seconds(5)
+    while app.clips.count < 2, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(app.clips.map(\.text) == before.map(\.text))
     #expect(app.clips.map(\.identity) == before.map(\.identity))
     #expect(app.clips[0].url.lastPathComponent == taken.lastPathComponent + "-2")
     #expect(app.clips[1].url.lastPathComponent == before[1].url.lastPathComponent)
-    #expect(try shelf.trashed.isEmpty)
+    #expect(try shelf.held.isEmpty)
 
-    await app.undo([trashed[0]]).value
-    #expect(app.view.notice == "Couldn’t undo. The Trash was emptied.")
+    // Deleting something else ends the first Undo, and closing the bar ends the second.
+    await app.remove([app.clips[0]]).value
+    let first = try shelf.held
+    await app.remove([app.clips[0]]).value
+    await app.eraseTask?.value
+    #expect(try shelf.held.count == 1)
+    #expect(try shelf.held != first)
+    app.view.closeOffer()
+    await app.eraseTask?.value
+    #expect(try shelf.held.isEmpty)
+}
+
+@Test func launchErasesOnlyWhatWasAlreadyDeleted() async throws {
+    let shelf = try Shelf(hoursOld: [1, 2])
+    defer { shelf.remove() }
+    _ = try await shelf.archive.delete(try #require(try await shelf.archive.list().clips.last))
+    let other = shelf.root.appending(path: ".deleted-notes")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+    try await shelf.archive.eraseLeftovers()
+    #expect(try shelf.held.map(\.lastPathComponent) == [".deleted-notes"])
+    #expect(try await shelf.texts() == ["1.0"])
 }
 
 @Test @MainActor func aShorterTimeAsksBeforeItDeletes() async throws {
@@ -264,12 +285,12 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     let late = try #require(app.changeRetention(to: 6))
     #expect(late.map(\.text) == ["8.0", "9.0"])
     #expect(app.prefs.hours == 24)
-    #expect(try shelf.trashed.isEmpty)
+    #expect(try shelf.held.isEmpty)
 
     // Delete them, then undo: the recordings and the earlier time both come back.
     await app.deleteOverdue(late, changingTo: 6).value
     #expect(app.prefs.hours == 6)
-    #expect(try shelf.trashed.count == 2)
+    #expect(try shelf.held.count == 2)
     let offer = try #require(app.view.offer)
     offer.run()
     #expect(app.prefs.hours == 24)
@@ -283,7 +304,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     await app.keep(again, true, thenAfter: 6).value
     #expect(app.prefs.hours == 6)
     #expect(try await shelf.archive.list().clips.map(\.kept) == [false, true, true])
-    #expect(try shelf.trashed.isEmpty)
+    #expect(try shelf.held.isEmpty)
 
     // Letting one go warns first. It stays until the bar closes.
     await app.keep([app.clips[2]], false).value
@@ -336,7 +357,7 @@ private func isolatedDefaults() -> (UserDefaults, () -> Void) {
     try Data().write(to: clips[1].movie, options: .atomic)
     let result = await retention.moveReserved(batch, in: shelf.archive)
     // The one moved before the replaced movie can still be undone.
-    #expect(result.trashed.map(\.clip.text) == ["50.0"])
+    #expect(result.deleted.map(\.clip.text) == ["50.0"])
     let failure = try #require(result.failure)
     #expect(failure.localizedDescription.contains(clips[1].url.lastPathComponent))
     #expect(failure.cause is Archive.Failure)

@@ -1,5 +1,5 @@
 import os
-import Transcription
+import Wispr
 import AVFoundation
 import Shortcut
 
@@ -9,14 +9,14 @@ enum Phase: Equatable {
     var acceptsRecording: Bool { self == .idle || self == .copied }
     var live: Bool { self == .provisional || self == .recording || self == .locked }
 
-    enum Signal { case shortcut(ShortcutEvent), started, published, reset }
+    enum Signal { case shortcut(ShortcutEvent), started, ended, published, reset }
 
     mutating func accept(_ signal: Signal) -> Bool {
         switch (self, signal) {
         case (.idle, .shortcut(.down)), (.copied, .shortcut(.down)): self = .provisional
         case (.provisional, .started): self = .recording
         case (.provisional, .shortcut(.lock)), (.recording, .shortcut(.lock)): self = .locked
-        case (_, .shortcut(.cancel)), (_, .shortcut(.up)):
+        case (_, .ended):
             guard live else { return false }
             self = .finishing
         case (.finishing, .published): self = .copied
@@ -49,14 +49,16 @@ enum TakeReport: Equatable {
     case failed(String)
 }
 
+/// What ended a take. Something breaking is not the person letting go.
+enum TakeCause { case person, escape, failure }
+
+/// What happens to the recording.
 enum TakeEnding {
     static let minimumHold = Double(ShortcutState.settle) / 1e9
-    /// Escape on more than this much recording is recoverable from the Trash.
-    static let worthKeeping = 10.0
-    case save, cancel, tooShort, trash
+    case save, cancel, tooShort
 
-    init(duration: Double, locked: Bool, cancelled: Bool) {
-        if cancelled { self = duration > Self.worthKeeping ? .trash : .cancel }
+    init(duration: Double, locked: Bool, cause: TakeCause) {
+        if cause == .escape { self = .cancel }
         else if !locked && duration < Self.minimumHold { self = .tooShort }
         else { self = .save }
     }
@@ -135,7 +137,7 @@ enum TakeEnding {
 }
 
 enum TakeFailure: LocalizedError, Equatable {
-    case changed, write, closing, access, recovery, busy, saving
+    case changed, write, closing, access, recovery, busy
     case capture(String)
 
     case noAudio, permission, unavailable, recognition
@@ -151,7 +153,6 @@ enum TakeFailure: LocalizedError, Equatable {
         case .access: return "Check recording permissions in System Settings."
         case .recovery: return "Reopen the app to recover the unfinished recording."
         case .busy: return "Wait for the previous recording to finish."
-        case .saving: return "Check free space in your recordings folder."
         case .capture(let reason): return reason
         case .noAudio: return "No audio was recorded — check your microphone."
         case .permission: return "Allow Speech Recognition in System Settings."

@@ -137,3 +137,30 @@ Before the fix it reported four failed assertions. It now preserves the newer
 copy in both cases, does not post a paste for a lost commit and does not report
 a recoverable copy after losing verification. The checks use a stable clipboard
 revision. There is no atomic macOS operation spanning the clipboard and editor.
+
+## Joining a dictation after Fn + Space
+
+The shortcut monitor recognizes a standalone Control only after observing
+Fn + Space on the default shortcut. A tap joins on release. A hold joins after
+0.3 seconds, because the owner held Control while talking on 2026-12-24 and the
+video missed those words. Letting go of a held Control changes nothing. Another
+key, mouse button or scroll before the join rules it out. A second Fn press
+belongs to Wispr. This avoids delaying a normal stop. Pausing on Control for
+longer than 0.3 seconds before a shortcut such as Control-C joins by mistake.
+There is no measurement of how often that happens.
+
+The installed Flow 1.6.1959 preferences expose a session ID and start time,
+but no live lock bit. The gesture is evidence of intent only. Check the same
+session at Control and again before binding. Do not send another start or
+Space to a joined session. A physical Space can still promote a push-to-talk
+session known to predate an unsuccessful start link.
+
+The full message can begin before the video. Keep the full text for delivery.
+Only local speech from the captured interval can supply video timestamps for
+joined takes. If that speech is unavailable, leave the clip without captions.
+
+Tested with scripts/test.sh using constructed events and session snapshots.
+These tests cannot establish live key delivery or verify Flow's final paste.
+A live check should dictate a prefix, use Control-click and Control-arrow,
+then tap Control, speak a suffix and stop with Fn. Verify one session, one
+paste containing both phrases, and only the suffix in exported captions.

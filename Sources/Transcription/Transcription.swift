@@ -68,13 +68,6 @@ public struct AudioChunk: Sendable {
     public init(samples: [Float], startTime: Double) { self.samples = samples; self.startTime = startTime }
 }
 
-public enum TranscriptionAvailability: Sendable, Equatable {
-    case ready
-    case needsPermission
-    case needsDownload(bytes: Int64?)
-    case unsupported(reason: String)
-}
-
 public enum TranscriptionError: Error, Sendable, Equatable {
     case permissionDenied
     case modelUnavailable
@@ -86,7 +79,6 @@ public enum TranscriptionError: Error, Sendable, Equatable {
 /// long-lived: `prepare` warms them before the shortcut is pressed.
 public protocol TranscriptionEngine: Sendable {
     var id: String { get }
-    func availability(locale: Locale) async -> TranscriptionAvailability
     /// Load models now so that `start` costs nothing on key-down.
     func prepare(locale: Locale, vocabulary: [String]) async throws
     /// Begin one recording. Feed audio to the session; read updates as they come.

@@ -7,6 +7,7 @@ import Recording
 import struct Recording.Transcript
 import Shortcut
 import Transcription
+import Wispr
 
 @MainActor final class Coordinator {
     let indicator = Indicator()
@@ -20,18 +21,18 @@ import Transcription
     private var pending: Writer?
     private var audio: AsyncStream<AudioChunk>.Continuation?
     private var functionPress: UInt64?
-    private var flow: WisprFlow?
-    private var useWispr = false
-    private var paste: RecordingPaste?
+    private let handsFree = HandsFreeIntent()
+    private var dictation: DictationSession?
+    private var delivery: Delivery?
     private var autoPaste = true
     private var log = TakeLog()
     private(set) var transcribing = false {
         didSet { if transcribing != oldValue { onTranscribing?(transcribing) } }
     }
     var onTranscribing: ((Bool) -> Void)?
-    private var speech: Task<Dictation.Result, Never>?
     private var interruptions: [String] = []
-    private var dismissal: Task<Void, Never>?
+    /// What stopped the capture. Whatever fails afterwards is only a consequence of it.
+    private var stopped: CaptureError?
     private var release: Task<Void, Never>?
     private var pendingWork = [UUID: Task<Void, Never>]()
 
@@ -43,16 +44,18 @@ import Transcription
     private var copied: Task<Void, Never>?
     private var appear: Task<Void, Never>?
     private var appeared = false
-    private var withheld = false
+    private var withheld = false {
+        didSet { if withheld { delivery?.withdraw() } }
+    }
     private var ready = false
     private var generation = 0
     var root = Library.root
-    var clipboard = NSPasteboard.general
+    var outbox = Outbox()
     var report: ((TakeReport) -> Void)?
     lazy var shortcut = ShortcutMonitor { [weak self] event, time in
         DispatchQueue.main.async { self?.handle(event, at: time) }
     } {
-        didSet { functionPress = nil; bindShortcut() }
+        didSet { handsFree.reset(); functionPress = nil; bindShortcut() }
     }
 
     private func track(_ work: @escaping @MainActor () async -> Void) {
@@ -65,17 +68,27 @@ import Transcription
 
     private func bindShortcut() {
         shortcut.filterPaste = WisprFlow.filterPaste
+        shortcut.onFnSpace = { [weak self] in
+            guard let self, phase.acceptsRecording, ready, !quitting else { return false }
+            return Dictation.Choice.selected == .wispr && handsFree.observe()
+        }
+        shortcut.onJoinReset = { [weak self] in self?.handsFree.reset() }
+        shortcut.joinHandsFree = { [weak self] time in
+            Dictation.Choice.selected == .wispr && self?.handsFree.accept(at: time) == true
+        }
         shortcut.onLock = { [weak self] proxy in
-            guard let self, useWispr, phase.live else { return }
-            flow?.lock(proxy: proxy)
+            guard let self, phase.live else { return }
+            dictation?.lock(proxy: proxy)
         }
         shortcut.onCancel = { [weak self] in
-            self?.dismissal?.cancel()
+            self?.dictation?.dismissal?.cancel()
         }
+        shortcut.passesEscape = { [weak self] in self?.dictation?.wantsEscape == true }
         shortcut.onFunctionDown = { [weak self] in
             // Further Fn presses in a live take still concern its current session.
             if self?.phase.live != true {
-                RecordingPaste.stopRestoring()
+                self?.handsFree.pressedFunction()
+                self?.outbox.stopFollowUps()
                 WisprFlow.nextGesture()
             }
         }
@@ -169,26 +182,21 @@ import Transcription
             }
             return
         }
-        let wasLocked = phase == .locked
+        if event == .up || event == .cancel {
+            end(event == .up ? .person : .escape, at: time)
+            return
+        }
         guard phase.accept(.shortcut(event)) else { return }
         switch event {
         case .down:
             dropped = false
             copied?.cancel()
             if functionPress == nil { WisprFlow.nextGesture() }
-            RecordingPaste.stopRestoring()
-            let now = DispatchTime.now().uptimeNanoseconds
-            let firstFn = functionPress.map { Date().addingTimeInterval(-Double(now - min(now, $0)) / 1e9) }
-            useWispr = Dictation.Choice.selected == .wispr
-            flow = WisprFlow(firstFn: firstFn, functionLast: functionPress == time)
+            outbox.stopFollowUps()
             autoPaste = UserDefaults.standard.object(forKey: "autoPaste") as? Bool ?? true
             log = TakeLog()
-            log.write("take", "engine \(useWispr ? "wispr" : "apple") autoPaste=\(autoPaste)")
-            flow?.log = { [log] message in log.write("wispr", message) }
-            if useWispr { flow?.prepareHold() }
-            if !useWispr {
-                dismissal = flow?.dismissPushToTalk(minimumHold: .seconds(TakeEnding.minimumHold))
-            }
+            dictation = DictationSession(press: functionPress, start: time, joining: handsFree.consume(at: time),
+                                          log: log, autoPaste: autoPaste)
             functionPress = nil
             generation += 1
             date = Date()
@@ -202,46 +210,42 @@ import Transcription
         case .lock:
             trace.lift()
             log.write("input", "hands-free requested")
-            flow?.lock()
+            dictation?.lock()
             appear?.cancel()
             appeared = true
             indicator.show(.locked)
             shortcut.stopRegion = indicator.stopRegion
-        case .up, .cancel:
-            let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cancelled: event == .cancel)
-            appear?.cancel()
-            appeared = false
-            front.stop()
-            log.release = Date()
-            flow?.release(saving: ending == .save, interrupted: !interruptions.isEmpty)
-            if ending != .save {
-                dismissal?.cancel()
-                flow?.cancelGesture(slip: ending == .tooShort)
-            }
-            if let dismissal {
-                track { await dismissal.value }
-                self.dismissal = nil
-            }
-            transcribing = ending == .save
-            shortcut.stopRegion = nil
-            recorder.seal()
-            if ending != .save { speech?.cancel() }
-            recorder.finishAudio { [audio] in audio?.finish() }
-            log.write("take", "capture sealed")
-            log.write("input", "end=\(ending) locked=\(wasLocked) clicks=\(trace.events.clicks.count) strokes=\(trace.events.strokes.count) displays=\(Set(trace.events.pointer.map(\.display)).count)")
-            if transcribing && !withheld {
-                paste = RecordingPaste.forDelivery(clipboard, autoPaste: autoPaste)
-                log.write("take", "paste target checked")
-            }
-            indicator.show(ending == .save ? .finishing : .idle)
-            let start = operation
-            release = Task {
-                defer { release = nil }
-                await start?.value
-                await switching?.value
-                await end(time, ending: ending)
-            }
-        case .warm: break
+        case .up, .cancel, .warm: break
+        }
+    }
+
+    private func end(_ cause: TakeCause, at time: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        let wasLocked = phase == .locked
+        guard phase.accept(.ended) else { return }
+        let ending = TakeEnding(duration: trace.seconds(time), locked: wasLocked, cause: cause)
+        appear?.cancel()
+        appeared = false
+        front.stop()
+        log.release = Date()
+        dictation?.end(ending, cause: cause)
+        if let dismissal = dictation?.dismissal { track { await dismissal.value } }
+        transcribing = ending == .save
+        shortcut.stopRegion = nil
+        recorder.seal()
+        recorder.finishAudio { [audio] in audio?.finish() }
+        log.write("take", "capture sealed")
+        log.write("input", "end=\(ending) cause=\(cause) locked=\(wasLocked) clicks=\(trace.events.clicks.count) strokes=\(trace.events.strokes.count) displays=\(Set(trace.events.pointer.map(\.display)).count)")
+        if transcribing && !withheld {
+            delivery = outbox.open(pasting: autoPaste)
+            log.write("take", "paste target checked")
+        }
+        indicator.show(ending == .save ? .finishing : .idle)
+        let start = operation
+        release = Task {
+            defer { release = nil }
+            await start?.value
+            await switching?.value
+            await finish(time, ending: ending)
         }
     }
 
@@ -280,8 +284,7 @@ import Transcription
             let (stream, feed) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingOldest(256))
             audio = feed
             let generation = generation
-            let primary = useWispr ? flow : nil
-            speech = Task { await Dictation.record(stream, primary: primary, local: Dictation.apple) }
+            dictation?.attach(stream)
             try await recorder.start(url: writer.movie, display: display, at: clock(trace.start)) {
                 [weak self] samples, offset in
                 let gap: Bool
@@ -309,7 +312,10 @@ import Transcription
     }
 
     private func fail(_ error: Error) {
-        Logger(subsystem: "dev.almanac.cysms", category: "take").error("Screen capture code=\((error as NSError).code, privacy: .public)")
+        let code = error as NSError
+        Logger(subsystem: "dev.almanac.cysms", category: "take").error("Screen capture \(code.domain, privacy: .public) code=\(code.code, privacy: .public)")
+        let error = CaptureError.naming(error, savingIn: root)
+        if stopped == nil { stopped = error as? CaptureError }
         interrupt((error as? CaptureError)?.errorDescription ?? "Screen recording stopped unexpectedly.")
     }
 
@@ -323,7 +329,7 @@ import Transcription
         }
         withheld = true
         if phase.live {
-            handle(.up)
+            end(.failure)
             shortcut.endGesture()
         }
     }
@@ -344,7 +350,7 @@ import Transcription
 
     private func stopLocked() {
         guard phase == .locked else { return }
-        handle(.up)
+        end(.person)
         shortcut.endGesture()
     }
 
@@ -373,10 +379,11 @@ import Transcription
         }
     }
 
-    private func published(_ saved: TakeReport.Saved, notice: String?) {
+    private func published(_ saved: TakeReport.Saved, notice: String?, failed: Bool) {
         _ = phase.accept(.published)
         log.write("take", "published available=\(recorder.available)")
-        if withheld {
+        // The person knows they pressed Escape. Nobody told them the screen stopped.
+        if withheld, !failed || quitting {
             _ = phase.accept(.reset)
             indicator.show(.idle)
             report?(.saved(saved))
@@ -396,16 +403,16 @@ import Transcription
     private func clearTake() {
         pending = nil
         audio = nil
-        speech = nil
-        flow = nil
-        paste = nil
+        dictation = nil
+        delivery = nil
         interruptions.removeAll()
+        stopped = nil
         desiredDisplay = nil
         trace = Trace(start: 0)
         transcribing = false
     }
 
-    private func end(_ time: UInt64, ending: TakeEnding) async {
+    private func finish(_ time: UInt64, ending: TakeEnding) async {
         let cancel = ending == .cancel || ending == .tooShort
         var take = Take.recording
         var notice: String?
@@ -418,6 +425,7 @@ import Transcription
             var identity: UInt64 = 0
             var transcript = Transcript(text: "", words: [], issue: "Dictation did not start.")
             var timings: Task<[Word], Never>?
+            var incomplete = false
             let folder = try await take.finish(cancel: cancel, stop: { discard in
                 do { return try await recorder.stop(at: clock(time), discard: discard) }
                 catch {
@@ -426,16 +434,17 @@ import Transcription
                 }
             }, discard: pending.discard) { capture in
                 audio?.finish()
-                if let speech {
+                if let speech = dictation?.speech {
                     let result = await speech.value
                     transcript = result.resolved(audioEndedAt: capture.audioEndedAt)
                     timings = result.timings
+                    incomplete = result.incomplete
                 }
                 let settings = recorder.settings
                 var manifest = Manifest(date: date, duration: capture.recoveredDuration ?? trace.seconds(time),
                                         width: settings.width, height: settings.height)
                 if transcript.words.isEmpty || transcript.words.contains(where: { $0.end <= $0.start }) {
-                    transcript.words = Dictation.align(transcript.text, to: transcript.words, duration: manifest.duration)
+                    transcript.words = Dictation.align(transcript.videoText, to: transcript.words, duration: manifest.duration)
                 }
                 snapshotCount = interruptions.count
                 let reasons = interruptions + [capture.interruption].compactMap { $0 }
@@ -456,51 +465,42 @@ import Transcription
                 return try await Task.detached { try pending.publish(data) }.value
             }
             guard let folder else { throw CancellationError() }
-            if ending == .trash {
-                log.folder = folder.lastPathComponent
-                do {
-                    try await Task.detached { try FileManager.default.trashItem(at: folder, resultingItemURL: nil) }.value
-                    log.write("take", "cancelled, moved to Trash")
-                } catch { log.write("take", "cancelled, still in Recordings") }
-                clearTake()
-                _ = phase.accept(.reset)
-                indicator.show(.idle)
-                report?(.cancelled)
-                return
-            }
             let result = Dictation.Result(transcript: transcript, timings: timings)
             log.folder = folder.lastPathComponent
             log.write("take", "result \(transcript.engine ?? "none") chars=\(transcript.text.count)")
-            var pasted = false
-            var copiedToBoard = false
-            if withheld { log.write("paste", "delivery withheld") } else { do {
-                pasted = try await (paste ?? RecordingPaste.forDelivery(clipboard, autoPaste: autoPaste)).deliver(
+            var receipt = Receipt.withheld
+            if let delivery, !withheld { do {
+                receipt = try await delivery.deliver(
                     text: transcript.text, folder: folder,
-                    flow: flow,
-                    autoPaste: autoPaste, log: log, subtitles: Preferences().shareSubtitles, withheld: { self.withheld })
-                copiedToBoard = !withheld
+                    flow: dictation?.flow,
+                    autoPaste: autoPaste && !incomplete, log: log, subtitles: Preferences().shareSubtitles)
             } catch {
                 let failure = (error as? TakeFailure) ?? .write
                 notice = failure.localizedDescription
                 log.write("paste", failure.localizedDescription)
                 interruptions.append(failure.localizedDescription)
             } }
+            log.write("paste", "receipt \(receipt)")
             let late = interruptions.dropFirst(snapshotCount)
             if notice == nil { notice = late.first }
             complete(folder: folder, identity: identity, result: result,
                      late: late.isEmpty ? nil : late.joined(separator: " "), shutdown: recorder.shutdown)
+            let failed = withheld && !interruptions.isEmpty
+            if failed { notice = interruptions.first }
             clearTake()
-            published(.init(folder: folder, text: transcript.text, pasted: pasted, copied: copiedToBoard),
-                      notice: notice)
+            published(.init(folder: folder, text: transcript.text, pasted: receipt == .pasted,
+                            copied: receipt != .withheld),
+                      notice: notice, failed: failed)
         } catch {
-            speech?.cancel()
+            dictation?.speech?.cancel()
             audio?.finish()
             // The cancelled speech task owns its sessions. A new take must
             // not wait for a dismissed dictation to disappear from history.
-            if let speech {
+            if let speech = dictation?.speech {
                 track { _ = await speech.value }
             }
             let retained = pending?.movie
+            let cause = stopped ?? error
             log.folder = retained?.deletingLastPathComponent().lastPathComponent ?? "unsaved"
             clearTake()
             _ = phase.accept(.reset)
@@ -516,7 +516,7 @@ import Transcription
                 report?(ending == .tooShort ? .tooShort : .cancelled)
                 return
             }
-            show(error, retained: retained.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil })
+            show(cause, retained: retained.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil })
         }
     }
 
@@ -535,11 +535,12 @@ import Transcription
     }
 
     func show(_ error: Error, retained: URL? = nil) {
+        let error = CaptureError.naming(error, savingIn: root)
         let failure: TakeFailure
-        if retained != nil { failure = .recovery }
+        if case CaptureError.diskFull = error { failure = .capture(CaptureError.diskFull.localizedDescription) }
+        else if retained != nil { failure = .recovery }
         else if let capture = error as? CaptureError { failure = .capture(capture.localizedDescription) }
         else if let problem = error as? TakeFailure { failure = problem }
-        else if (error as? CocoaError)?.code == .fileWriteOutOfSpace { failure = .saving }
         else { failure = .access }
         let message = failure.localizedDescription
         log.write("take", message)

@@ -72,6 +72,8 @@ Make this completion toast match the one we have in Tasks
 @~/Movies/CanYouSeeMyScreen/2026-12-21-2218
 ```
 
+**Already talking in Wispr Flow?** With the default shortcuts and Wispr selected, press `fn + Space` to start dictating hands-free. Tap `Control` by itself, or hold it while you talk, when you want to show your screen. Tap `fn` to finish both. The message includes your full Wispr dictation. Video and captions start with the screen recording. If Wispr fails, Apple can recover only speech captured during the video.
+
 The app lives quietly in the notch (or menu bar on external displays) with no Dock icon by default.
 
 ### Share a recording
@@ -106,7 +108,7 @@ Every recording folder (`~/Movies/CanYouSeeMyScreen/<take>`) also pre-builds `ov
 
 ## Privacy & local-first
 
-- **100% local by default.** Recordings, frames, transcripts, and pointer events stay in `~/Movies/CanYouSeeMyScreen/` and auto-trash after 24 hours (configurable in Settings).
+- **100% local by default.** Recordings, frames, transcripts, and pointer events stay in `~/Movies/CanYouSeeMyScreen/` and are deleted after 24 hours (configurable in Settings).
 - **No keylogging.** Plain keyboard typing is never recorded — only your shortcut, pointer path, clicks, and frontmost app/window switches.
 - **Your choice of speech engine.** Run **Apple Speech** completely on-device, or connect your own local **Wispr Flow** app.
 

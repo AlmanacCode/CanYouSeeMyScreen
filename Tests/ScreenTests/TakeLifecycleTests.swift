@@ -5,7 +5,7 @@ import SQLite3
 import Testing
 @testable import App
 @testable import Capture
-@testable import Transcription
+@testable import Wispr
 
 private func fixture(_ reason: String?) -> Recording {
     var manifest = Manifest(date: Date(), duration: 1, width: 1280, height: 720)
@@ -84,20 +84,20 @@ private func fixture(_ reason: String?) -> Recording {
     defer { board.releaseGlobally() }
     board.clearContents()
     #expect(board.setString("before", forType: .string))
-    let failure = RecordingPaste(board) { _ in false }
-    #expect(throws: TakeFailure.self) { try failure.publish("lost") }
+    let failure = Outbox(board, commit: { _ in false }).open()
+    #expect(throws: TakeFailure.self) { try failure.copy("lost") }
     #expect(board.string(forType: .string) == "before")
-    let publication = RecordingPaste(board)
+    let publication = Outbox(board).open()
     board.clearContents()
     #expect(board.setString("new", forType: .string))
-    #expect(throws: TakeFailure.self) { try publication.publish("late") }
+    #expect(throws: TakeFailure.self) { try publication.copy("late") }
     #expect(board.string(forType: .string) == "new")
-    let race = RecordingPaste(board) { _ in
+    let race = Outbox(board, commit: { _ in
         board.clearContents()
         board.setString("newest", forType: .string)
         return false
-    }
-    #expect(throws: TakeFailure.self) { try race.publish("lost") }
+    }).open()
+    #expect(throws: TakeFailure.self) { try race.copy("lost") }
     #expect(board.string(forType: .string) == "newest")
 }
 
@@ -226,8 +226,8 @@ private func fixture(_ reason: String?) -> Recording {
 @Test @MainActor func singleMessageForSpokenAndSilentTakes() {
     let folder = URL(filePath: "/tmp/take")
     let suffix = Library.paste("", folder: folder)
-    #expect(RecordingPaste.message(text: "Hello", folder: folder) == "Hello" + "\n" + suffix)
-    #expect(RecordingPaste.message(text: "", folder: folder) == suffix)
+    #expect(Library.paste("Hello", folder: folder) == "Hello" + "\n" + suffix)
+    #expect(Library.paste("", folder: folder) == suffix)
 }
 
 @Test @MainActor func unavailableTakeReportsOnce() {
@@ -241,21 +241,21 @@ private func fixture(_ reason: String?) -> Recording {
 
 @Test @MainActor func wisprAdaptsOnlyTheInitialAndTrailingSpace() {
     let history = "Make the button purple"
-    #expect(RecordingPaste.matchesDictation(history, history: history))
-    #expect(RecordingPaste.matchesDictation("make the button purple ", history: history))
-    #expect(RecordingPaste.matchesDictation(" make the button purple ", history: history))
-    #expect(!RecordingPaste.matchesDictation("  make the button purple ", history: history))
-    #expect(!RecordingPaste.matchesDictation("Make the Button purple", history: history))
-    #expect(!RecordingPaste.matchesDictation("Make the button purple.", history: history))
-    #expect(!RecordingPaste.matchesDictation("make the button red", history: history))
-    #expect(!RecordingPaste.matchesDictation("", history: ""))
-    #expect(!RecordingPaste.matchesDictation(nil, history: ""))
+    #expect(Delivery.matchesDictation(history, history: history))
+    #expect(Delivery.matchesDictation("make the button purple ", history: history))
+    #expect(Delivery.matchesDictation(" make the button purple ", history: history))
+    #expect(!Delivery.matchesDictation("  make the button purple ", history: history))
+    #expect(!Delivery.matchesDictation("Make the Button purple", history: history))
+    #expect(!Delivery.matchesDictation("Make the button purple.", history: history))
+    #expect(!Delivery.matchesDictation("make the button red", history: history))
+    #expect(!Delivery.matchesDictation("", history: ""))
+    #expect(!Delivery.matchesDictation(nil, history: ""))
 }
 
 @Test @MainActor func restoreTemporaryClipboardValuesButKeepNewCopies() {
-    let message = RecordingPaste.message(text: "Hello", folder: URL(filePath: "/tmp/test"))
+    let message = Library.paste("Hello", folder: URL(filePath: "/tmp/test"))
     func repair(_ value: String?) -> Bool {
-        RecordingPaste.shouldRestore(value, empty: false, previous: "old", text: "Hello", message: message)
+        Delivery.shouldRestore(value, empty: false, previous: "old", text: "Hello", message: message)
     }
     #expect(repair("old"))
     #expect(repair("hello "))
@@ -273,12 +273,35 @@ private func fixture(_ reason: String?) -> Recording {
     #expect(FlowSession(active, firstFn: nil, link: press)?.origin == .handsFree)
 }
 
-@Test func cancellationStopsOnlyOwnedLinksOnSlips() {
-    #expect(WisprFlow.cancellation(adopted: true, slip: true, owned: true) == .observe)
-    #expect(WisprFlow.cancellation(adopted: false, slip: true, owned: true) == .stop)
-    for slip in [true, false] {
-        #expect(WisprFlow.cancellation(adopted: false, slip: slip, owned: false) == .observe)
+@Test func aRecordingStopsADictationAtMostOnceAndOnlyWithinItsRights() throws {
+    let press = Date(timeIntervalSince1970: 100)
+    let active = FlowPreferences.Session(uuid: "ours", startTimestamp: 100_035)
+    let held = try #require(FlowSession(active, firstFn: press))
+    let linked = try #require(FlowSession(active, firstFn: nil, link: press))
+    let joined = FlowSession(joining: try #require(WisprFlow.HandsFreeSession(active, since: press)))
+    func stops(_ session: FlowSession, joined: Bool = false, relayed: Bool = false, after ending: Claim.Ending) -> Bool {
+        var claim = Claim(joined: joined)
+        if relayed { claim.relayedLock() }
+        let endings = [claim.end(ending), claim.end(.stopped)]
+        #expect(endings == [true, false])
+        // Wispr can name the session only after the recording ended, or replace it.
+        let unknown = claim.authorizeStop(active: "ours")
+        claim.identify(session)
+        let refused = [unknown, claim.authorizeStop(active: "replacement"), claim.authorizeStop(active: nil)]
+        #expect(refused == [false, false, false])
+        let allowed = claim.authorizeStop(active: "ours")
+        let repeated = claim.authorizeStop(active: "ours")
+        #expect(!repeated)
+        return allowed
     }
+    for ending in [Claim.Ending.escaped, .slipped, .failed] {
+        #expect(!stops(held, after: ending))
+        #expect(!stops(joined, joined: true, after: ending))
+        #expect(stops(linked, after: ending))
+        #expect(stops(held, relayed: true, after: ending))
+    }
+    #expect(stops(held, after: .stopped))
+    #expect(stops(joined, joined: true, after: .stopped))
 }
 
 @MainActor private final class ScratchEditor: PasteTarget {
@@ -286,9 +309,9 @@ private func fixture(_ reason: String?) -> Recording {
     var stillFocused = true
     var insertions = [String]()
     var confirm: () -> Bool = { true }
-    func paste(_ insertion: String, log: TakeLog) async -> Bool {
+    func paste(_ insertion: String, log: TakeLog) async -> Insertion {
         insertions.append(insertion)
-        return confirm()
+        return confirm() ? .seen : .posted
     }
 }
 
@@ -330,10 +353,10 @@ private func fixture(_ reason: String?) -> Recording {
         let flow = WisprFlow()
         flow.insertion = .pending
         flow.insertion.observe(row)
-        let delivered = try await RecordingPaste(board, target: editor).deliver(
+        let delivered = try await Outbox(board).open(target: editor).deliver(
             text: "Local words", folder: folder, flow: flow, autoPaste: true, log: TakeLog())
         #expect(editor.insertions == expected)
-        #expect(delivered == !expected.isEmpty)
+        #expect(delivered == (expected.isEmpty ? .copied : .pasted))
         #expect(board.string(forType: .string) == full)
     }
 }
@@ -343,7 +366,7 @@ private func fixture(_ reason: String?) -> Recording {
     defer { board.releaseGlobally() }
     let folder = URL(filePath: "/tmp/take")
     let editor = ScratchEditor()
-    let pending = RecordingPaste(board, target: editor)
+    let pending = Outbox(board).open(target: editor)
     board.clearContents()
     let data = Data([1, 2, 3])
     #expect(board.setData(data, forType: .png))
@@ -354,9 +377,9 @@ private func fixture(_ reason: String?) -> Recording {
     for changed in [true, false] {
         editor.changed = changed
         editor.stillFocused = changed
-        let delivered = try await RecordingPaste(board, target: editor).deliver(
+        let delivered = try await Outbox(board).open(target: editor).deliver(
             text: "words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
-        #expect(!delivered)
+        #expect(delivered == .copied)
         #expect(board.string(forType: .string) == Library.paste("words", folder: folder))
     }
     #expect(editor.insertions.isEmpty)
@@ -378,8 +401,40 @@ private func fixture(_ reason: String?) -> Recording {
     let row = try await history.row(for: "current")
     let text = try #require(row?.result)
     #expect(text == "- Move it")
-    #expect(RecordingPaste.matchesDictation("- Move it ", history: text))
-    #expect(!RecordingPaste.matchesDictation("Other", history: text))
+    #expect(Delivery.matchesDictation("- Move it ", history: text))
+    #expect(!Delivery.matchesDictation("Other", history: text))
+}
+
+@Test @MainActor func onlyTheLatestRequestMayWriteAndEscapeIsNotAFailure() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    let outbox = Outbox(board)
+    let folder = URL(filePath: "/tmp/take")
+    let older = outbox.open()
+    let newer = outbox.open()
+    #expect(throws: TakeFailure.changed) { try older.copy("older") }
+    try newer.copy("newer")
+    #expect(board.string(forType: .string) == "newer")
+
+    // Escape lands during the last check before the paste.
+    let editor = CheckedEditor()
+    let stopped = outbox.open(target: editor)
+    editor.onCheck = { stopped.withdraw() }
+    let receipt = try await stopped.deliver(text: "words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
+    #expect(receipt == .withheld)
+    #expect(!editor.pasted)
+}
+
+@MainActor private final class CheckedEditor: PasteTarget {
+    var onCheck: () -> Void = {}
+    var pasted = false
+    let stillFocused = true
+    var changed: Bool { onCheck(); return false }
+    func paste(_ insertion: String, log: TakeLog) async -> Insertion {
+        pasted = true
+        return .seen
+    }
 }
 
 @Test @MainActor func newerCopyWinsAtCommitAndDuringEditorVerification() async throws {
@@ -391,7 +446,7 @@ private func fixture(_ reason: String?) -> Recording {
         board.clearContents()
         return board.setString("new copy", forType: .string)
     }
-    let conflict = RecordingPaste(board, target: editor) { _ in replaceClipboard() }
+    let conflict = Outbox(board, commit: { _ in replaceClipboard() }).open(target: editor)
     await #expect(throws: TakeFailure.changed) {
         try await conflict.deliver(text: "Words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
     }
@@ -400,11 +455,11 @@ private func fixture(_ reason: String?) -> Recording {
         #expect(replaceClipboard())
         return false
     }
-    let delivery = RecordingPaste(board, target: editor)
+    let delivery = Outbox(board).open(target: editor)
     await #expect(throws: TakeFailure.changed) {
         try await delivery.deliver(text: "Words", folder: folder, flow: nil, autoPaste: true, log: TakeLog())
     }
-    #expect(editor.insertions == [RecordingPaste.message(text: "Words", folder: folder)])
+    #expect(editor.insertions == [Library.paste("Words", folder: folder)])
     #expect(board.string(forType: .string) == "new copy")
 }
 
@@ -416,11 +471,11 @@ private func fixture(_ reason: String?) -> Recording {
         #expect(board.setData(Data(bytes), forType: .png))
     }
     image([1, 2])
-    let delivery = RecordingPaste(board)
+    let delivery = Outbox(board).open()
     board.clearContents()
     #expect(board.setString("Hello?\u{a0}", forType: .string))
-    #expect(RecordingPaste.matchesDictation(board.string(forType: .string), history: "Hello?"))
-    #expect(!RecordingPaste.matchesDictation("Hello?\u{a0} ", history: "Hello?"))
+    #expect(Delivery.matchesDictation(board.string(forType: .string), history: "Hello?"))
+    #expect(!Delivery.matchesDictation("Hello?\u{a0} ", history: "Hello?"))
     image([1, 2])
     #expect(delivery.matchesPrevious(nil))
     image([1, 3])
@@ -435,8 +490,8 @@ private func fixture(_ reason: String?) -> Recording {
     defer { board.releaseGlobally() }
     board.clearContents()
     board.setString("before", forType: .string)
-    let delivery = RecordingPaste(board)
-    try delivery.publish("message")
+    let delivery = Outbox(board).open()
+    try delivery.copy("message")
     let version = board.changeCount
     func check(_ owned: Int) -> Int? {
         delivery.checkClipboard(owned: owned, text: "dictation", message: "message", log: TakeLog())
@@ -451,4 +506,39 @@ private func fixture(_ reason: String?) -> Recording {
     board.setString("new user copy", forType: .string)
     #expect(check(restored) == nil)
     #expect(board.string(forType: .string) == "new user copy")
+}
+
+@Test @MainActor func handsFreeHandoffBelongsToOneScreenStart() throws {
+    let intent = HandsFreeIntent { press in
+        WisprFlow.HandsFreeSession(.init(uuid: "original", startTimestamp: press.timeIntervalSince1970 * 1_000),
+                                   since: press)
+    }
+    intent.pressedFunction()
+    #expect(!intent.accept(at: 1))
+    #expect(intent.observe())
+    // No suspension between Space and Control. The first lookup may be at release.
+    #expect(intent.accept(at: 2))
+    #expect(intent.consume(at: 2) != nil)
+    #expect(intent.consume(at: 2) == nil)
+    #expect(intent.observe())
+    #expect(intent.accept(at: 3))
+    #expect(intent.consume(at: 4) == nil)
+    #expect(intent.observe())
+    intent.reset()
+    #expect(!intent.accept(at: 5))
+}
+
+/// Both chains were read from AVFoundation on a full disk image.
+@Test func aFullDiskIsNamedHoweverItArrives() throws {
+    let folder = FileManager.default.temporaryDirectory
+    let filled = NSError(domain: "AVFoundationErrorDomain", code: -11807)
+    let wrapped = NSError(domain: "Other", code: 1, userInfo: [
+        NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+    for error in [filled, wrapped] {
+        guard case CaptureError.diskFull = CaptureError.naming(error, savingIn: folder) else {
+            Issue.record("\(error)"); continue
+        }
+    }
+    let other = CaptureError.naming(CaptureError.streamStopped, savingIn: folder)
+    guard case CaptureError.streamStopped = other else { Issue.record("\(other)"); return }
 }

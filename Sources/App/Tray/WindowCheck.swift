@@ -8,11 +8,11 @@ extension AppWindows {
     // Exercise the actual windows without installing a global shortcut or asking for capture.
     func checkWindows(_ movie: URL) async throws {
         fixture = true
-        let prior = coordinator.clipboard
+        let prior = coordinator.outbox
         let board = NSPasteboard.withUniqueName()
-        coordinator.clipboard = board
+        coordinator.outbox = Outbox(board)
         defer {
-            coordinator.clipboard = prior
+            coordinator.outbox = prior
             board.releaseGlobally()
         }
         coordinator.indicator.mount()
