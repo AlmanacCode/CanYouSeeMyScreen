@@ -462,7 +462,10 @@ async def run_codex(model: str, prompt1: str, work: Path, rec: Path, raw_log: Pa
         sk.mkdir(parents=True, exist_ok=True)
         (sk / "SKILL.md").write_text(skill_text)
 
-    cenv = {**env, "HOME": str(fake_home), "CODEX_HOME": str(codex_dir)}
+    # pnpm keeps its store under HOME. A store deleted with this run would leave
+    # anything installed from it as a full private copy on disk.
+    cenv = {**env, "HOME": str(fake_home), "CODEX_HOME": str(codex_dir),
+            "pnpm_config_store_dir": str(Path.home() / "Library/pnpm/store")}
     srv = await asyncio.create_subprocess_exec(
         "codex", "app-server", "--listen", "stdio://",
         cwd=str(work), env=cenv,
