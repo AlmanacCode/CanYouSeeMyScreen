@@ -1,7 +1,6 @@
 import AppKit
 
-@MainActor public final class WisprFlow: TranscriptionEngine {
-    public nonisolated let id = "wispr-flow"
+@MainActor public final class WisprFlow {
     nonisolated static let bundle = "com.electron.wispr-flow"
     public nonisolated static var installed: Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
@@ -71,38 +70,63 @@ import AppKit
         }
     }
 
-    enum Cancellation: Equatable {
-        case observe, stop
+    /// Only sample this after observing Wispr's own Fn + Space. Its live
+    /// preferences expose identity and start time, but no lock indicator.
+    public struct HandsFreeSession: Equatable, Sendable {
+        let id: String
+        public let startedAt: Date
+
+        init?(_ active: FlowPreferences.Session?, since firstFn: Date) {
+            guard let active, !active.uuid.isEmpty, active.startedSince(firstFn) else { return nil }
+            id = active.uuid
+            startedAt = Date(timeIntervalSince1970: active.startTimestamp / 1000)
+        }
+
+        func matches(_ active: FlowPreferences.Session?) -> Bool {
+            guard let active else { return false }
+            return active.uuid == id && Date(timeIntervalSince1970: active.startTimestamp / 1000) == startedAt
+        }
     }
 
-    nonisolated static func cancellation(adopted: Bool, slip: Bool, owned: Bool) -> Cancellation {
-        guard owned, !(adopted && slip) else { return .observe }
-        return .stop
+    public static func handsFreeSession(since firstFn: Date) -> HandsFreeSession? {
+        guard let prefs = try? FlowPreferences.read(),
+              prefs.user?.email?.isEmpty == false, prefs.user?.localDataPolicy != "never_store",
+              let bindings = try? prefs.bindings(),
+              bindings.contains(WisprBinding(keys: [49, 63], action: "popo")) else { return nil }
+        return HandsFreeSession(prefs.activeDictationSession, since: firstFn)
+    }
+
+    private let joining: HandsFreeSession?
+    private let screenStart = Date()
+    public var joined: Bool {
+        guard let session else { return joining != nil }
+        return joining != nil || (session.origin == .pushToTalk && session.startedAt < screenStart)
     }
 
     private let began = ProcessInfo.processInfo.systemUptime
     fileprivate private(set) var prematureEnd: TimeInterval?
     public var interceptedPaste: Bool { registration?.seen == true }
+
+    fileprivate var claim: Claim
+    fileprivate var session: FlowSession? { claim.session }
     private let gesture = FlowPaste.gesture
     public var superseded: Bool { gesture != FlowPaste.gesture }
     public var log: (String) -> Void = { _ in }
     private var registration: FlowPaste?
-    fileprivate private(set) var slip = false
     fileprivate private(set) var locked = false
-    fileprivate private(set) var released = false
+    fileprivate var released: Bool { claim.ending != nil }
     fileprivate let firstFn: Date?
     fileprivate let functionLast: Bool
-    private weak var take: FlowTake?
-    fileprivate private(set) var session: FlowSession?
+    private weak var take: WisprTake?
     fileprivate var activation = FlowActivation()
     var insertion = FlowInsertion.idle
 
-    public init(firstFn: Date? = nil, functionLast: Bool = false) {
+    public init(firstFn: Date? = nil, functionLast: Bool = false, joining: HandsFreeSession? = nil) {
+        self.joining = joining
+        claim = Claim(joined: joining != nil)
         self.firstFn = firstFn
         self.functionLast = functionLast
     }
-
-    public func cancelGesture(slip: Bool) { self.slip = slip }
 
     public func lock(proxy: CGEventTapProxy? = nil) {
         guard !locked else { return }
@@ -110,19 +134,21 @@ import AppKit
         promoteIfNeeded(proxy: proxy)
     }
 
-    fileprivate private(set) var interrupted = false
-
-    public func release(saving: Bool, interrupted: Bool = false) {
-        released = true
-        self.interrupted = interrupted
+    public func end(_ ending: Claim.Ending) {
+        guard claim.end(ending) else { return }
+        if claim.letGo {
+            registration?.close()
+            log("let go of the person’s dictation")
+            return
+        }
         // A failed writer can end the chord before speech startup.
         if take == nil { registration?.retire() }
-        if saving && !interrupted { take?.requestStop() }
+        if ending == .stopped || ending == .failed { take?.requestStop() }
     }
 
     public var mayInsertWords: Bool { insertion.mayInsertWords && !interceptedPaste }
 
-    private func check() throws -> (pid_t, FlowPreferences.Session?) {
+    private static func check() throws -> (FlowPreferences, pid_t) {
         guard Self.installed else { throw FlowFailure.missing }
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundle).isEmpty
         else { throw FlowFailure.stopped }
@@ -131,26 +157,20 @@ import AppKit
         guard prefs.user?.localDataPolicy != "never_store" else { throw FlowFailure.historyUnavailable }
         guard let helper = NSRunningApplication.runningApplications(
             withBundleIdentifier: Self.bundle + ".accessibility-mac-app").first else { throw FlowFailure.helperUnavailable }
-        return (helper.processIdentifier, prefs.activeDictationSession)
+        return (prefs, helper.processIdentifier)
     }
-
-    public func availability(locale: Locale) async -> TranscriptionAvailability {
-        do {
-            _ = try check()
-            _ = try await Task.detached { try WisprHistory() }.value
-            return .ready
-        } catch { return .unsupported(reason: error.localizedDescription) }
-    }
-
-    public func prepare(locale: Locale, vocabulary: [String]) {}
 
     // The capture engine can still be starting when Space and Fn-up arrive.
     // Bind a running hold on chord-down, outside the keyboard event tap.
     public func prepareHold() {
-        guard !superseded, registration == nil, firstFn != nil else { return }
+        guard !superseded, registration == nil, firstFn != nil || joining != nil else { return }
         do {
-            let (pid, active) = try check()
-            guard let active else {
+            let (prefs, pid) = try Self.check()
+            if let joining {
+                try join(joining, active: prefs.activeDictationSession, pid: pid)
+                return
+            }
+            guard let active = prefs.activeDictationSession else {
                 // Flow can publish its UUID after both Space and Fn-up. Arm
                 // the Space relay now, but do not claim a paste without a UUID.
                 if !functionLast { register(pid).prepareShortcut() }
@@ -162,9 +182,21 @@ import AppKit
         } catch { log("hold unavailable at chord") }
     }
 
-    fileprivate func bind(_ hold: FlowSession, paste: FlowPaste) {
-        session = hold
+    private func join(_ expected: HandsFreeSession, active: FlowPreferences.Session?, pid: pid_t) throws {
         insertion = .pending
+        guard expected.matches(active) else {
+            log("hands-free session ended or changed before join")
+            throw FlowFailure.interrupted
+        }
+        bind(FlowSession(joining: expected), paste: register(pid))
+        log("joined existing hands-free session")
+    }
+
+    fileprivate func bind(_ hold: FlowSession, paste: FlowPaste) {
+        claim.identify(hold)
+        insertion = .pending
+        // The session can be identified after we have already let go of it.
+        guard !claim.letGo else { return }
         paste.follow()
         if hold.origin == .pushToTalk { paste.prepareShortcut() }
         promoteIfNeeded()
@@ -172,8 +204,10 @@ import AppKit
 
     // Respond to Space itself. Either the key or the UUID can arrive first.
     private func promoteIfNeeded(proxy: CGEventTapProxy? = nil) {
-        guard locked, !released, activation.pending, let paste = registration, paste.currentGesture,
+        guard joining == nil, locked, !released, let paste = registration, paste.currentGesture,
               session?.origin != .handsFree else { return }
+        let physicalSpaceOnHold = proxy != nil && session?.origin == .pushToTalk
+        guard activation.pending || physicalSpaceOnHold else { return }
         do {
             let prefs = try FlowPreferences.read()
             let bindings = try prefs.bindings()
@@ -191,10 +225,11 @@ import AppKit
                 log("lock unavailable")
                 return
             }
-            guard activation.relaySpace({ paste.promote(proxy: proxy) }) else {
+            guard activation.relaySpace(physicalSpaceOnHold: physicalSpaceOnHold, { paste.promote(proxy: proxy) }) else {
                 log("lock relay unavailable")
                 return
             }
+            claim.relayedLock()
             log(proxy == nil ? "lock requested after session arrived" : "lock forwarded in key order")
         } catch { log("lock preferences unavailable") }
     }
@@ -210,16 +245,16 @@ import AppKit
         return paste
     }
 
-    public func start() async throws -> any TranscriptionSession {
+    public func start() async throws -> WisprTake {
         guard !superseded else { throw FlowFailure.interrupted }
         if let registration, session != nil {
-            let primed = FlowTake(paste: registration, owner: self)
+            let primed = WisprTake(paste: registration, owner: self)
             take = primed
             return primed
         }
         let pid: pid_t
-        let active: FlowPreferences.Session?
-        do { (pid, active) = try check() }
+        let prefs: FlowPreferences
+        do { (prefs, pid) = try Self.check() }
         catch let error as FlowFailure {
             switch error {
             case .missing, .stopped, .signedOut: break
@@ -227,38 +262,21 @@ import AppKit
             }
             throw error
         }
+        let active = prefs.activeDictationSession
+        if let joining { try join(joining, active: active, pid: pid) }
         if firstFn != nil || active != nil { insertion = .pending }
         let paste = registration ?? register(pid)
         // Own the live shortcut before waiting for SQLite. Space and Fn-up
         // can both arrive while the history database is opening.
-        let take = FlowTake(paste: paste, owner: self)
+        let take = WisprTake(paste: paste, owner: self)
         self.take = take
+        if joining != nil { return take }
         do { try await take.begin(active) }
         catch {
             paste.retire()
             throw error
         }
         return take
-    }
-}
-
-// Both Space and a start link can start hands-free mode. Choose a single
-// route before waiting for the companion to publish the session UUID.
-struct FlowActivation {
-    private enum Route { case space, link }
-    private var route: Route?
-    var pending: Bool { route == nil }
-
-    mutating func relaySpace(_ send: () -> Bool) -> Bool {
-        guard pending, send() else { return false }
-        route = .space
-        return true
-    }
-
-    mutating func requestLink() -> Bool {
-        guard pending else { return false }
-        route = .link
-        return true
     }
 }
 
@@ -279,23 +297,14 @@ enum FlowInsertion {
     }
 }
 
-/// Only a UUID observed during our press or after our own start request
-/// can be attached to a recording. A replacement never inherits ownership.
-struct FlowSession {
-    enum Origin { case pushToTalk, handsFree }
-    let id: String
-    let origin: Origin
-
-    init?(_ session: FlowPreferences.Session, firstFn: Date?, link: Date? = nil) {
-        if session.startedSince(link) { origin = .handsFree }
-        else if session.startedSince(firstFn) { origin = .pushToTalk }
-        else { return nil }
-        id = session.uuid
-    }
+/// What Wispr heard. `stoppedAt` is set when it finished before the recording did.
+public struct WisprText: Sendable, Equatable {
+    public let text: String
+    public let stoppedAt: TimeInterval?
 }
 
-@MainActor private final class FlowTake: TranscriptionSession {
-    nonisolated let updates = AsyncStream<TranscriptUpdate> { $0.finish() }
+/// The speech half of one recording. Wispr hears the microphone itself, so nothing is fed to it.
+@MainActor public final class WisprTake {
     private let history = Task.detached { try WisprHistory() }
     private let paste: FlowPaste
     private let owner: WisprFlow
@@ -303,7 +312,7 @@ struct FlowSession {
     private var stopping: Task<Void, Error>?
     private var ended = false
 
-    init(paste: FlowPaste, owner: WisprFlow) {
+    fileprivate init(paste: FlowPaste, owner: WisprFlow) {
         self.paste = paste
         self.owner = owner
     }
@@ -325,11 +334,14 @@ struct FlowSession {
         guard let session = FlowSession(value, firstFn: owner.firstFn, link: link) else {
             throw FlowFailure.interrupted
         }
+        if link != nil, session.origin == .pushToTalk {
+            owner.log("push-to-talk predates start link; hands-free unconfirmed")
+        }
         owner.bind(session, paste: paste)
         owner.log("following \(session.origin)")
     }
 
-    func begin(_ initial: FlowPreferences.Session?) async throws {
+    fileprivate func begin(_ initial: FlowPreferences.Session?) async throws {
         if let initial, initial.startedSince(owner.firstFn) {
             try follow(initial)
             return
@@ -369,6 +381,7 @@ struct FlowSession {
             var start: Date?
             if owner.activation.pending {
                 guard !owner.released, owner.activation.requestLink() else { throw FlowFailure.interrupted }
+                owner.log("requesting hands-free start link")
                 start = Date()
                 try await send("start")
             } else {
@@ -383,56 +396,56 @@ struct FlowSession {
                 }
                 try await Task.sleep(for: .milliseconds(15))
             }
+            owner.log("no active session confirmed after activation")
             throw FlowFailure.unconfirmed
         }.value
     }
 
-    func append(_ chunk: AudioChunk) {}
-
-    func cancel() async {
+    public func cancel() async {
         guard !ended else { return }
         ended = true
         defer { paste.retire() }
         guard let session else { return }
         await Task {
             do {
-                let prefs = try FlowPreferences.read()
-                let active = prefs.activeDictationSession
-                let owned = paste.currentGesture && active?.uuid == session.id
-                if WisprFlow.cancellation(adopted: session.origin == .pushToTalk, slip: owner.slip, owned: owned) == .stop {
-                    if try prefs.bindings().contains(WisprBinding(keys: [53], action: "dismiss")) {
-                        paste.dismiss()
-                        owner.log("requested dismissal")
-                    } else {
-                        try await send("stop")
-                    }
+                @MainActor func live() throws -> Bool {
+                    try paste.currentGesture && FlowPreferences.read().activeDictationSession?.uuid == session.id
                 }
+                if owner.claim.ending == .escaped {
+                    // The person's own Escape reached Wispr. Never send a second.
+                    // Keep blocking its paste until the dictation has closed.
+                    let deadline = ContinuousClock.now + (owner.claim.startedByUs ? .seconds(1) : .seconds(5))
+                    while try live(), .now < deadline { try await Task.sleep(for: .milliseconds(35)) }
+                }
+                try await stop()
             } catch { owner.log("cancel failed") }
         }.value
     }
 
     // Stop on key release. Encoding, local speech and the last microphone
     // callback may finish later. All callers await the same request.
-    func requestStop() {
-        guard stopping == nil, let session else { return }
-        stopping = Task {
-            let active = try FlowPreferences.read().activeDictationSession?.uuid
-            guard active == session.id, paste.currentGesture else {
-                owner.log("session released")
-                return
-            }
-            owner.log("request stop")
-            try await send("stop")
-        }
+    fileprivate func requestStop() {
+        guard stopping == nil, session != nil else { return }
+        stopping = Task { try await stop() }
     }
 
-    func finish() async throws -> Transcript {
-        // A lost key source cannot send Fn-up. The hands-free stop URL
-        // does not end push-to-talk. Dismiss only our own active UUID,
-        // then use the local audio to finish the interrupted recording.
-        if owner.interrupted {
-            await cancel()
-            throw FlowFailure.interrupted
+    private func stop() async throws {
+        let active = try FlowPreferences.read().activeDictationSession?.uuid
+        guard paste.currentGesture, owner.claim.authorizeStop(active: active) else {
+            owner.log("no stop sent")
+            return
+        }
+        owner.log("request stop")
+        try await send("stop")
+    }
+
+    public func finish() async throws -> WisprText {
+        // Our screen failed, not their dictation. Leave it running and use the
+        // clip's own audio, unless its words can now only reach us.
+        if owner.claim.ending == .failed, owner.claim.letGo, !owner.interceptedPaste {
+            ended = true
+            paste.close()
+            throw FlowFailure.released
         }
         guard !ended else { throw FlowFailure.interrupted }
         ended = true
@@ -443,7 +456,7 @@ struct FlowSession {
         return try await collect(session.id)
     }
 
-    private func collect(_ id: String) async throws -> Transcript {
+    private func collect(_ id: String) async throws -> WisprText {
         let history = try await history.value
         // The helper can paste several seconds before its History row
         // finishes. The two events share one budget regardless of order.
@@ -465,15 +478,10 @@ struct FlowSession {
                     continue
                 }
                 if let text = row.result {
-                    var transcript = Transcript(text: text, words: [], engine: "wispr-flow", locale: "und")
                     // The helper can finish before the recording. Only keep words
                     // from our own session, and never stretch them across the rest.
-                    if let end = owner.prematureEnd {
-                        guard !text.isEmpty else { throw FlowFailure.interrupted }
-                        transcript.partial = true
-                        transcript.partialEnd = end
-                    }
-                    return transcript
+                    guard owner.prematureEnd == nil || !text.isEmpty else { throw FlowFailure.interrupted }
+                    return WisprText(text: text, stoppedAt: owner.prematureEnd)
                 }
             }
             try await Task.sleep(for: .milliseconds(8))

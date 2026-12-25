@@ -105,6 +105,13 @@ public struct ShortcutState {
         return .lock
     }
 
+    fileprivate mutating func joinHandsFree(holdingChord: Bool) {
+        phase = holdingChord ? .lockedHeld : .locked
+        endedAt = nil
+        lockPending = false
+        spaceDown = false
+    }
+
     /// Ends a grip that stayed loose for longer than a slip.
     public mutating func expire(at time: UInt64) -> ShortcutEvent? {
         guard let since = looseSince, time >= since, time - since >= Self.settle else { return nil }
@@ -279,6 +286,30 @@ struct TapPolicy: Equatable {
     /// Only valid inside the input callback. Do not retain the proxy.
     public var onLock: ((CGEventTapProxy) -> Void)?
     public var onFunctionDown: (() -> Void)?
+    /// Only a witnessed Fn-Space can arm a later standalone Control, tapped or held.
+    public var onFnSpace: (() -> Bool)?
+    public var onJoinReset: (() -> Void)?
+    public var joinHandsFree: ((UInt64) -> Bool)?
+    var mouseDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+    private var fnSource: Int64?
+    private var joinSource: Int64?
+    private var controlCandidate: CGKeyCode? { didSet { controlHold?.cancel(); controlHold = nil } }
+    private var controlHold: Task<Void, Never>?
+    private var controlDown = false
+    private var heldKeyCount = 0
+
+    private func resetJoin() {
+        if joinSource != nil { onJoinReset?() }
+        joinSource = nil
+        fnSource = nil
+        controlCandidate = nil
+        heldKeyCount = 0
+        controlDown = false
+    }
+
+    /// Whether another app still owns the words. Its Escape must reach it, once,
+    /// from the person's own key. Otherwise the key is ours and goes no further.
+    public var passesEscape: () -> Bool = { false }
     /// Escape outside a recording. Returns true when it was ours.
     public var onIdleEscape: @MainActor () -> Bool = { false }
     /// One key has lifted and may still come back.
@@ -316,7 +347,11 @@ struct TapPolicy: Equatable {
         // Wispr also listens for Fn, and hides Fn and Escape from everyone after
         // it. Session taps run newest first, so our place there would depend on
         // which app opened last. The HID tap always runs before all of them.
-        let keys: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
+        // Observe clicks and scrolls at the same tap as Control. The recording
+        // mouse tap is disabled while idle and would miss Control-click.
+        let keys: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .scrollWheel,
+                                    .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                    .otherMouseDown, .otherMouseUp]
         guard let (port, runLoopSource) = install(keys, at: .cghidEventTap) ?? install(keys) else { return false }
         tap = port
         source = runLoopSource
@@ -498,10 +533,16 @@ struct TapPolicy: Equatable {
             // A timeout signals lost events, not a key release. Re-enable the
             // port at the notification, then reconcile a witnessed physical hold.
             // Hands-free has no held keys to reconcile.
+            resetJoin()
             log.notice("keyboard tap interrupted; restoring input")
             if let tap, !paused { CGEvent.tapEnable(tap: tap, enable: true) }
             if type == .tapDisabledByUserInput { interrupt("macOS restricted keyboard input.") }
             else if tap != nil { tick() }
+            return false
+        }
+        if type != .flagsChanged && type != .keyDown && type != .keyUp {
+            if controlCandidate != nil { log.notice("join dropped by pointer event=\(type.rawValue, privacy: .public)") }
+            controlCandidate = nil
             return false
         }
         guard !paused, !IsSecureEventInputEnabled() else {
@@ -524,11 +565,29 @@ struct TapPolicy: Equatable {
             // an actual Fn press can identify the start of a dictation.
             if key == kVK_Function, event.flags.contains(.maskSecondaryFn),
                !state.functionDown, !state.locked, !state.gripped {
+                resetJoin()
+                fnSource = source
                 onFunctionDown?()
                 if state.shortcut.flags.contains(.maskSecondaryFn) { emit(.warm, at: now) }
             }
             // Unrelated modifier snapshots cannot open or close a grip.
-            guard state.shortcut.includesModifier(key) else { return false }
+            guard state.shortcut.includesModifier(key) else {
+                controlCandidate = nil
+                return false
+            }
+        }
+        let flags = event.flags.intersection(Shortcut.modifiers)
+        if type == .keyDown, !repeated,
+           key == kVK_Escape || (key == kVK_Space && flags == .maskSecondaryFn && joinSource != nil) {
+            resetJoin()
+        }
+        if type == .keyDown, key == kVK_Space, !repeated, flags == .maskSecondaryFn,
+           state.functionDown, fnSource == source, !state.gripped, !state.locked,
+           state.shortcut.flags == Shortcut.standard.flags, state.shortcut.key == nil {
+            resetJoin()
+            let watching = onFnSpace?() == true
+            if watching { joinSource = source }
+            log.notice("Fn + Space seen, watching for Control=\(watching, privacy: .public)")
         }
         var next = state
         if key == 53, type == .keyUp || repeated, consumedEscape {
@@ -536,32 +595,99 @@ struct TapPolicy: Equatable {
             return true
         }
         let result = next.handle(type, flags: event.flags, key: key, repeated: repeated, at: now)
-        if result.event == .down && !canStart() {
+        var joining = false
+        if let joinSource {
+            // Every intervening event invalidates the press, including
+            // key repeats, Control-arrows, Control-click and Control-scroll.
+            let candidate = controlCandidate
+            controlCandidate = nil
+            if type == .keyDown && !repeated { heldKeyCount += 1 }
+            if type == .keyUp { heldKeyCount = max(0, heldKeyCount - 1) }
+            if type == .flagsChanged, source == joinSource, key == kVK_Control || key == kVK_RightControl {
+                if flags == .maskControl, !controlDown, heldKeyCount == 0,
+                   !mouseDown(), !state.functionDown {
+                    controlCandidate = key
+                    watchHold(source: source, pid: pid)
+                }
+                if flags.contains(.maskControl), !controlDown {
+                    log.notice("Control seen joinable=\(self.controlCandidate != nil, privacy: .public) onlyControl=\(flags == .maskControl, privacy: .public) heldKeys=\(self.heldKeyCount, privacy: .public) mouse=\(self.mouseDown(), privacy: .public) fn=\(self.state.functionDown, privacy: .public)")
+                }
+                controlDown = flags.contains(.maskControl)
+                joining = (flags.isEmpty && candidate == key) || result.event == .down
+            }
+        }
+        if (joining || result.event == .down) && !canStart() {
+            resetJoin()
             log.notice("chord rejected while unavailable")
             return false
         }
-        if result.event == .cancel { onCancel?() }
-        if result.event == .down {
-            gripSource = source
-            gripSender = source != Int64(CGEventSourceStateID.hidSystemState.rawValue)
-                && source != Int64(CGEventSourceStateID.combinedSessionState.rawValue)
-                && pid > 1 ? pid_t(exactly: pid) : nil
-            log.notice("hardware grip=\(source == CGEventSourceStateID.hidSystemState.rawValue, privacy: .public)")
+        if joining {
+            guard joinHandsFree?(now) == true else {
+                log.notice("join refused: Wispr session not confirmed")
+                resetJoin()
+                return false
+            }
+            next.joinHandsFree(holdingChord: result.event == .down)
         }
+        if result.event == .cancel { onCancel?() }
+        if result.event == .down || joining { grip(source: source, pid: pid) }
         state = next
         // The local chord may outlive Fn during staggered release. Only
         // forward Space in key order while Fn is still physically present.
         if result.event == .lock, state.functionDown, event.flags.contains(.maskSecondaryFn), let proxy {
             onLock?(proxy)
         }
-        emit(result.event, at: result.event == .up ? state.endedAt ?? now : now)
-        emit(state.takeLock(), at: now)
+        if joining {
+            emit(.down, at: now)
+            emit(.lock, at: now)
+        } else {
+            emit(result.event, at: result.event == .up ? state.endedAt ?? now : now)
+            emit(state.takeLock(), at: now)
+        }
         watchLoose()
         if key == 53, type == .keyDown, !repeated {
-            consumedEscape = result.event == .cancel || (result.event == nil && onIdleEscape())
+            consumedEscape = result.event == .cancel ? !passesEscape() : result.event == nil && onIdleEscape()
             return consumedEscape
         }
         return result.swallow
+    }
+
+    private func grip(source: Int64, pid: Int64) {
+        resetJoin()
+        gripSource = source
+        gripSender = source != Int64(CGEventSourceStateID.hidSystemState.rawValue)
+            && source != Int64(CGEventSourceStateID.combinedSessionState.rawValue)
+            && pid > 1 ? pid_t(exactly: pid) : nil
+        log.notice("hardware grip=\(source == CGEventSourceStateID.hidSystemState.rawValue, privacy: .public)")
+    }
+
+    // People hold Control and keep talking. Waiting for the release would leave
+    // those words out of the video. Any other input clears the candidate first.
+    private func watchHold(source: Int64, pid: Int64) {
+        controlHold = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: ShortcutState.settle)
+            guard !Task.isCancelled, let self else { return }
+            guard !paused, !IsSecureEventInputEnabled(), !mouseDown() else {
+                log.notice("join refused: input unavailable")
+                return
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard canStart() else {
+                log.notice("join refused: recorder unavailable")
+                resetJoin()
+                return
+            }
+            guard joinHandsFree?(now) == true else {
+                log.notice("join refused: Wispr session not confirmed")
+                resetJoin()
+                return
+            }
+            grip(source: source, pid: pid)
+            state.joinHandsFree(holdingChord: false)
+            log.notice("joined by holding Control")
+            emit(.down, at: now)
+            emit(.lock, at: now)
+        }
     }
 
     // Polling runs every 100 ms. A finished hold should not wait for the next one.
@@ -580,6 +706,7 @@ struct TapPolicy: Equatable {
 
     // A stop already handled by the owner must not report a second interruption.
     @discardableResult public func endGesture() -> Bool {
+        resetJoin()
         let active = state.cancel() != nil
         state.reset()
         guard active else { return false }

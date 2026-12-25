@@ -21,5 +21,8 @@
 	<key>NSMicrophoneUsageDescription</key><string>The fn key warms up the microphone. Only audio from the recording is saved.</string>
 	<key>NSSpeechRecognitionUsageDescription</key><string>Your voice is turned into text on this Mac.</string>
 	<key>NSScreenCaptureUsageDescription</key><string>This records your screen while you hold the shortcut and at no other time.</string>
+	<key>SUFeedURL</key><string>https://github.com/AlmanacCode/CanYouSeeMyScreen/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>JRmKKOl6X2Of0mqf8EQ3+Jmkdsi17W9IwD/oUEWSkCw=</string>
+	<key>SUEnableAutomaticChecks</key><true/>
 </dict>
 </plist>

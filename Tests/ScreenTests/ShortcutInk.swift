@@ -253,3 +253,127 @@ import Recording
     try send(63, .maskSecondaryFn)
     #expect(events == [.warm, .down, .lock, .up])
 }
+
+@Test @MainActor func handsFreeJoinRequiresAnUnambiguousGestureAndLiveSession() throws {
+    enum Scenario: CaseIterable { case standalone, held, spaceDown, stale, unavailable, custom, escape, lostTap }
+    for scenario in Scenario.allCases {
+        let source = try #require(CGEventSource(stateID: .privateState))
+        let custom = try #require(Shortcut(flags: [.maskSecondaryFn, .maskShift]))
+        var events = [ShortcutEvent]()
+        var checks = 0
+        var joinedAt: UInt64?
+        let monitor = ShortcutMonitor(shortcut: scenario == .custom ? custom : .standard) { event, timestamp in
+            if event == .down { #expect(timestamp == joinedAt) }
+            events.append(event)
+        }
+        defer { monitor.stop() }
+        monitor.canStart = { scenario != .unavailable }
+        monitor.onFnSpace = { true }
+        monitor.mouseDown = { false }
+        monitor.joinHandsFree = { timestamp in
+            checks += 1
+            joinedAt = timestamp
+            return scenario != .stale
+        }
+        func send(_ code: CGKeyCode, _ flags: CGEventFlags, _ type: CGEventType = .flagsChanged) throws {
+            let isDown = type == .keyDown
+            let event = try #require(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: isDown))
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+            #expect(!monitor.receive(type, event))
+        }
+        try send(63, .maskSecondaryFn)
+        try send(49, .maskSecondaryFn, .keyDown)
+        if scenario != .spaceDown { try send(49, .maskSecondaryFn, .keyUp) }
+        if scenario == .held || scenario == .spaceDown {
+            try send(59, Shortcut.standard.flags)
+            try send(59, .maskSecondaryFn)
+            try send(63, [])
+        } else {
+            try send(63, [])
+            if scenario == .lostTap { try send(0, [], .tapDisabledByTimeout) }
+            if scenario == .escape { try send(53, [], .keyDown) }
+            for conflict in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .flagsChanged, .keyDown] {
+                try send(59, .maskControl)
+                try send(conflict == .flagsChanged ? 56 : 8, [.maskShift, .maskControl], conflict)
+                if conflict == .keyDown { try send(8, .maskControl, .keyUp) }
+                try send(59, [])
+            }
+            #expect(checks == 0)
+            try send(59, .maskControl)
+            #expect(events == [.warm])
+            try send(59, [])
+        }
+        if [.standalone, .held, .spaceDown].contains(scenario) {
+            #expect(checks == 1)
+            #expect(events == [.warm, .down, .lock])
+            try send(63, .maskSecondaryFn)
+            #expect(events.last == .up)
+        } else {
+            #expect(checks == (scenario == .stale ? 1 : 0))
+            #expect(events == [.warm])
+        }
+    }
+}
+
+@Test @MainActor func holdingControlJoinsBeforeItIsReleased() async throws {
+    for conflict in [false, true] {
+        let source = try #require(CGEventSource(stateID: .privateState))
+        var events = [ShortcutEvent]()
+        var joined: (() -> Void)?
+        let monitor = ShortcutMonitor { event, _ in
+            events.append(event)
+            if event == .lock { joined?() }
+        }
+        defer { monitor.stop() }
+        monitor.onFnSpace = { true }
+        monitor.mouseDown = { false }
+        monitor.joinHandsFree = { _ in true }
+        func send(_ code: CGKeyCode, _ flags: CGEventFlags, _ type: CGEventType = .flagsChanged) throws {
+            let event = try #require(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: type == .keyDown))
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+            _ = monitor.receive(type, event)
+        }
+        // Without a real tap the monitor soon ends any take, so act at the join itself.
+        joined = {
+            #expect(throws: Never.self) {
+                // Letting go changes nothing. Fn ends the dictation and the video together.
+                try send(59, [])
+                #expect(events == [.warm, .down, .lock])
+                try send(63, .maskSecondaryFn)
+            }
+        }
+        try send(63, .maskSecondaryFn)
+        try send(49, .maskSecondaryFn, .keyDown)
+        try send(49, .maskSecondaryFn, .keyUp)
+        try send(63, [])
+        try send(59, .maskControl)
+        // Control-C is a shortcut for the app in front, however long Control stays down.
+        if conflict { try send(8, .maskControl, .keyDown) }
+        let deadline = ContinuousClock.now + .seconds(conflict ? 0.6 : 5)
+        while events.last != .up, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(events == (conflict ? [.warm] : [.warm, .down, .lock, .up]))
+    }
+}
+
+@Test @MainActor func escapeGoesToWhoeverOwnsTheWords() throws {
+    let source = try #require(CGEventSource(stateID: .privateState))
+    for wispr in [true, false] {
+        var events = [ShortcutEvent]()
+        let monitor = ShortcutMonitor { event, _ in events.append(event) }
+        defer { monitor.stop() }
+        monitor.passesEscape = { wispr }
+        func send(_ key: CGKeyCode, _ flags: CGEventFlags, _ type: CGEventType) throws -> Bool {
+            let event = try #require(CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: type != .keyUp))
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+            return monitor.receive(type, event)
+        }
+        _ = try send(63, Shortcut.standard.flags, .flagsChanged)
+        // Both halves of the key go the same way.
+        #expect(try send(53, Shortcut.standard.flags, .keyDown) == !wispr)
+        #expect(try send(53, Shortcut.standard.flags, .keyUp) == !wispr)
+        #expect(events.last == .cancel)
+    }
+}

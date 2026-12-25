@@ -7,7 +7,7 @@ The writer publishes the hidden working directory in one move after encoding.
   overview.jpg. Its last line is a hash of the folder's path and the three files below. When it no longer
   matches, `see` and the app make both files again.
 * data/manifest.json gives ISO 8601 start date, duration in seconds and video pixel dimensions. Optional interruption, partial and audioEndedAt fields record the stop reason, incomplete speech and final audio time.
-* data/transcript.json holds text and words with start and end times. partial marks incomplete speech.
+* data/transcript.json holds text and words with start and end times. partial marks incomplete speech. When joinedDictation is true, text covers the full dictation, including speech before video capture. Only words heard by Apple during video capture are timed. Missing words never imply the full dictation occurred on screen.
 * data/events.json holds pointer samples, clicks, and strokes. Each point gives a display ID, local x and y from top left and
   display width and height in logical points. Fit that rectangle centrally into
   the video canvas. All times are seconds from the chord.

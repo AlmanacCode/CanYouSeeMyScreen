@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import Shortcut
-@testable import Transcription
 
 private let fn = CGEventFlags.maskSecondaryFn
 private let control = CGEventFlags.maskControl

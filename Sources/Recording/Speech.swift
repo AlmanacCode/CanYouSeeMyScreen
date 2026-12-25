@@ -6,7 +6,7 @@ struct Speech {
     let sentences: [Range<Int>]
 
     init(_ take: Recording) {
-        let tokens = take.transcript.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let tokens = take.transcript.videoText.split(whereSeparator: \.isWhitespace).map(String.init)
         let timed = take.transcript.words
         var words = timed
         if timed.isEmpty {

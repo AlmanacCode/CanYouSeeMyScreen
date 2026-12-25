@@ -6,7 +6,7 @@ import Motion
 import Recording
 import ServiceManagement
 import Shortcut
-import Transcription
+import Wispr
 import os
 
 @MainActor final class AppWindows: NSObject, NSWindowDelegate {
@@ -14,6 +14,7 @@ import os
     let prefs: Preferences
     let archive: Archive
     let retention = Retention()
+    let updates = Updates()
     lazy var services = MacSetup(coordinator)
     lazy var view = Desk(frame: CGRect(origin: .zero, size: Desk.size))
     lazy var window = NSWindow(
@@ -24,7 +25,7 @@ import os
     var captureTask: Task<Void, Never>?
     /// Keep is being written to disk, so what the last listing said about these is out of date.
     private var marking = Set<URL>()
-    /// Back from the Trash and about to grow into place.
+    /// Back from an Undo and about to grow into place.
     private var returning = Set<URL>()
     /// Deletes the next recording to run out of time, even if nobody opens the window.
     private var dueTask: Task<Void, Never>?
@@ -80,6 +81,8 @@ import os
         ui.onMode = { [weak self] mode in
             guard let self else { return }
             if mode == .copied { refresh() }
+            // The notch is still changing when it reports this.
+            if mode == .idle { Task { self.announceUpdate() } }
         }
         NSApp.setActivationPolicy(prefs.dock ? .regular : .accessory)
         replaceShortcut(prefs.shortcut, start: false)
@@ -150,6 +153,21 @@ import os
             tray.repair(issue)
         }
         activated()
+        updates.onChange = { [weak self] in
+            guard let self else { return }
+            tray.content.needsDisplay = true
+            view.needsDisplay = true
+            announceUpdate()
+        }
+        updates.start()
+    }
+    private func announceUpdate() {
+        // The open menu already shows the button, and a message would close it.
+        updates.announce { tray.isOpen || coordinator.announce(update: $0) }
+    }
+    func update() {
+        tray.close()
+        updates.check()
     }
     @objc func recheck() {
         let previous = permission
@@ -292,6 +310,7 @@ import os
         view.needsDisplay = true
         tray.content.needsDisplay = true
     }
+    private(set) var eraseTask: Task<Void, Never>?
     /// Every deletion someone asks for goes through here, so every one can be undone.
     @discardableResult func remove(_ items: [Clip], undoing earlier: (() -> Void)? = nil) -> Task<Void, Never> {
         let batch = retention.reserve(items)
@@ -301,24 +320,30 @@ import os
             if view.moves { try? await Task.sleep(for: .milliseconds(180)) }
             let result = await retention.moveReserved(batch, in: archive)
             if let failure = result.failure { view.notice = failure.localizedDescription }
-            guard !result.trashed.isEmpty else { return }
-            let n = result.trashed.count
-            view.present("\(n == 1 ? "Recording" : quantity(n, "recording")) moved to Trash", "Undo") { [weak self] in
+            guard !result.deleted.isEmpty else { return }
+            let n = result.deleted.count
+            view.present("\(n == 1 ? "Recording" : quantity(n, "recording")) deleted", "Undo", ended: { [weak self] in
+                self?.erase(result.deleted)
+            }) { [weak self] in
                 earlier?()
-                self?.undo(result.trashed)
+                self?.undo(result.deleted)
             }
         }
     }
-    @discardableResult func undo(_ trashed: [Trashed]) -> Task<Void, Never> {
+    private func erase(_ items: [Deleted]) {
+        eraseTask = Task {
+            do { try await archive.erase(items) }
+            catch { view.notice = "Couldn’t free the space yet. Reopen the app to finish deleting." }
+        }
+    }
+    @discardableResult func undo(_ deleted: [Deleted]) -> Task<Void, Never> {
         Task {
             do {
-                for item in trashed {
+                for item in deleted {
                     returning.insert(try await archive.restore(item))
                 }
-            } catch Archive.Failure.emptied {
-                view.notice = "Couldn’t undo. The Trash was emptied."
             } catch {
-                view.notice = "Couldn’t undo. Drag the recording out of the Trash."
+                view.notice = "Couldn’t undo. Check the recordings folder in Finder."
             }
             refresh()
             await readTask?.value
@@ -422,15 +447,15 @@ import os
         guard copying != clip.url else { return }
         copyTask?.cancel()
         copying = clip.url
-        let paste = RecordingPaste(coordinator.clipboard)
+        let delivery = coordinator.outbox.open()
         copyTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { copying = nil } }
-            await copyPrepared(clip, paste: paste)
+            await copyPrepared(clip, delivery: delivery)
         }
     }
 
-    private func copyPrepared(_ clip: Clip, paste: RecordingPaste) async {
+    private func copyPrepared(_ clip: Clip, delivery: Delivery) async {
         let log = Logger(subsystem: "dev.almanac.cysms", category: "library")
         guard available(clip) else {
             log.notice("Copy skipped because the recording changed")
@@ -441,7 +466,7 @@ import os
         do {
             let url = try await SharedVideo.prepare(folder: clip.url, subtitles: prefs.shareSubtitles)
             guard !Task.isCancelled, available(clip) else { return }
-            try paste.publish(RecordingPaste.message(text: clip.text, folder: clip.url), movie: url)
+            try delivery.copy(Library.paste(clip.text, folder: clip.url), movie: url)
             coordinator.copied(true)
             if tray.isOpen { tray.content.confirmCopy(clip) } else { view.confirmCopy(clip) }
             log.notice("Manual copy succeeded tray=\(self.tray.isOpen, privacy: .public)")

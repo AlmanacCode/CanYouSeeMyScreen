@@ -221,6 +221,19 @@ private func plan(_ look: Look, _ take: Recording) throws -> (title: String, gro
     }
 }
 
+@Test func joinedDictationPreservesContextWithoutAssigningItToVideo() {
+    var clip = take(10, "Earlier context. Here.")
+    clip.transcript.joinedDictation = true
+    #expect(clip.spoken.isEmpty)
+    #expect(Speech(clip).matches("Earlier").isEmpty)
+    #expect(Activity(clip).timeline().contains("Earlier context. Here."))
+
+    clip.transcript.words = spoken([("Here", 6)])
+    #expect(clip.spoken.map(\.text) == ["Here"])
+    #expect(Speech(clip).matches("Earlier").isEmpty)
+    #expect(Activity(clip).timeline().last == "0:04 Here")
+}
+
 @Test func theFolderAndTheCommandSayTheSame() async throws {
     let shelf = VideoTestShelf()
     defer { shelf.remove() }

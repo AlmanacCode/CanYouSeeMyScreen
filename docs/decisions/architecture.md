@@ -22,7 +22,8 @@ is kept in the repo. Swift 6 language mode, strict concurrency, no warnings.
 | `Recording` | The recording folder on disk: its files, names and types. The only code that reads or writes a recording. Shared by the app and the CLI. | new |
 | `Shortcut` | The system-wide key gesture. Emits `down`, `up`, `lock`, `cancel` with timestamps. Knows nothing about capture. | `spikes/shortcut` |
 | `Capture` | Screen and microphone into a finished movie, plus the pointer, click and key sidecars. One session at a time. | `spikes/capture` |
-| `Transcription` | `TranscriptionEngine` and its engines. Words carry times on the recording's clock. | `spikes/foundations/speech` |
+| `Transcription` | `TranscriptionEngine` and Apple speech. Words carry times on the recording's clock. | `spikes/foundations/speech` |
+| `Wispr` | Everything about Wispr Flow, an app we do not control: its settings, history, paste, and what a recording may ask of it (`Claim`). Knows nothing about recordings or other engines. | `Transcription` |
 | `Coast` | The design system: colours, type, geometry, keycaps, buttons, rows, the coast backdrop. Every screen draws with these and nothing else. | `spikes/notch` (Coast) |
 | `Motion` | The notch pill, the flight into the notch, the drawing ink, the sound wave. | `spikes/notch` (Motion) |
 | `AgentSetup` | Finding installed agents, installing the skill and the CLI. | new |
@@ -194,7 +195,10 @@ clipboard still held a three-minute-old paste.
 - **Escape ends a take.** Owner: "I pressed Escape over here and that stopped
   Wispr Flow but that should also stop our thing as well." Escape during a
   held or locked take is the person's explicit cancel: discarded, nothing
-  pasted. We listen only; Escape still reaches Wispr and the app underneath.
+  pasted. Changed 2026-12-24: **the key goes to whoever owns the words.** While
+  Wispr may still act on the take, the person's own Escape reaches it, once,
+  and we never send another. When the words are ours we take the key, so it
+  cannot stop an agent or close something in the app underneath.
 - **The trail draws in lock mode too.** Owner: "In the lock mode I'm not
   getting that trail." One rule: while recording, moving the pointer draws.
   This is the coordinator's reading of an observation, not an explicit ask.
@@ -216,5 +220,25 @@ clipboard still held a three-minute-old paste.
 - **Every practice recording is kept.** Setup no longer trashes an earlier
   practice take when a lesson is repeated; a recording is discarded only on
   the person's cancel or a slip.
+- **Deleting deletes.** Owner (2026-12-24): "when we delete something, it
+  shouldn't go to the trash. It should just delete those videos. Otherwise they
+  keep getting piled up." A recording someone deletes leaves the library at once
+  and its space is freed when the 8 second Undo ends. Expired recordings are
+  erased directly, and Escape discards a take of any length. One exception: a
+  damaged movie found at launch may be repairable, so it goes to the Trash.
 - **Antigravity is a second install location of the Gemini agent**, not a
   ninth agent. The setup screen stays at eight.
+
+## Borrowed speech (2026-12-24)
+
+Approved by the owner.
+
+- **A failure is not the person letting go.** If the screen fails, a dictation
+  the person started is left alone and Wispr types it. One we started is
+  stopped, and its words are saved with the recording.
+- **Neither half is pasted as the whole.** If Wispr stops early in a dictation
+  that began before the video, both texts are saved and nothing is pasted.
+- **`Takes` will be where the parts of a take meet**, replacing "`App` is the
+  only place two modules meet" once that module exists.
+- **Imports are checked.** `scripts/check-imports.py` runs before the tests.
+  SwiftPM's own check misses a module reached through another one.

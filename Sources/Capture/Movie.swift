@@ -28,7 +28,7 @@ public struct Settings: Sendable, Equatable {
 public enum CaptureError: Error {
     case streamStopped, busy, notRecording, screenPermission, microphonePermission, displayMissing
     case captureTimeout(String)
-    case empty, writerFailed, cannotAddInput, cannotReadAudio, unsupportedSettings
+    case empty, writerFailed, diskFull, cannotAddInput, cannotReadAudio, unsupportedSettings
 }
 
 final class Movie {
@@ -187,6 +187,28 @@ final class Movie {
     }
 }
 
+extension CaptureError {
+    /// A full disk reaches us as many different errors, some of which only say a file could not be
+    /// made. Name it here, once, so the person is told what is really wrong.
+    public static func naming(_ error: Error, savingIn folder: URL) -> Error {
+        var next: NSError? = error as NSError
+        while let cause = next {
+            switch (cause.domain, cause.code) {
+            case (AVFoundationErrorDomain, AVError.Code.diskFull.rawValue),
+                 (NSCocoaErrorDomain, CocoaError.Code.fileWriteOutOfSpace.rawValue),
+                 (NSPOSIXErrorDomain, Int(ENOSPC)):
+                return CaptureError.diskFull
+            case (NSURLErrorDomain, NSURLErrorCannotCreateFile), (NSURLErrorDomain, NSURLErrorCannotWriteToFile):
+                let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+                if let free, free < 200_000_000 { return CaptureError.diskFull }
+            default: break
+            }
+            next = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return error
+    }
+}
+
 extension CaptureError: LocalizedError {
     public var errorDescription: String? {
         switch self {
@@ -198,6 +220,7 @@ extension CaptureError: LocalizedError {
         case .displayMissing: "Reconnect the display to record it."
         case .captureTimeout("finish movie"): "Reopen the app to recover the unfinished video."
         case .captureTimeout: "Screen capture stalled — reopen the app."
+        case .diskFull: "Your disk is full — free up space, then record again."
         case .writerFailed: "Saving stopped — check available disk space."
         case .cannotAddInput, .unsupportedSettings: "Check the selected microphone and video settings."
         case .cannotReadAudio: "Audio stopped — check the microphone connection."

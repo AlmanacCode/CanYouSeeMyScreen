@@ -155,7 +155,7 @@ extension Activity {
             notes.append("NOTE: Transcription: " + String(plainText(issue).prefix(300)))
         }
         let words = take.transcript.words
-        let count = max(words.count, take.transcript.text.split(whereSeparator: \.isWhitespace).count)
+        let count = max(words.count, take.transcript.videoText.split(whereSeparator: \.isWhitespace).count)
         if let audio = footage.audio {
             // Sound cannot be more active than it is long, so most recordings need no scan.
             if audio >= 4, Double(count) / audio < 0.45 {

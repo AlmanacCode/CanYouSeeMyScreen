@@ -2,7 +2,6 @@ import AppKit
 import Coast
 import Motion
 import Recording
-import Transcription
 
 extension AppWindows {
     /// Draws every state with invented recordings. The folder holds clip0.png to clip7.png.
@@ -103,7 +102,7 @@ extension AppWindows {
         try shot("two", view)
         windows.clips = [clips[1]] + clips.dropFirst(3)
         view.reload()
-        view.present("2 recordings moved to Trash", "Undo") {}
+        view.present("2 recordings deleted", "Undo") {}
         try shot("deleted", view)
         reset()
         windows.clips = [clips[0]]
@@ -203,7 +202,7 @@ extension AppWindows {
         try motion("ask", steps, from: { reset(.storage); view.custom?.open = true }) {
             view.asking = (6, Array(clips[3...5]))
         }
-        try motion("bar", steps, from: { reset() }) { view.present("Recording moved to Trash", "Undo") {} }
+        try motion("bar", steps, from: { reset() }) { view.present("Recording deleted", "Undo") {} }
         try motion("ink", [0, 0.36, 0.77, 1.1, 1.26, 1.45], from: { reset(.drawing) }) {
             view.color = 1
             view.glide.place("ink", at: 0)
@@ -246,6 +245,7 @@ extension AppWindows {
                 ("done", .done(nil)), ("copied", .copied(nil)), ("quiet", .quiet(nil)),
                 ("saved", .saved("Recovered 2 recordings.")),
                 ("copied-note", .copied("Wispr Flow took too long, so Apple Speech transcribed this recording.")),
+                ("update", .update("Click to get version 0.8.0.")),
                 ("problem", .problem("Wait for the previous recording to finish.")),
             ]
             for (name, face) in faces { try still(name, face, face) }
@@ -267,6 +267,9 @@ extension AppWindows {
             try still("open-first", .menu, .menu)
             open { windows.clips = [] }
             try still("open-empty", .menu, .menu)
+            open { windows.updates.found("0.8.0") }
+            try still("open-update", .menu, .menu)
+            windows.updates.answered()
             open { content.issue = .screen }
             try still("open-issue", .menu, .menu)
             open()

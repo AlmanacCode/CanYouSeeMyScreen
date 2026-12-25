@@ -137,7 +137,7 @@ extension Desk {
                 ])
         }
         y = section("App behavior", y + 94 + 106 * open + 18)
-        card(y, 154)
+        card(y, owner.updates.available ? 208 : 154)
         let edge = Self.right - Self.inset
         toggle("Paste automatically", owner.prefs.autoPaste, right: edge, middle: y + 27) { [unowned self] in
             owner.prefs.autoPaste.toggle()
@@ -167,6 +167,15 @@ extension Desk {
             }
         }
         y = row("Show in Dock", y)
+        if owner.updates.available {
+            toggle("Check for updates", owner.updates.automatic, right: edge, middle: y + 27) { [unowned self] in
+                owner.updates.automatic.toggle()
+                needsDisplay = true
+            }
+            var shelf = Shelf(x: edge - 38 - 12, y: y + 13, leftward: true)
+            button(owner.updates.waiting == nil ? "Check now" : "Update", on: &shelf) { [unowned self] in owner.update() }
+            y = row("Check for updates", y, detail: "You have version \(Updates.version).", height: 54)
+        }
         guard let issue = owner.permission else { return }
         var shelf = Shelf(x: Self.left, y: y + 14, height: 32)
         let name = issue == .screen ? "Screen recording" : issue == .keys ? "Accessibility" : "Microphone"

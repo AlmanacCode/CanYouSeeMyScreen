@@ -36,26 +36,17 @@ struct Clip: Sendable {
     }
 }
 
-/// A recording in the Trash, and where it came from.
-struct Trashed: Sendable {
+/// A deleted recording, held out of sight until its Undo ends, and where it came from.
+struct Deleted: Sendable {
     let clip: Clip
     let url: URL
 }
 
 actor Archive {
     let root: URL
-    private let trash: @Sendable (URL) throws -> URL
-    init(root: URL = Library.root, trash: @escaping @Sendable (URL) throws -> URL = Archive.finder) {
-        self.root = root
-        self.trash = trash
-    }
-    enum Failure: Error { case unsafe, changed, emptied }
-    static let finder: @Sendable (URL) throws -> URL = { folder in
-        var destination: NSURL?
-        try FileManager.default.trashItem(at: folder, resultingItemURL: &destination)
-        guard let destination else { throw Failure.changed }
-        return destination as URL
-    }
+    init(root: URL = Library.root) { self.root = root }
+    enum Failure: Error { case unsafe, changed }
+    private static let deleted = ".deleted-"
     private func validate(_ url: URL) throws {
         guard url.isFileURL,
             url.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
@@ -167,7 +158,8 @@ actor Archive {
         }
         return (clips.sorted { $0.date > $1.date }, failed)
     }
-    @discardableResult func delete(_ clip: Clip) async throws -> URL {
+    /// Takes a recording out of the library. It uses disk space until `erase`, so Undo can bring it back.
+    @discardableResult func delete(_ clip: Clip) async throws -> Deleted {
         try validate(clip.url)
         guard clip.url.lastPathComponent.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(-[0-9]+)?/) != nil
         else { throw Failure.unsafe }
@@ -185,7 +177,22 @@ actor Archive {
         else {
             throw Failure.changed
         }
-        return try trash(clip.url)
+        let held = root.appending(path: "\(Self.deleted)\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: clip.url, to: held)
+        return Deleted(clip: clip, url: held)
+    }
+    func erase(_ items: [Deleted]) throws {
+        for item in items { try FileManager.default.removeItem(at: item.url) }
+    }
+    /// Quitting or a crash can end the app before an Undo does.
+    func eraseLeftovers() throws {
+        let entries: [URL]
+        do { entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
+        catch CocoaError.fileReadNoSuchFile { return }
+        for entry in entries where entry.lastPathComponent.hasPrefix(Self.deleted) {
+            guard UUID(uuidString: String(entry.lastPathComponent.dropFirst(Self.deleted.count))) != nil else { continue }
+            try FileManager.default.removeItem(at: entry)
+        }
     }
     /// Kept recordings are marked beside the manifest. A changed manifest would rebuild the overview.
     func keep(_ folder: URL, _ on: Bool) throws {
@@ -202,9 +209,8 @@ actor Archive {
             try Data().write(to: mark, options: .withoutOverwriting)
         }
     }
-    @discardableResult func restore(_ item: Trashed) throws -> URL {
-        guard FileManager.default.fileExists(atPath: item.url.path) else { throw Failure.emptied }
-        return try Library.place(item.url, as: item.clip.url.lastPathComponent, in: root)
+    @discardableResult func restore(_ item: Deleted) throws -> URL {
+        try Library.place(item.url, as: item.clip.url.lastPathComponent, in: root)
     }
     func folder() throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

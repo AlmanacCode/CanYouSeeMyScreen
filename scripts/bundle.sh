@@ -59,7 +59,7 @@ BIN=$(swift build -c release --show-bin-path)
 t1=$EPOCHREALTIME
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/Licenses"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks" "$APP/Contents/Resources/Licenses"
 cp scripts/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy \
   -c "Set :CFBundleIdentifier $BUNDLE_ID" \
@@ -68,11 +68,20 @@ cp scripts/Info.plist "$APP/Contents/Info.plist"
   -c "Set :CFBundleShortVersionString $SHORT_VERSION" \
   -c "Set :CFBundleVersion $BUILD_NUMBER" \
   "$APP/Contents/Info.plist" >/dev/null
+# Only a release follows the update feed. A Dev build would otherwise be replaced by one.
+if [[ $FLAVOUR == dev ]]; then
+  for key in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do plutil -remove "$key" "$APP/Contents/Info.plist"; done
+fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp "$BIN/CanYouSeeMyScreen" "$APP/Contents/MacOS/"
 cp "$BIN/see" "$APP/Contents/Helpers/"
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN/Sparkle.framework" "$SPARKLE"
+# The XPC services are only for sandboxed apps.
+rm -rf "$SPARKLE/XPCServices" "$SPARKLE/Versions/B/XPCServices"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/CanYouSeeMyScreen" 2>/dev/null
 
 # App icon: .icns from the PNGs in design/logo with iconutil (no actool, no asset catalog).
 ICONSET="$ROOT/.build/AppIcon.iconset"
@@ -90,7 +99,10 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 cp Sources/Coast/Assets/* "$APP/Contents/Resources/"
 cp LICENSE THIRD-PARTY-NOTICES.md licenses/* "$APP/Contents/Resources/Licenses/"
 
-# Sign inside-out: nested CLI first, then the app bundle, both with hardened runtime and timestamp.
+# Sign inside-out: Sparkle and the CLI first, then the app bundle, all with hardened runtime and timestamp.
+for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$part"
+done
 codesign --force --options runtime --timestamp --identifier "$CLI_ID" --sign "$IDENTITY" "$APP/Contents/Helpers/see"
 codesign --force --options runtime --timestamp --entitlements scripts/App.entitlements --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import Transcription
+@testable import Wispr
 
 @Test func wisprBindingsSkipOnlyMalformedKeys() throws {
     let json = """
@@ -55,4 +55,30 @@ import Testing
     let unarmed = FlowPaste(pid: 42)
     #expect(!activation.relaySpace { unarmed.promote(proxy: nil) })
     #expect(activation.requestLink() == true)
+}
+
+@Test func handsFreeJoinRequiresTheOriginalLiveDictation() throws {
+    let press = Date(timeIntervalSince1970: 100)
+    let active = FlowPreferences.Session(uuid: "observed", startTimestamp: 100_010)
+    let snapshot = try #require(WisprFlow.HandsFreeSession(active, since: press))
+    #expect(snapshot.matches(active))
+    #expect(!snapshot.matches(nil))
+    // Swift 6.1's #expect cannot evaluate these inline.
+    let later = snapshot.matches(.init(uuid: "later", startTimestamp: 100_010))
+    let restarted = snapshot.matches(.init(uuid: "observed", startTimestamp: 100_011))
+    #expect(!later && !restarted)
+    #expect(WisprFlow.HandsFreeSession(active, since: press.addingTimeInterval(1)) == nil)
+    #expect(FlowSession(joining: snapshot).origin == .handsFree)
+}
+
+@Test func realSpaceCanPromoteAConfirmedHoldThatPredatesTheLink() throws {
+    let press = Date(timeIntervalSince1970: 100)
+    let link = press.addingTimeInterval(0.4)
+    let active = FlowPreferences.Session(uuid: "held", startTimestamp: 100_032)
+    let hold = try #require(FlowSession(active, firstFn: press, link: link))
+    var activation = FlowActivation()
+    #expect(activation.requestLink() == true)
+    #expect(!activation.relaySpace { true })
+    #expect(activation.relaySpace(physicalSpaceOnHold: hold.origin == .pushToTalk) { true })
+    #expect(!activation.relaySpace(physicalSpaceOnHold: true) { true })
 }

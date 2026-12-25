@@ -2,6 +2,7 @@ import Foundation
 import Recording
 import struct Recording.Transcript
 import Transcription
+import Wispr
 
 @MainActor enum Dictation {
     enum Choice: String {
@@ -24,6 +25,9 @@ import Transcription
         var transcript: Transcript
         var timings: Task<[Word], Never>?
         var failure: TakeFailure?
+        /// Wispr stopped partway through a longer dictation. Neither text is the
+        /// whole message, so the person decides what to paste.
+        var incomplete: Bool { transcript.joinedDictation == true && transcript.partial == true }
 
         // Only the movie writer knows whether audio reached the recording.
         // An empty speech stream can also mean conversion failed.
@@ -54,7 +58,7 @@ import Transcription
     }
 
     static func record(_ stream: AsyncStream<AudioChunk>, primary: (any TranscriptionEngine)?,
-                       local: any TranscriptionEngine) async -> Result {
+                       local: any TranscriptionEngine, joined: () -> Bool = { false }) async -> Result {
         async let remote = start(primary)
         let apple = await start(local)
         var duration = 0.0
@@ -71,7 +75,16 @@ import Transcription
         guard primary != nil else { return await apple.finish() }
         let backup = Task { await apple.finish() }
         var result = await flow.finish()
-        if result.transcript.partial == true {
+        let joined = joined()
+        if joined {
+            // Never stretch a pre-video phrase over a silent clip, even if
+            // the helper finished early or local recognition is unavailable.
+            result.transcript.joinedDictation = true
+            result.transcript.words = []
+        }
+        // Apple only heard the clip. When the person was already talking before
+        // it, Wispr's text holds words nobody else has, so keep both.
+        if result.transcript.partial == true, !joined {
             var fallback = await backup.value
             if !fallback.transcript.text.isEmpty {
                 fallback.failure = .wispr(.interrupted)
@@ -93,7 +106,8 @@ import Transcription
         let text = result.transcript.text
         result.timings = Task.detached(priority: .utility) { [duration] in
             let local = await backup.value
-            return align(text, to: local.transcript.words, duration: duration)
+            let clip = local.transcript
+            return align(joined ? clip.text : text, to: clip.words, duration: duration)
         }
         return result
     }

@@ -5,6 +5,7 @@ import Coast
 public enum Face: Equatable, Sendable {
     case idle, listening, handsFree, transcribing
     case done(String?), copied(String?), saved(String?), quiet(String?)
+    case update(String)
     case problem(String)
     case menu
 
@@ -12,7 +13,7 @@ public enum Face: Equatable, Sendable {
     var notice: String? {
         switch self {
         case .done(let text), .copied(let text), .saved(let text), .quiet(let text): text
-        case .problem(let text): text
+        case .problem(let text), .update(let text): text
         default: nil
         }
     }
@@ -25,6 +26,7 @@ public enum Face: Equatable, Sendable {
         case .copied: "Copied"
         case .saved: "Saved"
         case .quiet: "Didn’t hear anything"
+        case .update: "Update available"
         case .problem: "Can’t record"
         }
     }
@@ -32,7 +34,7 @@ public enum Face: Equatable, Sendable {
         switch self {
         case .idle, .menu: .init(0, 0, 0)
         case .listening, .handsFree: Notch.hex(0xffac71)
-        case .transcribing: Notch.hex(0x8cbdff)
+        case .transcribing, .update: Notch.hex(0x8cbdff)
         case .done, .saved: Notch.hex(0x78dfba)
         case .copied: Notch.hex(0xffd17f)
         case .quiet: Notch.hex(0xbbc2cc)
@@ -346,6 +348,13 @@ public enum Face: Equatable, Sendable {
         case .done, .saved:
             let tick: [SIMD2<Double>] = [[-6, 0], [-4, 2], [-2, 4], [0.7, 1.3], [3.4, -1.4], [6, -4]]
             return .init(tick[j].x, tick[j].y, tick[j + 1].x, tick[j + 1].y)
+        case .update:
+            // Three strokes make the shaft of a down arrow. The outer two are its head.
+            if j == 0 { return .init(-4.6, 1.4, 0, 6) }
+            if j == 4 { return .init(4.6, 1.4, 0, 6) }
+            x = 0
+            y = -4 + Double(j - 1) * 4
+            reach = 2
         case .problem:
             // Four strokes make the line of an exclamation mark. The last one is its dot.
             x = 0

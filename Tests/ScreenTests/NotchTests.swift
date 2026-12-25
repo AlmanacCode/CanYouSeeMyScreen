@@ -17,7 +17,7 @@ import Testing
 @Test @MainActor func theCameraStaysBlack() {
     let faces: [Face] = [
         .idle, .listening, .handsFree, .transcribing, .done(nil), .copied("Apple Speech transcribed this recording."),
-        .quiet(nil), .problem("Wait for the previous recording to finish."), .menu,
+        .quiet(nil), .update("Click to get version 0.8.0."), .problem("Wait for the previous recording to finish."), .menu,
     ]
     var notch = Notch()
     notch.camera = .init(width: 185, height: 32)

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import OSLog
 import Speech
 import Shortcut
 import Recording
@@ -60,6 +61,10 @@ enum Permissions {
             return
         }
         if !demo {
+            Task {
+                do { try await windows.archive.eraseLeftovers() }
+                catch { Logger(subsystem: "dev.almanac.cysms", category: "library").error("Erasing deleted recordings: \(error.localizedDescription, privacy: .public)") }
+            }
             Task {
                 do {
                     let recovered = try await Library.recover()

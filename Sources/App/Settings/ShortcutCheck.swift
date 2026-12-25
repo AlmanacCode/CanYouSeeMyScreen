@@ -1,6 +1,6 @@
 import AppKit
 import Shortcut
-import Transcription
+import Wispr
 
 /// Another app that acts on the same keys.
 struct Clash: Equatable {

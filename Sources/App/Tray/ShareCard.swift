@@ -93,7 +93,7 @@ import Motion
         busy = true
         status = "Preparing video…"
         refresh()
-        let revision = tray.owner.coordinator.clipboard.changeCount
+        let delivery = copy ? tray.owner.coordinator.outbox.open() : nil
         operation = Task { [weak self] in
             guard let self else { return }
             defer { busy = false; refresh() }
@@ -104,13 +104,8 @@ import Motion
                     status = "Recording unavailable"
                     return
                 }
-                if copy {
-                    let board = tray.owner.coordinator.clipboard
-                    guard board.changeCount == revision else {
-                        status = "Clipboard changed. Copy again."
-                        return
-                    }
-                    try await VideoClipboard.copyVideo(url, to: board)
+                if let delivery {
+                    try delivery.copyVideo(url)
                     copied = true
                 } else {
                     let picker = NSSharingServicePicker(items: [url])
@@ -120,6 +115,8 @@ import Motion
                                 of: view, preferredEdge: .minY)
                 }
                 status = ""
+            } catch TakeFailure.changed {
+                status = "Clipboard changed. Copy again."
             } catch {
                 if !Task.isCancelled {
                     NSLog("Video sharing failed: %@", (error as NSError).domain + " " + String((error as NSError).code))

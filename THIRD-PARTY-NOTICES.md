@@ -33,6 +33,8 @@ The following bundled icons require owner action (written permission or replacem
 | `Sources/Coast/Assets/voice0.png` | Wispr Flow icon | Supplied app icon PNG (`design/prototype/index.html`) | Unverified — no open redistribution licence; trademark rights belong to Wispr AI | — | Setup (Choose transcription) |
 | `Sources/Coast/Assets/voice1.png` | Apple icon | Lobe Icons (`https://github.com/lobehub/lobe-icons`) | MIT License (SVG data); Apple prohibits third-party use of the Apple logo | `Contents/Resources/Licenses/LobeIcons-MIT.txt` | Setup (Choose transcription, Apple Speech row) |
 
+[Sparkle](https://sparkle-project.org) (MIT, with the bundled components its licence lists) is embedded at `Contents/Frameworks/Sparkle.framework` and installs updates. Licence: `Contents/Resources/Licenses/Sparkle-LICENSE.txt`.
+
 System UI symbols (`lock.fill`, `arrow.right`, `arrow.up.right.square`, `play.fill`, `pause.fill`, etc.) are loaded at runtime from macOS SF Symbols via `NSImage(systemSymbolName:)` and are not redistributed inside the bundle.
 
 ## Original project artwork

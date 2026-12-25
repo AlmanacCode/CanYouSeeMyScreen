@@ -6,7 +6,7 @@ import Recording
 import ServiceManagement
 import Shortcut
 import Speech
-import Transcription
+import Wispr
 
 /// macOS wants the person to approve opening at login. System Settings is already opening.
 struct LoginNeedsApproval: Error {}

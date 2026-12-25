@@ -7,7 +7,7 @@ import Recording
 @Test func releaseDuringStartupCannotResumeCapture() {
     var phase = Phase.idle
     #expect(phase.accept(.shortcut(.down)) == true)
-    #expect(phase.accept(.shortcut(.up)) == true)
+    #expect(phase.accept(.ended) == true)
     #expect(!phase.accept(.started) == true)
     #expect(!phase.acceptsRecording)
     #expect(!phase.accept(.shortcut(.down)) == true)
@@ -32,7 +32,7 @@ import Recording
     #expect(state.handle(.flagsChanged, flags: .maskControl, key: 63, at: 0).event == nil)
     #expect(state.handle(.flagsChanged, flags: [], key: 59, at: 0).event == nil)
     #expect(state.handle(.flagsChanged, flags: flags, key: 63, at: 0).event == .up)
-    #expect(phase.accept(.shortcut(.up)) == true)
+    #expect(phase.accept(.ended) == true)
     #expect(phase == .finishing)
 }
 
@@ -104,12 +104,13 @@ import Recording
 
 @Test func holdThresholdUsesGestureTimeAndExemptsLockedTakes() {
     let trace = Trace(start: 100)
-    #expect(TakeEnding(duration: trace.seconds(130_000_100), locked: false, cancelled: false) == .tooShort)
-    #expect(TakeEnding(duration: trace.seconds(300_000_099), locked: false, cancelled: false) == .tooShort)
-    #expect(TakeEnding(duration: trace.seconds(300_000_100), locked: false, cancelled: false) == .save)
-    #expect(TakeEnding(duration: trace.seconds(300_000_101), locked: false, cancelled: false) == .save)
-    #expect(TakeEnding(duration: 0.1, locked: true, cancelled: false) == .save)
-    #expect(TakeEnding(duration: 1, locked: false, cancelled: true) == .cancel)
-    #expect(TakeEnding(duration: 10, locked: true, cancelled: true) == .cancel)
-    #expect(TakeEnding(duration: 10.1, locked: true, cancelled: true) == .trash)
+    #expect(TakeEnding(duration: trace.seconds(130_000_100), locked: false, cause: .person) == .tooShort)
+    #expect(TakeEnding(duration: trace.seconds(300_000_099), locked: false, cause: .person) == .tooShort)
+    #expect(TakeEnding(duration: trace.seconds(300_000_100), locked: false, cause: .person) == .save)
+    #expect(TakeEnding(duration: trace.seconds(300_000_101), locked: false, cause: .person) == .save)
+    #expect(TakeEnding(duration: 0.1, locked: true, cause: .person) == .save)
+    #expect(TakeEnding(duration: 1, locked: false, cause: .escape) == .cancel)
+    #expect(TakeEnding(duration: 10, locked: true, cause: .escape) == .cancel)
+    #expect(TakeEnding(duration: 10.1, locked: true, cause: .escape) == .cancel)
+    #expect(TakeEnding(duration: 10.1, locked: true, cause: .failure) == .save)
 }

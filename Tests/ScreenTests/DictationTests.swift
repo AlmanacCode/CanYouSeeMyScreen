@@ -3,6 +3,7 @@ import enum Recording.RecordingFile
 import Foundation
 import Testing
 @testable import Transcription
+@testable import Wispr
 @testable import App
 
 private struct Fixture: TranscriptionEngine {
@@ -14,7 +15,6 @@ private struct Fixture: TranscriptionEngine {
     var appleFailure: TranscriptionError?
     var empty = false
     var partialEnd: Double?
-    func availability(locale: Locale) -> TranscriptionAvailability { .ready }
     func prepare(locale: Locale, vocabulary: [String]) throws {
         if let unavailable { throw unavailable }
         if let appleFailure { throw appleFailure }
@@ -190,12 +190,12 @@ private struct Fixture: TranscriptionEngine {
 
 @Test @MainActor func earlyWisprKeepsOnlyThePrefixWhenAppleCannotRecover() async {
     let wispr = Fixture(id: "wispr-flow", partialEnd: 10)
-    func record(_ local: Fixture) async -> Dictation.Result {
+    func record(_ local: Fixture, joined: Bool = false) async -> Dictation.Result {
         let stream = AsyncStream<AudioChunk> { feed in
             feed.yield(.init(samples: [0.4], startTime: 61))
             feed.finish()
         }
-        return await Dictation.record(stream, primary: wispr, local: local)
+        return await Dictation.record(stream, primary: wispr, local: local, joined: { joined })
     }
     let prefix = await record(Fixture(id: "apple-local", appleFailure: .permissionDenied)).resolved(audioEndedAt: nil)
     #expect(prefix.text == "first words")
@@ -208,4 +208,11 @@ private struct Fixture: TranscriptionEngine {
     #expect(complete.text == "1 chunks")
     #expect(complete.partial != true)
     #expect(complete.issue == FlowFailure.interrupted.guidance(usedApple: true))
+
+    // Talking began before the video. Apple never heard that part.
+    let both = await record(Fixture(id: "apple-local"), joined: true)
+    #expect(both.resolved(audioEndedAt: nil).text == "first words")
+    #expect(await both.timings?.value.map(\.text) == ["1", "chunks"])
+    #expect(both.incomplete)
+    #expect(!(await record(Fixture(id: "apple-local"))).incomplete)
 }
