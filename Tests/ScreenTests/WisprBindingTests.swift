@@ -63,8 +63,10 @@ import Testing
     let snapshot = try #require(WisprFlow.HandsFreeSession(active, since: press))
     #expect(snapshot.matches(active))
     #expect(!snapshot.matches(nil))
-    #expect(!snapshot.matches(.init(uuid: "later", startTimestamp: 100_010)))
-    #expect(!snapshot.matches(.init(uuid: "observed", startTimestamp: 100_011)))
+    // Swift 6.1's #expect cannot evaluate these inline.
+    let later = snapshot.matches(.init(uuid: "later", startTimestamp: 100_010))
+    let restarted = snapshot.matches(.init(uuid: "observed", startTimestamp: 100_011))
+    #expect(!later && !restarted)
     #expect(WisprFlow.HandsFreeSession(active, since: press.addingTimeInterval(1)) == nil)
     #expect(FlowSession(joining: snapshot).origin == .handsFree)
 }

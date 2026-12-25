@@ -46,8 +46,9 @@ public final class Pill: NSView {
   public enum Delivery: String {
     case pasted = "Pasted", copied = "Copied", saved = "Saved"
     case quiet = "Didn’t hear anything"
+    case update = "Update available"
     /// How long each one is meant to stay before the notch goes idle, in seconds.
-    public var seconds: Double { self == .pasted ? 1.25 : self == .copied ? 3.5 : 2.35 }
+    public var seconds: Double { self == .pasted ? 1.25 : self == .copied ? 3.5 : self == .update ? 8 : 2.35 }
   }
 
   private var notch = Notch()

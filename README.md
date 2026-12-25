@@ -109,6 +109,7 @@ Every recording folder (`~/Movies/CanYouSeeMyScreen/<take>`) also pre-builds `ov
 ## Privacy & local-first
 
 - **100% local by default.** Recordings, frames, transcripts, and pointer events stay in `~/Movies/CanYouSeeMyScreen/` and are deleted after 24 hours (configurable in Settings).
+- **Update checks.** Once a day the app asks GitHub whether there is a newer version. Nothing about you or your recordings is sent, and you can turn it off in Settings.
 - **No keylogging.** Plain keyboard typing is never recorded — only your shortcut, pointer path, clicks, and frontmost app/window switches.
 - **Your choice of speech engine.** Run **Apple Speech** completely on-device, or connect your own local **Wispr Flow** app.
 

@@ -129,6 +129,7 @@ extension NSScreen {
             case .copied: .copied(notice)
             case .saved: .saved(notice)
             case .quiet: .quiet(notice)
+            case .update: .update(notice ?? "")
             }
         }
     }

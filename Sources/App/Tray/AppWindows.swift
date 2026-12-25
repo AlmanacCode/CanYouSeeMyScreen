@@ -14,6 +14,7 @@ import os
     let prefs: Preferences
     let archive: Archive
     let retention = Retention()
+    let updates = Updates()
     lazy var services = MacSetup(coordinator)
     lazy var view = Desk(frame: CGRect(origin: .zero, size: Desk.size))
     lazy var window = NSWindow(
@@ -80,6 +81,8 @@ import os
         ui.onMode = { [weak self] mode in
             guard let self else { return }
             if mode == .copied { refresh() }
+            // The notch is still changing when it reports this.
+            if mode == .idle { Task { self.announceUpdate() } }
         }
         NSApp.setActivationPolicy(prefs.dock ? .regular : .accessory)
         replaceShortcut(prefs.shortcut, start: false)
@@ -150,6 +153,21 @@ import os
             tray.repair(issue)
         }
         activated()
+        updates.onChange = { [weak self] in
+            guard let self else { return }
+            tray.content.needsDisplay = true
+            view.needsDisplay = true
+            announceUpdate()
+        }
+        updates.start()
+    }
+    private func announceUpdate() {
+        // The open menu already shows the button, and a message would close it.
+        updates.announce { tray.isOpen || coordinator.announce(update: $0) }
+    }
+    func update() {
+        tray.close()
+        updates.check()
     }
     @objc func recheck() {
         let previous = permission

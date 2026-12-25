@@ -245,6 +245,7 @@ extension AppWindows {
                 ("done", .done(nil)), ("copied", .copied(nil)), ("quiet", .quiet(nil)),
                 ("saved", .saved("Recovered 2 recordings.")),
                 ("copied-note", .copied("Wispr Flow took too long, so Apple Speech transcribed this recording.")),
+                ("update", .update("Click to get version 0.8.0.")),
                 ("problem", .problem("Wait for the previous recording to finish.")),
             ]
             for (name, face) in faces { try still(name, face, face) }
@@ -266,6 +267,9 @@ extension AppWindows {
             try still("open-first", .menu, .menu)
             open { windows.clips = [] }
             try still("open-empty", .menu, .menu)
+            open { windows.updates.found("0.8.0") }
+            try still("open-update", .menu, .menu)
+            windows.updates.answered()
             open { content.issue = .screen }
             try still("open-issue", .menu, .menu)
             open()

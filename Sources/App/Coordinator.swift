@@ -379,6 +379,18 @@ import Wispr
         }
     }
 
+    /// Returns false while the notch has something else to show.
+    func announce(update version: String) -> Bool {
+        guard mounted, phase == .idle, indicator.mode == .idle else { return false }
+        indicator.show(.copied, notice: "Click to get version \(version).", delivery: .update)
+        copied?.cancel()
+        copied = Task {
+            do { try await Task.sleep(for: .seconds(Pill.Delivery.update.seconds)) } catch { return }
+            if phase == .idle { indicator.show(.idle) }
+        }
+        return true
+    }
+
     private func published(_ saved: TakeReport.Saved, notice: String?, failed: Bool) {
         _ = phase.accept(.published)
         log.write("take", "published available=\(recorder.available)")

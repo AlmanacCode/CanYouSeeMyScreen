@@ -135,7 +135,7 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
     private var confirmation: (url: URL, start: Double)?
     private var tips = [CGRect]()
 
-    private static let pitch = 48.0, firstRow = 57.0, footer = 36.0
+    private static let pitch = 48.0, firstRow = 57.0, footer = 36.0, banner = 46.0
     private var now: Double { clock ?? CACurrentMediaTime() }
     private var rows: ArraySlice<Clip> { owner.clips.prefix(3) }
 
@@ -153,8 +153,9 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
     /// Under the camera.
     var height: Double {
         if issue != nil { return 62 }
-        if showsKeys { return 14 + 2 * Self.key + 12 + 16 + Self.footer + 14 }
-        return rows.isEmpty ? 124 : Self.firstRow + Self.pitch * Double(rows.count - 1) + 33 + Self.footer + 14
+        let news = waiting == nil ? 0 : Self.banner
+        if showsKeys { return 14 + 2 * Self.key + 12 + 16 + Self.footer + 14 + news }
+        return news + (rows.isEmpty ? 124 : Self.firstRow + Self.pitch * Double(rows.count - 1) + 33 + Self.footer + 14)
     }
     func reset() {
         focused = nil
@@ -224,6 +225,11 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
     private func button(_ i: Int, bottom: Double) -> CGRect {
         .init(x: 13 + 177 * Double(i), y: bottom - 14 - Self.footer, width: 171, height: Self.footer)
     }
+    /// The new version, above the two buttons.
+    private var waiting: String? { owner.updates.waiting }
+    private func updateFrame(bottom: Double) -> CGRect {
+        .init(x: 281, y: button(0, bottom: bottom).minY - Self.banner + 5, width: 80, height: 32)
+    }
     private var repairFrame: CGRect { .init(x: 239, y: top + 13, width: 122, height: 36) }
     private func title(_ clip: Clip) -> String {
         // This label is also read by VoiceOver. Neither the animation nor
@@ -278,6 +284,9 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
                 owner.tray.share(clip)
             }
         }
+        if let waiting {
+            hit(updateFrame(bottom: top + height), "Update to version \(waiting)") { [unowned self] in owner.update() }
+        }
         for (i, item) in Self.pages.enumerated() {
             hit(button(i, bottom: top + height), item.name) { [unowned self] in owner.open(item.page) }
         }
@@ -302,10 +311,16 @@ final class TrayView: ActionCanvas, NSViewToolTipOwner {
             Notch.text("Open Settings", repairFrame.midX, repairFrame.midY, 13, 600, Notch.ink(0x18181a), .middle)
             return
         }
-        let edge = button(0, bottom: bottom).minY
+        let edge = button(0, bottom: bottom).minY - (waiting == nil ? 0 : Self.banner)
         Canvas.group {
             Canvas.context.clip(to: .init(x: 0, y: 0, width: bounds.width, height: max(0, edge)))
             if rows.isEmpty { empty() } else { list() }
+        }
+        if let waiting {
+            let r = updateFrame(bottom: bottom)
+            Notch.text("Version \(waiting) is available", 21, r.midY, 13, 520, Self.bright)
+            Canvas.box(r, 9, Notch.ink(over(r) ? 0xdfe6f0 : 0xf6f6f7))
+            Notch.text("Update", r.midX, r.midY, 13, 600, Notch.ink(0x18181a), .middle)
         }
         for (i, item) in Self.pages.enumerated() {
             let r = button(i, bottom: bottom)

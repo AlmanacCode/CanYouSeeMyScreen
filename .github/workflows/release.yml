@@ -10,6 +10,7 @@
 #   APPLE_API_KEY       base64-encoded (or raw PEM) App Store Connect AuthKey_*.p8
 #   APPLE_API_KEY_ID    App Store Connect Key ID
 #   APPLE_API_ISSUER    App Store Connect Issuer UUID
+#   SPARKLE_PRIVATE_KEY EdDSA key that signs the update feed (Sparkle generate_keys)
 # Optional (for automatic Homebrew cask updates):
 #   HOMEBREW_TAP_TOKEN  fine-grained PAT with Contents: Read & Write on AlmanacCode/homebrew-tap
 
@@ -59,6 +60,14 @@ jobs:
             echo "Tag $TAG already exists — skipping release."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
+            # Installed apps compare build numbers. A build that does not grow is never offered to them.
+            LAST=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -1)
+            BUILD=$(awk -F= '$1 == "build" { print $2; exit }' VERSION)
+            OLD=$(git show "$LAST:VERSION" 2>/dev/null | awk -F= '$1 == "build" { print $2; exit }')
+            if (( BUILD <= ${OLD:-0} )); then
+              echo "::error::VERSION build=$BUILD must be greater than $LAST's build=$OLD"
+              exit 1
+            fi
             echo "Releasing $TAG"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
@@ -157,6 +166,24 @@ jobs:
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "sums=$(dirname "$DMG")/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
 
+      - name: Sign the update feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SPARKLE_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Missing required GitHub Actions secret: SPARKLE_PRIVATE_KEY"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/feed"
+          cp "${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/feed/"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" \
+            --full-release-notes-url "https://github.com/${GITHUB_REPOSITORY}/releases" \
+            "$RUNNER_TEMP/feed"
+          grep -q 'sparkle:edSignature=' "$RUNNER_TEMP/feed/appcast.xml"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,7 +191,7 @@ jobs:
           set -euo pipefail
           # Keep a stable latest/download link alongside the versioned Homebrew asset.
           cp "${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/CanYouSeeMyScreen.dmg"
-          assets=("${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/CanYouSeeMyScreen.dmg" "${{ steps.pkg.outputs.sums }}")
+          assets=("${{ steps.pkg.outputs.dmg }}" "$RUNNER_TEMP/CanYouSeeMyScreen.dmg" "${{ steps.pkg.outputs.sums }}" "$RUNNER_TEMP/feed/appcast.xml")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
